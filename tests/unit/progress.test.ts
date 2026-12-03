@@ -18,6 +18,14 @@ import type { VehicleKind } from "../../src/sim/contracts";
 import { NOMINATIM_ATTRIBUTION, type PlaceSearch } from "../../src/ui/place-search";
 import type { MapFactory } from "../../src/ui/StartScreen";
 
+/**
+ * The 3D scene is replaced by a bare canvas. jsdom has no WebGL, and WRECK-T2 pauses a match whose renderer is
+ * unavailable, so the app tests stub a context; the match then ticks as it does in a browser that can draw.
+ */
+vi.mock("../../src/game/CityScene", () => ({
+  CityScene: () => createElement("canvas", { "data-testid": "city-canvas" }),
+}));
+
 /** Lets a test end the app's running match; null leaves the real simulation alone. */
 const ending = vi.hoisted(() => ({ status: null as "won" | "lost" | null }));
 
@@ -42,6 +50,7 @@ vi.mock("../../src/sim/combat", async (importOriginal) => {
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
   localStorage.clear();
   ending.status = null;
   vi.mocked(combat.createCityMatch).mockClear();
@@ -79,6 +88,8 @@ const search: PlaceSearch = { attribution: NOMINATIM_ATTRIBUTION, search: async 
 const loaded: LiveCityOutcome = { ok: true, city, from: "cache", stats: null, notes: [] };
 
 async function playApp() {
+  vi.stubGlobal("WebGL2RenderingContext", class {});
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({ getExtension: () => null } as never);
   let tap: (point: { lat: number; lon: number }) => void = () => undefined;
   const map: MapFactory = async (_element, options) => { tap = options.onPick; return { show: () => undefined, destroy: () => undefined }; };
   const load = vi.fn(async (_point: { lat: number; lon: number }) => loaded);
