@@ -1,0 +1,60 @@
+- id: WRECK-T21
+  title: Offer a one-tap retry one level easier after a loss and one level harder after a win, from the results screen, never changing the level on its own
+  repo: wreckterra
+  depends_on:
+    - WRECK-T18
+  priority: 1
+  type: implement
+  verify: auto
+  principles:
+    tdd: strict
+  budget_usd: 30
+  risk: high
+  band_meaning: span
+  origin: architect
+  files:
+    - src/sim/difficulty.ts
+    - src/App.tsx
+    - src/styles.css
+    - tests/unit/difficulty-step.test.tsx
+  status: queued
+  attempts: 0
+  rationale: |
+    WRECK-T18 made the level choosable only on the start screen. A player who is wrecked again and again must press Change place, find the picker, pick a lower level, re-pick the place and wait for the city to load again. The results dialog in src/App.tsx offers only Restart (same level) and Change place.
+    Research: Game Accessibility Guidelines, "Allow difficulty level to be altered during gameplay, either through settings or adaptive difficulty", recommend "allowing a choice during gameplay or upon death" so players can "play at an appropriate level without having to lose your progress so far" (https://gameaccessibilityguidelines.com/allow-difficulty-level-to-be-altered-during-gameplay-either-through-settings-or-adaptive-difficulty/). Xbox Accessibility Guideline 108 says the same: change difficulty at any time without losing progress (https://learn.microsoft.com/en-us/gaming/accessibility/xbox-accessibility-guidelines/108).
+    Settled by lookup: is this already filed or decided? -> no. WRECK-T18 puts the picker only on the start screen, and its results dialog only names the level (src/App.tsx results-level). No task or roadmap entry offers a level change after a match.
+    Settled by lookup: should the game lower the level automatically (adaptive difficulty)? -> no. WRECK-T18's invariant normal-is-today keeps seeded replays exact, and a silent change would break the stated level. The guideline allows a player's choice "upon death", so this task only offers the choice.
+    Settled by lookup: does a results-screen button break menus-start-play? -> no. WRECK-T15's invariant allows a match to start from "Restart on the results screen", and these are restart variants on that screen.
+    Settled by lookup: does changing the level rebuild the city? -> no. CombatSurface's effect in src/App.tsx is keyed on city, vehicle, difficulty and controls, so a new level makes a fresh match on the same city with no reload.
+    Sizing: risk high, band span. The level step (difficulty.ts), the saved menu choice (the useStartFlow setter) and the match lifetime and reward identity (App.tsx) must stay consistent in one change.
+  design: |
+    INVARIANT player-chooses: the level changes only when the player presses a button. No loss count, timer or score changes it on its own.
+    Kept from WRECK-T15 (menus start play): only Play, Restart or these results-screen retry buttons start a match.
+    Kept from WRECK-T5 (one result is rewarded once): the finished match keeps its single reward, and the retried match is a new play with a new id.
+    1. src/sim/difficulty.ts exports stepDifficulty(level, "easier" | "harder"), which returns the neighbouring level in DIFFICULTIES order, or null at either end.
+    2. src/App.tsx results dialog: after a loss, if stepDifficulty( gives an easier level, show "Retry on <Label>". After a win, if it gives a harder level, show "Try <Label>". Restart and Change place stay as they are. Pressing a retry button calls flow.setDifficulty (saved under wreckterra.difficulty.v1 as today), so the same place and car start a fresh match on the new level. Change place then shows that level selected.
+    3. The buttons are real buttons reachable without hover, with neutral wording (XAG 108: never denigrate the player).
+    4. tests/unit/difficulty-step.test.tsx, with these exact titles (the acceptance proofs name them):
+       - "WRECK-T21: the level never changes without a press" — several losses in a row never change the level until a retry button is pressed;
+       - "WRECK-T21: stepDifficulty moves one level and stops at either end" — it steps through easy, normal and hard and returns null past either end;
+       - "WRECK-T21: retry on an easier level starts a fresh match on it" — after a loss on Normal the results offer "Retry on Easy", pressing it starts a fresh running match whose snapshot names Easy, and re-rendering the start screen shows Easy selected; after a loss on Easy there is no easier button, and after a win on Hard there is no harder button;
+       - "WRECK-T21: a retried match is a new result" — the finished match is awarded once and the retried match gets a different match id.
+  acceptance:
+    - claim: "invariant:player-chooses — the level changes only when the player presses a results-screen button, never by itself"
+      proof: "unit test: WRECK-T21: the level never changes without a press"
+    - claim: "The level step moves one level and stops at either end"
+      proof: "unit test: WRECK-T21: stepDifficulty moves one level and stops at either end"
+    - claim: "Retry on an easier level starts a fresh match on it and saves the choice"
+      proof: "unit test: WRECK-T21: retry on an easier level starts a fresh match on it"
+    - claim: "A retried match is rewarded as a new result"
+      proof: "unit test: WRECK-T21: a retried match is a new result"
+    - claim: "The level step lives with the difficulty table"
+      proof: "grep: export function stepDifficulty( in src/sim/difficulty.ts"
+    - claim: "The results dialog uses the level step"
+      proof: "grep: stepDifficulty( in src/App.tsx"
+  falsifier: |
+    Each of these should fail a test:
+    - Lower the level automatically after two losses: the never-without-a-press test fails.
+    - Have the retry button restart on the old level: the snapshot-names-Easy test fails.
+    - Reuse the old match id for the retried match: the reward-identity test fails.
+  note: Filed by the architect (PLAN expand) for the next slice after WRECK-T18 (difficulty). It makes no existing task obsolete.

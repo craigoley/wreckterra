@@ -1,0 +1,81 @@
+- id: WRECK-T19
+  title: Pin real OpenStreetMap copies of the Chicago, San Francisco and Shibuya tour cities, so a suggested city that live tiles cannot build plays its own pinned copy instead of turning into Midtown
+  repo: wreckterra
+  depends_on:
+    - WRECK-T14
+    - WRECK-T15
+  priority: 1
+  type: implement
+  verify: auto
+  principles:
+    tdd: strict
+  budget_usd: 30
+  risk: high
+  band_meaning: span
+  origin: architect
+  files:
+    - scripts/acquire-city.mjs
+    - src/maps/pinned-cities.ts
+    - src/maps/tile-city.ts
+    - src/ui/StartScreen.tsx
+    - src/App.tsx
+    - public/maps/chicago-loop/source.osm.json
+    - public/maps/chicago-loop/city.json
+    - public/maps/chicago-loop/NOTICE.txt
+    - public/maps/sf-downtown/source.osm.json
+    - public/maps/sf-downtown/city.json
+    - public/maps/sf-downtown/NOTICE.txt
+    - public/maps/shibuya/source.osm.json
+    - public/maps/shibuya/city.json
+    - public/maps/shibuya/NOTICE.txt
+    - tests/unit/pinned-cities.test.ts
+    - tests/unit/start-screen.test.tsx
+    - tests/unit/tile-city.test.ts
+  status: queued
+  attempts: 0
+  rationale: |
+    The next playable slice needs more real OpenStreetMap cities that always play. Today only Midtown is pinned (public/maps/midtown, compiled by scripts/acquire-midtown.mjs from a SHA-pinned Overpass extract, with an ODbL NOTICE). The other three suggested places (SUGGESTED_PLACES in src/ui/StartScreen.tsx: The Loop, Downtown San Francisco, Shibuya) exist only as live OpenFreeMap tiles. When those tiles fail, loadLiveCity (src/maps/tile-city.ts) offers "the pinned Midtown city", so a player who picked Tokyo is put in New York.
+    Research: the Overpass API usage policy allows "one-off manual queries" by the OSM community and discourages apps that only consume OSM data (https://wiki.openstreetmap.org/wiki/Overpass_API). So extraction runs once, at development time, as acquire-midtown.mjs already does, and production never calls Overpass. OSM data is ODbL 1.0 and needs visible attribution (https://www.openstreetmap.org/copyright).
+    Settled by lookup: is this already filed or decided? -> no. WRECK-T14 pins only Midtown as the fallback (PINNED_FALLBACK = "pinned-midtown" in src/maps/tile-city.ts). WRECK-T15 lists the suggested places but builds them from live tiles only. WRECK-T3 (Central Park) is retired and superseded by WRECK-T11. Roadmap WRECK-T7 is about searched places, not curated cities.
+    Settled by lookup: which cities? -> the three suggested places already on the start screen, at their coordinates in SUGGESTED_PLACES (src/ui/StartScreen.tsx). They are also the curated passport places (passportName in src/App.tsx), so no new place list is invented.
+    Settled by lookup: may a missing Overpass connection be covered by a synthetic stand-in? -> no. acquire-midtown.mjs --stand-in writes synthetic data (kind "synthetic-stand-in"), and WRECK-T14's real-data-only invariant forbids invented geometry. For a new tour city, a stand-in is refused.
+    Settled by lookup: does this change the primary path for suggested places? -> no. Live tiles stay first (WRECK-T14/T15). The pinned copy is used only where today the game falls back to Midtown.
+    Sizing: risk high, band span. One invariant crosses the acquisition script, three committed data sets, the catalogue, the loader's refusal wording, the start flow and App.
+  design: |
+    INVARIANT real-data-only: every pinned tour city is a real OpenStreetMap extract (receipt kind "openstreetmap", URL, query, date, SHA-256), never a synthetic stand-in.
+    INVARIANT same-place-fallback: a refused suggested place offers its own pinned copy. Only a place with no pinned copy (a dropped pin or a search result) is offered Midtown. The refused screen never names a city it does not offer.
+    INVARIANT live-first: suggested places still try live tiles first. Midtown's pinned files and its bundled import in src/App.tsx are unchanged.
+    1. scripts/acquire-city.mjs <id> generalises scripts/acquire-midtown.mjs, which stays as it is. It reads the city's centre from src/maps/pinned-cities.ts and uses squareBox(centre, LIVE_HALF_SIZE_M) from src/maps/tile-city.ts as the bbox, so a pinned copy covers the same 700 m square as the live city. It keeps the same Overpass query shape, User-Agent, element sort, SHA-256 receipt and compileCity call, plus the --compile-only and --skip-invalid flags. It has no --stand-in flag. If Overpass is unreachable it exits non-zero, and the implementer reports the task blocked rather than committing anything.
+    2. src/maps/pinned-cities.ts exports PINNED_CITIES: id, place name, lat and lon (equal to the SUGGESTED_PLACES entry) and the city file URL under public/maps/<id>/city.json. The ids are chicago-loop, sf-downtown and shibuya; Midtown is listed too, pointing at its existing files. It also exports findPinnedCity(place), which matches a place by name and by coordinates within 0.001 degrees and returns null otherwise, and loadPinnedCity(entry), which uses loadCity( from src/maps/midtown.ts on our own origin.
+    3. public/maps/<id>/ holds source.osm.json, city.json and a NOTICE.txt with the same sections as the Midtown NOTICE (source, ODbL 1.0, element count, SHA-256, compiled counts, how to refresh).
+    4. src/maps/tile-city.ts: a failed outcome's reason states only why the live build failed. The sentence naming Midtown moves to the caller, so the start screen can name the city it actually offers.
+    5. src/ui/StartScreen.tsx and src/App.tsx: StartFlowDeps gets a lookup of the pinned copy for a place, and App wires it through findPinnedCity(. On refusal the screen offers "Play pinned <place name>" for a tour city, or "Play pinned Midtown" otherwise. Playing a pinned copy keeps the chosen place in the playing phase, so passport credit names the real place played.
+    6. Tests use these exact titles (the acceptance proofs name them):
+       tests/unit/pinned-cities.test.ts:
+       - "WRECK-T19: every pinned tour city is a SHA-verified OpenStreetMap extract" — for each tour city the receipt kind is "openstreetmap" with a URL, recomputing the SHA-256 of `elements` matches it, compileCity on the pinned source reproduces the committed city.json byte for byte, NOTICE.txt names OpenStreetMap contributors and the Open Database Licence, and each city.json stays under 4 MB (retune only with a measured reason in the PR);
+       - "WRECK-T19: every pinned tour city has a drivable road graph at its suggested centre" — at least one drivable component with 5 or more spawns, parseCity accepts it, and the centre equals the SUGGESTED_PLACES entry.
+       tests/unit/start-screen.test.tsx:
+       - "WRECK-T19: a refused tour city offers its own pinned copy" — a refused Shibuya load offers the pinned Shibuya and not Midtown, while a refused dropped pin offers Midtown;
+       - "WRECK-T19: a suggested place tries live tiles before its pinned copy" — pressing Play on Shibuya calls the live loader first, and the pinned copy is fetched only after the live build is refused.
+       Update the existing WRECK-T15 refusal test and the WRECK-T14 reason-text test only as far as point 4 requires. Their claims still hold.
+  acceptance:
+    - claim: "invariant:real-data-only — every pinned tour city is a SHA-verified OpenStreetMap extract that compiles to its committed city file, with an ODbL notice"
+      proof: "unit test: WRECK-T19: every pinned tour city is a SHA-verified OpenStreetMap extract"
+    - claim: "invariant:same-place-fallback — a refused tour city offers its own pinned copy, and only a place with no copy is offered Midtown"
+      proof: "unit test: WRECK-T19: a refused tour city offers its own pinned copy"
+    - claim: "invariant:live-first — a suggested place tries live tiles first and uses its pinned copy only after a refusal"
+      proof: "unit test: WRECK-T19: a suggested place tries live tiles before its pinned copy"
+    - claim: "Every pinned tour city is drivable at its suggested centre"
+      proof: "unit test: WRECK-T19: every pinned tour city has a drivable road graph at its suggested centre"
+    - claim: "The pinned catalogue lists the tour cities"
+      proof: "grep: PINNED_CITIES in src/maps/pinned-cities.ts"
+    - claim: "The app looks up a place's pinned copy at runtime"
+      proof: "grep: findPinnedCity( in src/App.tsx"
+    - claim: "Shibuya's pinned data carries its licence notice"
+      proof: "grep: Open Database Licence in public/maps/shibuya/NOTICE.txt"
+  falsifier: |
+    Each of these should fail a test:
+    - Commit a --stand-in snapshot for any tour city: the receipt-kind check fails.
+    - Edit one element in a pinned source.osm.json without re-pinning: the SHA check fails.
+    - Keep offering Midtown for a refused Shibuya: the same-place fallback test fails.
+  note: Filed by the architect (PLAN expand) for the next slice after WRECK-T2, WRECK-T5 and WRECK-T18 (more real OSM cities). It makes no existing task obsolete.
