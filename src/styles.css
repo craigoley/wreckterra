@@ -90,6 +90,7 @@
 .progress-vehicles, .passport { list-style: none; margin: .5rem 0; padding: 0; display: grid; gap: .4rem; }
 .progress-vehicles li { display: grid; gap: .1rem; }
 .progress-vehicles strong { color: #e9ecdf; }
+.passport-level { display: block; color: #e9ecdf; }
 .backup { margin-top: 1rem; }
 .backup summary { min-height: 2.75rem; display: flex; align-items: center; cursor: pointer; font-weight: 600; color: #e9ecdf; }
 .backup label { display: grid; gap: .35rem; margin: .75rem 0; }

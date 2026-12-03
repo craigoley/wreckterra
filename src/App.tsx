@@ -67,6 +67,7 @@ function useMatchReward(progress: ProgressStore, snapshot: CombatSnapshot | null
       status: snapshot.match.status,
       reason: snapshot.match.reason,
       ticks: snapshot.match.endedTick ?? snapshot.tick,
+      difficulty: snapshot.match.difficulty,
       passport: passportName(place),
     }));
     // Keyed on the status alone: later snapshots of an ended match are the same result.

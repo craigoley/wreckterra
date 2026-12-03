@@ -4,11 +4,16 @@
  */
 import { useState, useSyncExternalStore, type ChangeEvent } from "react";
 import type { ProblemKind, ProgressState, ProgressStore } from "../progress/profile";
-import { garagePoints, garageView, passportBadges, type Award, type GarageRow } from "../progress/rewards";
+import { bestWinLevels, garagePoints, garageView, passportBadges, type Award, type GarageRow } from "../progress/rewards";
+import { DIFFICULTIES, type Difficulty } from "../sim/difficulty";
 import { VEHICLES } from "./VehicleScene";
 
 function useProgress(store: ProgressStore): ProgressState {
   return useSyncExternalStore(store.subscribe, store.state, store.state);
+}
+
+function difficultyLabel(level: Difficulty | "not recorded"): string {
+  return DIFFICULTIES.find((difficulty) => difficulty.id === level)?.label ?? level;
 }
 
 const PROBLEMS: Record<ProblemKind, { message: string; action: string | null }> = {
@@ -38,6 +43,7 @@ export function RewardSummary({ store, award }: { store: ProgressStore; award: A
   const { problem } = useProgress(store);
   return <div className="results-reward">
     <p>+{award.points} garage points{award.record.testDrive ? " (test drive: mastery starts once unlocked)" : " and mastery"}</p>
+    {award.firstWin ? <p>First {difficultyLabel(award.firstWin.difficulty)} win at {award.firstWin.place}</p> : null}
     <p role="status">{problem ? `Not saved: ${PROBLEMS[problem.kind].message}` : "Saved on this device (unverified result)."}</p>
   </div>;
 }
@@ -79,6 +85,7 @@ function Backup({ store }: { store: ProgressStore }) {
 export function Garage({ store }: { store: ProgressStore }) {
   const { profile } = useProgress(store);
   const badges = passportBadges(profile);
+  const levels = new Map([...bestWinLevels(profile)].map(([place, level]) => [`World Tour: ${place}`, level]));
   return <section className="progress" aria-label="Progress">
     <h2>Progress</h2>
     <SaveStatus store={store} />
@@ -88,7 +95,15 @@ export function Garage({ store }: { store: ProgressStore }) {
     </ul>
     <h3>Passport</h3>
     {badges.length > 0
-      ? <ul className="passport" aria-label="Passport badges">{badges.map((badge) => <li key={badge}>{badge}</li>)}</ul>
+      ? <ul className="passport" aria-label="Passport badges">
+        {badges.map((badge) => {
+          const level = levels.get(badge);
+          return <li key={badge}>
+            {badge}
+            {level ? <> <span className="passport-level">Best win: {difficultyLabel(level)}</span></> : null}
+          </li>;
+        })}
+      </ul>
       : <p>No badges yet. Win at a suggested place, or last a whole match clock. Every place is open from the start.</p>}
     <Backup store={store} />
   </section>;

@@ -7,6 +7,7 @@
  */
 import { VEHICLE_KINDS, VEHICLE_SPECS, type VehicleSpec } from "../sim/arena";
 import type { MatchReason, MatchStatus, VehicleKind } from "../sim/contracts";
+import type { Difficulty } from "../sim/difficulty";
 import type { MatchRecord, Profile, ProgressStore } from "./profile";
 
 export const STARTER: VehicleKind = "switchback";
@@ -93,6 +94,22 @@ export function passportBadges(profile: Profile): string[] {
   return [...badges];
 }
 
+type WinLevel = Difficulty | "not recorded";
+const WIN_LEVEL_RANK: Record<WinLevel, number> = { "not recorded": 0, easy: 1, normal: 2, hard: 3 };
+
+export function bestWinLevels(profile: Profile): ReadonlyMap<string, WinLevel> {
+  const levels = new Map<string, WinLevel>();
+  for (const record of profile.matches) {
+    if (record.outcome !== "won" || record.passport === null) continue;
+    const level = record.difficulty ?? "not recorded";
+    const best = levels.get(record.passport);
+    if (best === undefined || WIN_LEVEL_RANK[level] > WIN_LEVEL_RANK[best]) {
+      levels.set(record.passport, level);
+    }
+  }
+  return levels;
+}
+
 /** An id for one play of a match. The simulation seed repeats between plays, so it cannot identify one. */
 export function newMatchId(): string {
   // randomUUID is missing on an insecure origin, such as a phone testing over plain http.
@@ -107,6 +124,7 @@ export interface MatchResult {
   status: MatchStatus;
   reason: MatchReason | null;
   ticks: number;
+  difficulty: Difficulty;
   passport: string | null;
 }
 
@@ -116,6 +134,8 @@ export interface Award {
   /** The result as it was first rewarded. */
   record: MatchRecord;
   points: number;
+  /** Present when this win raises the place's recorded best. */
+  firstWin: { place: string; difficulty: Difficulty } | null;
 }
 
 /** Reward a finished match, once per match id. Returns null while the match is unfinished. */
@@ -124,17 +144,25 @@ export function awardMatch(store: ProgressStore, result: MatchResult): Award | n
   // Reconcile first, so a reward another tab already saved is seen.
   const { profile } = store.save();
   const earlier = profile.matches.find((r) => r.id === result.matchId);
-  if (earlier) return { awarded: false, record: earlier, points: recordPoints(earlier) };
+  if (earlier) return { awarded: false, record: earlier, points: recordPoints(earlier), firstWin: null };
   const record: MatchRecord = {
     id: result.matchId,
     vehicle: result.vehicle,
     outcome: result.status,
     reason: result.reason,
     ticks: result.ticks,
+    difficulty: result.difficulty,
     passport: result.passport,
     testDrive: vehicleAccess(profile, result.vehicle) === "test-drive",
     verified: false,
   };
+  let firstWin: Award["firstWin"] = null;
+  if (result.status === "won" && result.passport !== null) {
+    const best = bestWinLevels(profile).get(result.passport) ?? "not recorded";
+    if (WIN_LEVEL_RANK[result.difficulty] > WIN_LEVEL_RANK[best]) {
+      firstWin = { place: result.passport, difficulty: result.difficulty };
+    }
+  }
   store.add(record);
-  return { awarded: true, record, points: recordPoints(record) };
+  return { awarded: true, record, points: recordPoints(record), firstWin };
 }
