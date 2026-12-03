@@ -33,6 +33,12 @@ export const DIFFICULTIES: readonly DifficultyInfo[] = [
   { id: "hard", label: "Hard", description: "Bots hit harder, aim truer and open fire sooner." },
 ];
 
+export function stepDifficulty(level: Difficulty, direction: "easier" | "harder"): Difficulty | null {
+  const index = DIFFICULTIES.findIndex(({ id }) => id === level);
+  const offset = direction === "easier" ? -1 : 1;
+  return DIFFICULTIES[index + offset]?.id ?? null;
+}
+
 /** What the start screen offers first. A match that names no level is Normal, not this. */
 export const DEFAULT_MENU_DIFFICULTY: Difficulty = "easy";
 /** What a match runs on when it is given no level: today's rules. */
