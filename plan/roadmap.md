@@ -4,6 +4,8 @@ The first release is a mobile-first solo Central Park combat prototype. Its init
 
 File later implementation records when their actual runtime callers exist. The following reserved task records preserve the agreed design and dependencies; they are proposed expansion work, outside the dispatch plan. Do not infer dispatch authority or reuse their reserved IDs.
 
+Status (2026-12-03): WRECK-T3 and WRECK-T4, which these records depend on, are retired (superseded by WRECK-T11 and WRECK-T12). WRECK-T7's remaining scope was rewritten for the current code as WRECK-T22 (favourites, shared city builds and distinct failures), and curated real cities are covered by WRECK-T19. WRECK-T8 and WRECK-T9 are not part of the next slice. When their frontier is ready, re-file them against the current callers, with WRECK-T12 in place of WRECK-T4 and WRECK-T22 in place of WRECK-T7, rather than dispatching these records.
+
 ## WRECK-T7-search-and-custom-arenas.yaml
 
 ```yaml

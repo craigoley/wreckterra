@@ -1,0 +1,73 @@
+- id: WRECK-T22
+  title: Keep private favourite places on the start screen, share one city build per place, and tell a place that cannot be played apart from one worth retrying
+  repo: wreckterra
+  depends_on:
+    - WRECK-T14
+    - WRECK-T15
+    - WRECK-T19
+  priority: 1.1
+  type: implement
+  verify: auto
+  principles:
+    tdd: strict
+  budget_usd: 30
+  risk: high
+  band_meaning: span
+  origin: architect
+  files:
+    - src/maps/city-jobs.ts
+    - src/maps/tile-city.ts
+    - src/ui/StartScreen.tsx
+    - src/App.tsx
+    - src/styles.css
+    - tests/unit/city-jobs.test.ts
+    - tests/unit/favourite-places.test.tsx
+    - tests/unit/tile-city.test.ts
+  status: queued
+  attempts: 0
+  rationale: |
+    This rewrites the reserved roadmap entry WRECK-T7 for the current code; the roadmap says not to reuse its id. WRECK-T7 depends on the retired WRECK-T3 and WRECK-T4, and names files that do not exist (src/maps/discovery.ts, src/maps/jobs.ts, src/game/MapPicker.tsx). Most of it has already shipped another way: map pin and submit-only search (WRECK-T15, src/ui/StartScreen.tsx and src/ui/place-search.ts) and a live tile compiler with a device cache (WRECK-T14, src/maps/tile-city.ts and src/maps/city-cache.ts). Three of its promises are still missing in today's code:
+    (a) Private favourites. Only the last five places are kept (RECENT_KEY in StartScreen.tsx).
+    (b) One shared build per place. useStartFlow.play calls loadCity for every press, so Cancel then Play, or a double press, starts a second tile fetch while the first is still running.
+    (c) Distinct failures. LiveCityOutcome failures carry only a reason string, so "no drivable roads here" and "the network timed out" look the same, and neither offers a retry.
+    Research: OpenFreeMap's public instance is free and has no request cap, but it asks that downloads use "at most 4 parallel requests" and keeps attribution required (https://openfreemap.org/). Duplicate concurrent builds of the same tiles break that bound for no benefit.
+    Settled by lookup: is this already filed or decided? -> only as roadmap WRECK-T7, held and outside the dispatch plan (plan/roadmap.md). No task in plan/tasks.d covers favourites, build sharing or failure kinds (grep of plan/ and src/).
+    Settled by lookup: are favourites gated by progress? -> no. The brief's Progression decision says "do not make players grind to access their favorite geographic place" (WRECK-T12 brief), and WRECK-T5's sidegrades-only invariant keeps every place open.
+    Settled by lookup: may favourites leave the device? -> no. WRECK-T7's design asks for "private favorites" with no home-pin publication, and there is no server.
+    Settled by lookup: does the rest of WRECK-T7 (preview likeness and size, a replaceable geocoder) need new work? -> no. The play-area square preview and createPlaceSearch( already exist (WRECK-T15).
+    Settled by lookup: why depend on WRECK-T19? -> both change the refused screen and the start flow's pinned lookup. Building after WRECK-T19 keeps one design for that screen.
+    Sizing: risk high, band span. The failure kind is produced in tile-city.ts, the shared build lives in city-jobs.ts, and both are consumed by the flow and the refused screen in StartScreen.tsx and wired in App.tsx.
+  design: |
+    INVARIANT one-build-per-place: concurrent requests for the same rounded point (cityCacheKey( in src/maps/city-cache.ts) share one in-flight build. A cancelled flow ignores the result but does not cause a second fetch when Play is pressed again for that place.
+    INVARIANT distinct-failures: a failure is "unsupported" (no coordinates, beyond MAX_LIVE_LATITUDE, no drivable road graph or no spawn) or "retryable" (fetch, timeout or decode failure). Only a retryable failure offers "Try again", and neither generates geometry (WRECK-T14 real-data-only).
+    INVARIANT private-favourites: favourites live only in local storage under wreckterra.favourite-places.v1 and are never sent anywhere or gated by progress.
+    1. src/maps/tile-city.ts: the failed LiveCityOutcome gains `kind: "unsupported" | "retryable"`, set by the cause as above.
+    2. src/maps/city-jobs.ts exports createCityJobs(load), which wraps a loader like loadLiveCityInBrowser. While a build for a point key is running, a request for the same key gets the same promise, and every caller's progress reporter receives its messages. A finished or failed job is forgotten; the device cache already serves repeats.
+    3. src/App.tsx builds the flow's loadCity through createCityJobs( once per app.
+    4. src/ui/StartScreen.tsx: a FavouritePlaces chip group beside Recent, and a star toggle for the selected place. Up to 12 favourites, newest first, one per spot (the same rule as rememberPlace). Unreadable storage counts as no favourites, and a failed write keeps the list for the session. The refused screen shows "Try again" only for retryable failures, besides the pinned offer from WRECK-T19.
+    5. Tests with these exact titles (the acceptance proofs name them):
+       tests/unit/city-jobs.test.ts:
+       - "WRECK-T22: concurrent requests for one place share one build" — two concurrent requests for one point run one load and both resolve with its outcome, a request after the first finishes runs a new load, and different points run separately;
+       - "WRECK-T22: an unsupported place is told apart from a retryable failure" — an empty road graph is "unsupported" and a rejected fetch is "retryable".
+       tests/unit/favourite-places.test.tsx:
+       - "WRECK-T22: favourites stay on the device and never start a match" — starring adds a favourite that survives a re-render from storage, unstarring removes it, the list is capped at 12, unreadable storage shows none, no network call is made, and a favourite chip only picks the place (menus-start-play);
+       - "WRECK-T22: the refused screen offers Try again only for a retryable failure".
+  acceptance:
+    - claim: "invariant:one-build-per-place — concurrent requests for one place share one build"
+      proof: "unit test: WRECK-T22: concurrent requests for one place share one build"
+    - claim: "invariant:distinct-failures — unsupported places are told apart from retryable failures"
+      proof: "unit test: WRECK-T22: an unsupported place is told apart from a retryable failure"
+    - claim: "invariant:private-favourites — favourites persist locally, are capped, survive unreadable storage and never start a match"
+      proof: "unit test: WRECK-T22: favourites stay on the device and never start a match"
+    - claim: "The refused screen offers Try again only for a retryable failure"
+      proof: "unit test: WRECK-T22: the refused screen offers Try again only for a retryable failure"
+    - claim: "The app routes city builds through the shared jobs"
+      proof: "grep: createCityJobs( in src/App.tsx"
+    - claim: "The start screen renders favourites"
+      proof: "grep: FavouritePlaces in src/ui/StartScreen.tsx"
+  falsifier: |
+    Each of these should fail a test:
+    - Call the loader directly per request: the one-load test fails.
+    - Mark an empty road graph retryable: the failure-kind test fails.
+    - Let a favourite chip call flow.play: the menus-start-play test fails.
+  note: Filed by the architect (PLAN expand) as the current-code rewrite of roadmap WRECK-T7, whose dependencies WRECK-T3 and WRECK-T4 are retired. WRECK-T7 stays reserved and must not be dispatched.
