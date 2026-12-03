@@ -31,6 +31,13 @@
     - tests/unit/pinned-cities.test.ts
     - tests/unit/start-screen.test.tsx
     - tests/unit/tile-city.test.ts
+  # refusal-amendment (WRECK-T19, run WRECK-T19-1796263443628, 2026-12-03T02:48:17.779Z): the worker refused criterion 1 [needs-operator-input] — proposed add-precondition: record the operator decision the worker needs as a precondition, then re-dispatch
+  #   worker evidence: Acquisition requires an approved Overpass connection or the three genuine query responses with source receipts.
+  # refusal-amendment (WRECK-T19, run WRECK-T19-1796263443628, 2026-12-03T02:48:17.779Z): the worker refused criterion 4 [needs-operator-input] — proposed add-precondition: record the operator decision the worker needs as a precondition, then re-dispatch
+  #   worker evidence: The road graphs require the genuine extracts before they can be compiled and verified.
+  # refusal-amendment (WRECK-T19, run WRECK-T19-1796263443628, 2026-12-03T02:48:17.779Z): the worker refused criterion 7 [needs-operator-input] — proposed add-precondition: record the operator decision the worker needs as a precondition, then re-dispatch
+  #   worker evidence: Shibuya’s notice requires its source receipt and compiled counts.
+  #   this task is held from dispatch until its record changes; an Architect must make the change above
   status: queued
   attempts: 0
   rationale: |
