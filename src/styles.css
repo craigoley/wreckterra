@@ -79,7 +79,7 @@
 .start-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
 .results { position: absolute; inset: 0; z-index: 3; display: grid; place-content: center; gap: .75rem; text-align: center; border-radius: 12px; background: rgba(8, 13, 10, .82); font-size: 1.6rem; font-weight: 800; }
 .results p { margin: 0; }
-.results-actions { display: flex; gap: .5rem; justify-content: center; }
+.results-actions { display: flex; flex-wrap: wrap; gap: .5rem; justify-content: center; }
 .results-actions button { min-height: 3rem; padding: .5rem 1.25rem; font-size: 1rem; text-align: center; }
 .results-reward { display: grid; gap: .25rem; padding: 0 1rem; font-size: .9rem; font-weight: 600; color: #bcc7b8; }
 .progress { max-width: 640px; margin: 1.25rem auto 0; padding: .75rem 1rem; border: 1px solid #324534; border-radius: 12px; background: #131c16; font-size: .9rem; color: #bcc7b8; line-height: 1.5; overflow-wrap: anywhere; }
