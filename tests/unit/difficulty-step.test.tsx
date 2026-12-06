@@ -149,3 +149,16 @@ it("WRECK-T21: a retried match is a new result", async () => {
   expect(second).toContainEqual(first[0]);
   expect(second.find(({ id }) => id !== first[0]!.id)?.outcome).toBe("won");
 });
+
+it("WRECK-T21: a retry while the 3D view is lost holds the new match until the player resumes", async () => {
+  await playOnNormal();
+  const dialog = finish("lost");
+  act(() => { document.querySelector(".city-battle canvas")!.dispatchEvent(new Event("webglcontextlost", { cancelable: true })); });
+  fireEvent.click(dialog.getByRole("button", { name: "Retry on Easy" }));
+  advanceFrames();
+  advanceFrames();
+
+  // WRECK-T2 kept: nothing ticks while there is nothing to draw with, and the player is offered the retry.
+  expect(currentMatch().snapshot()).toMatchObject({ tick: 0, match: { difficulty: "easy" } });
+  expect(screen.getByRole("alertdialog")).toBeTruthy();
+});

@@ -3,7 +3,7 @@ import cityFile from "../public/maps/midtown/city.json";
 import { Garage, RewardSummary } from "./game/Garage";
 import { Hud } from "./game/Hud";
 import type { DrivingControls } from "./game/input";
-import { RUNNING, type LifecycleState, type PageLifecycle } from "./game/lifecycle";
+import { RUNNING, type GraphicsState, type LifecycleState, type PageLifecycle } from "./game/lifecycle";
 import { TouchControls } from "./game/TouchControls";
 import { bindMatchRuntime, CityBattle, useDriverControls, VEHICLES, type Vehicle } from "./game/VehicleScene";
 import { toCommand } from "./input/intent";
@@ -91,6 +91,8 @@ function CombatSurface({ city, place, vehicle, difficulty, controls, progress, o
   const [match, setMatch] = useState<CombatAuthority | null>(null);
   const [snapshot, setSnapshot] = useState<CombatSnapshot | null>(null);
   const [page, setPage] = useState<LifecycleState>(RUNNING);
+  // A new match (a retry on another level) gets a new runtime, which cannot hear the old canvas come back.
+  const graphicsRef = useRef<GraphicsState>("ok");
   const [failure, setFailure] = useState<string | null>(null);
   const award = useMatchReward(progress, snapshot, vehicle, place);
 
@@ -124,8 +126,12 @@ function CombatSurface({ city, place, vehicle, difficulty, controls, progress, o
         }
       },
     });
-    const runtime = bindMatchRuntime({ controls, match: current, loop, surface: stageRef.current, onChange: setPage });
+    const onChange = (state: LifecycleState) => { graphicsRef.current = state.graphics; setPage(state); };
+    const runtime = bindMatchRuntime({ controls, match: current, loop, surface: stageRef.current, onChange });
     runtimeRef.current = runtime;
+    // A match started while the view is lost waits, like the one before it, for the 3D retry and the player's resume.
+    if (graphicsRef.current !== "ok") runtime.rendererFailed();
+    graphicsRef.current = runtime.state().graphics;
     setPage(runtime.state());
     restartRef.current = () => {
       controls.clear();
