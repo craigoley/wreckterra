@@ -52,7 +52,3 @@
     - Lower the level automatically after two losses: the never-without-a-press test fails.
     - Have the retry button restart on the old level: the snapshot-names-Easy test fails.
     - Reuse the old match id for the retried match: the reward-identity test fails.
-  needs_input:
-    question: 'Pull request https://github.com/craigoley/wreckterra/pull/63 (task WRECK-T21) cannot meet these criteria without your input. "Retry on an easier level starts a fresh match on it and saves the choice". What it needs: fix stall on review:Retry on an easier level starts a fresh match on it and saves the choice: 4 rounds left it unmet with the same failure'
-    source_pr: https://github.com/craigoley/wreckterra/pull/63
-    asked_at: 2026-12-03T07:44:49.062Z
