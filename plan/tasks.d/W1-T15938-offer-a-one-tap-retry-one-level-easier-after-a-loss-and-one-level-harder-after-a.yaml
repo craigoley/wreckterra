@@ -18,7 +18,8 @@
     - src/App.tsx
     - src/styles.css
     - tests/unit/difficulty-step.test.tsx
-  status: queued
+  status: blocked
+  retirement: closed  # closed unbuilt 2026-12-07: its one criterion (retry on an easier level starts a fresh match and saves the choice) shipped in WRECK-T21 itself, wreckterra#63 merged 439e59f7 after the hand fix 2f022e6 kept play paused during graphics loss
   attempts: 0
   rationale: |
     FOLLOW-UP of WRECK-T21, filed by the sweep (W1-T12709) from https://github.com/craigoley/wreckterra/pull/63 at 80322ab4b0cc2ce0d2dd3829b974e26f45313bce: 1 of the task's 6 criteria need operator input; they move to a held follow-up task and the pull request merges on the rest.
@@ -51,7 +52,3 @@
     - Lower the level automatically after two losses: the never-without-a-press test fails.
     - Have the retry button restart on the old level: the snapshot-names-Easy test fails.
     - Reuse the old match id for the retried match: the reward-identity test fails.
-  needs_input:
-    question: 'Pull request https://github.com/craigoley/wreckterra/pull/63 (task WRECK-T21) cannot meet these criteria without your input. "Retry on an easier level starts a fresh match on it and saves the choice". What it needs: fix stall on review:Retry on an easier level starts a fresh match on it and saves the choice: 4 rounds left it unmet with the same failure'
-    source_pr: https://github.com/craigoley/wreckterra/pull/63
-    asked_at: 2026-12-03T07:44:49.062Z
