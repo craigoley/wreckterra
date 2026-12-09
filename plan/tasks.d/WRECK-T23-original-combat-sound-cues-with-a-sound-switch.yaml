@@ -1,0 +1,71 @@
+- id: WRECK-T23
+  title: Give every shot, hit, wreck, missile lock and pickup its own original synthesized sound cue, started only by a tap, held with the pause, and silenced by a remembered sound switch
+  repo: wreckterra
+  depends_on:
+    - WRECK-T2
+    - WRECK-T12
+    - WRECK-T16
+  priority: 1
+  type: implement
+  verify: auto
+  principles:
+    tdd: strict
+  budget_usd: 30
+  risk: high
+  band_meaning: span
+  origin: architect
+  files:
+    - src/game/sound.ts
+    - src/game/lifecycle.ts
+    - src/game/VehicleScene.tsx
+    - src/game/Hud.tsx
+    - src/App.tsx
+    - src/styles.css
+    - tests/unit/sound.test.tsx
+  status: queued
+  attempts: 0
+  rationale: |
+    The game is silent. src/game/lifecycle.ts says so ("The game plays no sound yet."): WRECK-T2 built an AudioPort that is created on the first tap and suspended on every pause, but nothing ever plays through it. The feel checklist every build is judged against (plan/feel-checklist.md, line 3, "Hits land") asks that every hit show feedback including a "sound cue", and that "a missile lock is obvious". Today a hit gives a red vignette and a phone buzz (vibrateOnHit in src/input/controls.ts), and a lock gives a reticle and the HUD word LOCKED, but a desktop player or an iPhone (which has no navigator.vibrate) gets no hit or lock cue that is not on screen.
+    Research: the product README (https://github.com/craigoley/wreckterra/blob/HEAD/README.md) puts "Central Park solo combat" first on the roadmap, before progression and later arenas. Driving, combat, the real city, controls and difficulty have all merged (WRECK-T1, T2, T10 to T16, T18, T21); solo combat's audio half has not. MDN's Web Audio best practices (https://developer.mozilla.org/en-US/docs/Web/API/Web_Audio_API/Best_practices) say to "Create or resume context from inside a user gesture" and "If your website or application contains sound, you should allow the user control over it ... play/stop and volume/mute controls", using role="switch" for an on/off button.
+    Settled by lookup: is this already filed or decided? -> no. No task in plan/tasks.d or plan/roadmap.md plays sound; WRECK-T2 only pauses and resumes the empty audio port (its acceptance "hidden pages pause simulation and audio"), and no source file creates an oscillator or loads a sound (grep of plan/ and src/).
+    Settled by lookup: may cues use recorded or downloaded sounds? -> no. AGENTS.md forbids copying "franchise names, characters, silhouettes, audio or assets", and the checklist line 8 asks for our own art. Every cue is synthesized at run time from oscillators and generated noise, so the repo gains no audio files and no licence to track.
+    Settled by lookup: when may sound start? -> only after a player's tap. createAudioPort makes no context until resume(), which bindPageLifecycle calls only from the player's gesture (src/game/lifecycle.ts), matching the MDN rule above.
+    Settled by lookup: may sound touch the simulation? -> no. AGENTS.md keeps the simulation "fixed-tick, seeded and independent of React/rendering", and WRECK-T18's normal-is-today invariant keeps seeded replays exact. Cues are derived from the drained SimEvent list (src/sim/contracts.ts) and the snapshot's lockId after the fact.
+    Settled by lookup: does it collide with queued WRECK-T20 or WRECK-T22? -> no. They change progress saving and the start screen; this changes the match runtime and HUD. All three touch src/App.tsx and src/styles.css only at different call sites.
+    Sizing: risk high, band span. The cue mapping and synth (sound.ts), the audio context the lifecycle already owns (lifecycle.ts, VehicleScene.tsx bindMatchRuntime), the frame loop that drains events (App.tsx) and the HUD switch (Hud.tsx) must change together, or cues play outside the pause or with no way to mute them.
+  design: |
+    INVARIANT sim-untouched: the same seed and inputs give identical snapshots and events with sound on, muted, or with no Web Audio at all. Nothing under src/sim imports sound.ts.
+    INVARIANT tap-starts-and-pause-holds: no audio context exists before a player's tap (WRECK-T2), a hidden page or lost graphics suspends it, and a cue that arrives while the context is not running is dropped, never queued, so resuming plays no burst from the time away.
+    1. src/game/lifecycle.ts: createAudioPort also exposes `context()` (the created context or null), so a player of cues uses the one context the lifecycle already suspends and resumes. Drop the "plays no sound yet" sentence.
+    2. src/game/sound.ts (no React, no DOM beyond the passed-in context):
+       - cuesFor(events, playerId, lock: { before, after }) maps a frame's SimEvents to cues: shot, missile-launched, hit (louder and lower when the player is the target), wrecked, pickup, special, launch, impact above a speed threshold, match-ended (won or lost sting), and "lock" when the player's lockId goes from null to a car. Events far from the player are quieter; at most 6 cues per frame, keeping the player's own first.
+       - createMatchSound({ context, muted }) returns playCues(cues) and setMuted(on). Each cue is a short envelope of oscillators and generated noise into one master gain; it schedules nothing while muted or while context()?.state is not "running".
+       - SOUND_KEY = "wreckterra.sound.v1" stores "on" or "off". Unreadable or blocked storage means sound on; a failed write keeps the choice for the session.
+    3. src/game/VehicleScene.tsx bindMatchRuntime returns the runtime plus its match sound, built on the port it already creates.
+    4. src/App.tsx CombatSurface's onFrame calls playCues( with cuesFor( over the drained events before pushing them to the bus. Restart drops undrained events as today, so a restart plays no old cues.
+    5. src/game/Hud.tsx: a SoundSwitch button, role="switch" with aria-checked and the label "Sound", in the HUD row beside Restart. It is a real button reachable without hover and never starts, restarts or resumes a match.
+    6. tests/unit/sound.test.tsx, with these exact titles (the acceptance proofs name them):
+       - "WRECK-T23: sound never changes the match" — two seeded city matches fed the same inputs, one with sound on and one muted with no Web Audio, end with identical snapshots and event lists;
+       - "WRECK-T23: no sound before a tap and none queued while paused" — with a fake AudioContext, no context is created before resume, cues sent while suspended schedule no nodes, and resuming after a hidden page schedules none of them;
+       - "WRECK-T23: every combat event and a new lock get their own capped cue" — cuesFor gives shots, hits, wrecks, missiles and pickups their cues, a hit on the player differs from a hit by the player, a new lock gives one lock cue and a held lock none, and a busy frame is capped at 6 with the player's cues kept;
+       - "WRECK-T23: the sound switch is remembered and silences every cue" — toggling the switch flips aria-checked, writes wreckterra.sound.v1, survives a re-render, unreadable storage shows sound on, muted playCues schedules no nodes, and pressing it does not start or resume the match.
+  acceptance:
+    - claim: "invariant:sim-untouched — sound on, muted or absent never changes a seeded match"
+      proof: "unit test: WRECK-T23: sound never changes the match"
+    - claim: "invariant:tap-starts-and-pause-holds — no sound before a tap, and cues during a pause are dropped, not replayed"
+      proof: "unit test: WRECK-T23: no sound before a tap and none queued while paused"
+    - claim: "Every combat event the player should hear, and a new missile lock, has its own capped cue"
+      proof: "unit test: WRECK-T23: every combat event and a new lock get their own capped cue"
+    - claim: "The sound switch is remembered on the device and silences every cue without touching the match"
+      proof: "unit test: WRECK-T23: the sound switch is remembered and silences every cue"
+    - claim: "The running match plays its drained events as cues"
+      proof: "grep: playCues( in src/App.tsx"
+    - claim: "The HUD carries the sound switch"
+      proof: "grep: SoundSwitch in src/game/Hud.tsx"
+  falsifier: |
+    Each of these should fail a test:
+    - Create the AudioContext when the match starts instead of on the tap: the no-sound-before-a-tap test fails.
+    - Queue cues while suspended and flush them on resume: the none-queued test fails.
+    - Play cues while muted, or forget the switch on re-render: the sound-switch test fails.
+    - Let a cue feed anything back into the match: the sound-never-changes-the-match test fails.
+  note: Filed by the architect (PLAN expand) as the next solo-combat slice after WRECK-T2, WRECK-T12 and WRECK-T16 (the game's first sound). It makes no existing task obsolete.
