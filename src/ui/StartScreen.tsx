@@ -2,8 +2,8 @@
  * Start screen: the first thing the player sees. Pick a real place on a world map (or from the
  * suggestions, the last five places played, or a name search), choose a car, and press Play.
  *
- * INVARIANT menus-start-play: a match starts only from the Play button here (or Restart on the
- * results screen). Tapping the map only moves the pin; it never loads a city or starts a match.
+ * INVARIANT menus-start-play: a match starts only from the Play button here, or a training run from the
+ * Training button (or Restart on the results screen). Tapping the map only moves the pin; it never loads a city or starts a match.
  *
  * `useStartFlow` owns the flow (start -> loading -> playing, or refused) so `App` can drive it; the
  * map is created through the `MapFactory` seam so tests (and devices without WebGL) can replace it.
@@ -100,7 +100,7 @@ export type FlowPhase =
   | { name: "start" }
   | { name: "loading"; place: Place; message: string }
   | { name: "refused"; place: Place; reason: string }
-  | { name: "playing"; place: Place; city: CityData; live: boolean };
+  | { name: "playing"; place: Place; city: CityData; live: boolean; /** A training run: targets that never fire, and no reward. */ training: boolean };
 
 export interface PickedPlace { place: Place; /** True when the map should fly to it (a list or search pick, not a tap on the map). */ fly: boolean }
 
@@ -118,6 +118,8 @@ export interface StartFlow {
   play(place: Place): void;
   /** Play the pinned Midtown city, offered after a refusal. */
   playPinned(): void;
+  /** Start a training run in the pinned Midtown city. Called only from the Training button; never loads a city. */
+  train(): void;
   /** Back to the start screen (also cancels a load in progress). */
   changePlace(): void;
 }
@@ -146,7 +148,7 @@ export function useStartFlow(deps: StartFlowDeps): StartFlow {
         if (!live()) return;
         if (outcome.ok) {
           setRecent(rememberPlace(storage.current ?? null, place));
-          setPhase({ name: "playing", place, city: outcome.city, live: true });
+          setPhase({ name: "playing", place, city: outcome.city, live: true, training: false });
         } else {
           setPhase({ name: "refused", place, reason: outcome.reason });
         }
@@ -171,7 +173,13 @@ export function useStartFlow(deps: StartFlowDeps): StartFlow {
       const city = depsRef.current.pinned;
       if (!city) return;
       token.current += 1;
-      setPhase({ name: "playing", place: MIDTOWN, city, live: false });
+      setPhase({ name: "playing", place: MIDTOWN, city, live: false, training: false });
+    },
+    train: () => {
+      const city = depsRef.current.pinned;
+      if (!city) return;
+      token.current += 1;
+      setPhase({ name: "playing", place: MIDTOWN, city, live: false, training: true });
     },
     changePlace: () => { token.current += 1; setPhase({ name: "start" }); },
   };
@@ -381,6 +389,10 @@ export function StartScreen({ flow, search, selected, onSelectVehicle, createMap
       <dl className="stats" aria-live="polite"><div><dt>Speed</dt><dd>{vehicle.speed} / 5</dd></div><div><dt>Armor</dt><dd>{vehicle.armor} / 5</dd></div><div><dt>Arena</dt><dd>{picked.place.name}</dd></div></dl>
     </section>
     <ControlsCard mode={mode} />
-    <button type="button" className="play" onClick={() => flow.play(picked.place)}>Play</button>
+    <div className="start-buttons">
+      <button type="button" className="play" onClick={() => flow.play(picked.place)}>Play</button>
+      <button type="button" className="train" disabled={!flow.pinnedAvailable} aria-describedby="train-note" onClick={flow.train}>Training</button>
+    </div>
+    <p id="train-note" className="train-note">{flow.pinnedAvailable ? "Learn the controls against targets that never shoot back" : "Training needs the pinned Midtown city, which could not be read."}</p>
   </section>;
 }

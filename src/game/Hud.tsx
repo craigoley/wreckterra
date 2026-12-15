@@ -1,6 +1,7 @@
 import type { CombatSnapshot, SpecialKind } from "../sim/contracts";
 import { PLAYER_ID } from "../sim/combat";
 import { TICK_RATE } from "../sim/contracts";
+import { TRAINING_STEPS, type TrainingDone } from "./training";
 
 const SPECIAL_NAMES: Record<SpecialKind, string> = { repair: "Repair kit", shockwave: "Shockwave", afterburner: "Afterburner" };
 
@@ -46,6 +47,19 @@ function Radar({ snapshot }: { snapshot: CombatSnapshot }) {
   );
 }
 
+/** The moves to learn in a training run, each with its done state for assistive tech. */
+function TrainingChecklist({ done }: { done: TrainingDone }) {
+  const left = TRAINING_STEPS.filter((step) => !done.has(step.id)).length;
+  return <section className="training" aria-label="Training checklist">
+    <p className="training-title">Training: {left === 0 ? "all moves learned" : `${left} to go`}</p>
+    <ul className="training-steps">
+      {TRAINING_STEPS.map((step) => <li key={step.id} className={done.has(step.id) ? "training-done" : undefined}>
+        <span aria-hidden="true">{done.has(step.id) ? "✓" : "○"}</span> {step.label}<span className="visually-hidden">{done.has(step.id) ? ": done" : ": to do"}</span>
+      </li>)}
+    </ul>
+  </section>;
+}
+
 function SoundSwitch({ muted, onToggle }: { muted: boolean; onToggle: () => void }) {
   return <button type="button" role="switch" aria-label="Sound" aria-checked={!muted} className="sound-switch" onClick={onToggle}>
     Sound <span aria-hidden="true">{muted ? "Off" : "On"}</span>
@@ -53,8 +67,10 @@ function SoundSwitch({ muted, onToggle }: { muted: boolean; onToggle: () => void
 }
 
 /** Always-visible health, ammo, special, lock and match state, with a one-tap restart. */
-export function Hud({ snapshot, onRestart, muted, onToggleSound }: {
+export function Hud({ snapshot, onRestart, muted, onToggleSound, training }: {
   snapshot: CombatSnapshot;
+  /** The finished training steps; given only in a training run, which shows the checklist. */
+  training?: TrainingDone;
   onRestart: () => void;
   muted: boolean;
   onToggleSound: () => void;
@@ -90,6 +106,7 @@ export function Hud({ snapshot, onRestart, muted, onToggleSound }: {
         <span>{Math.round(Math.abs(player.speed) * 3.6)} km/h</span>
         <Radar snapshot={snapshot} />
       </div>
+      {training && <TrainingChecklist done={training} />}
       {match.status !== "running" && (
         <p className={`banner banner-${match.status}`} role="status">
           {match.status === "won"
