@@ -61,7 +61,7 @@
     - claim: "The running match plays its drained events as cues"
       proof: "grep: playCues( in src/App.tsx"
     - claim: "The HUD carries the sound switch"
-      proof: "grep: SoundSwitch in src/game/Hud.tsx"
+      proof: "grep: \\bSoundSwitch\\b in src/game/Hud.tsx"
   falsifier: |
     Each of these should fail a test:
     - Create the AudioContext when the match starts instead of on the tap: the no-sound-before-a-tap test fails.
