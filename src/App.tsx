@@ -1,11 +1,12 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import cityFile from "../public/maps/midtown/city.json";
 import { Garage, RewardSummary } from "./game/Garage";
 import { Hud } from "./game/Hud";
 import type { DrivingControls } from "./game/input";
-import { RUNNING, type GraphicsState, type LifecycleState, type PageLifecycle } from "./game/lifecycle";
+import { RUNNING, type GraphicsState, type LifecycleState } from "./game/lifecycle";
+import { cuesFor, readSoundMuted, saveSoundMuted } from "./game/sound";
 import { TouchControls } from "./game/TouchControls";
-import { bindMatchRuntime, CityBattle, useDriverControls, VEHICLES, type Vehicle } from "./game/VehicleScene";
+import { bindMatchRuntime, CityBattle, useDriverControls, VEHICLES, type MatchRuntimeHandle, type Vehicle } from "./game/VehicleScene";
 import { toCommand } from "./input/intent";
 import type { LatLon } from "./maps/city-cache";
 import type { CityData } from "./maps/city-compiler";
@@ -74,18 +75,21 @@ function useMatchReward(progress: ProgressStore, snapshot: CombatSnapshot | null
   return award;
 }
 
-function CombatSurface({ city, place, vehicle, difficulty, controls, progress, onChangePlace, onRetryDifficulty }: {
+function CombatSurface({ city, place, vehicle, difficulty, controls, progress, muted, onSoundChange, onChangePlace, onRetryDifficulty }: {
   city: CityData;
   place: Place;
   vehicle: Vehicle;
   difficulty: Difficulty;
   controls: DrivingControls;
   progress: ProgressStore;
+  muted: boolean;
+  onSoundChange: (muted: boolean) => void;
   onChangePlace: () => void;
   onRetryDifficulty: (level: Difficulty) => void;
 }) {
   const stageRef = useRef<HTMLDivElement>(null);
-  const runtimeRef = useRef<PageLifecycle | null>(null);
+  const runtimeRef = useRef<MatchRuntimeHandle | null>(null);
+  const currentMute = useEffectEvent(() => muted);
   const restartRef = useRef<() => void>(() => undefined);
   const bus = useRef<EventBus>({ events: [] });
   const [match, setMatch] = useState<CombatAuthority | null>(null);
@@ -106,6 +110,7 @@ function CombatSurface({ city, place, vehicle, difficulty, controls, progress, o
     bus.current.events.length = 0;
     let shownTick = 0;
     let shownStatus = current.snapshot().match.status;
+    let previousLock: string | null = null;
     const loop = startLoop(current, {
       sample: (target) => {
         // Keyboard, gamepad and touch all arrive as one intent.
@@ -118,7 +123,11 @@ function CombatSurface({ city, place, vehicle, difficulty, controls, progress, o
         // tick (a high refresh rate, or jitter) keeps the latch, so the next sample still carries the press.
         if (ticks > 0) controls.consume();
         const next = frame as CombatSnapshot;
-        pushEvents(bus.current, current.drainEvents());
+        const events = current.drainEvents();
+        const lock = next.vehicles.find((car) => car.playerId === PLAYER_ID)?.lockId ?? null;
+        runtime.sound.playCues(cuesFor(events, PLAYER_ID, { before: previousLock, after: lock }, next));
+        previousLock = lock;
+        pushEvents(bus.current, events);
         if (next.tick - shownTick >= HUD_EVERY_TICKS || next.tick < shownTick || next.match.status !== shownStatus) {
           shownTick = next.tick;
           shownStatus = next.match.status;
@@ -127,7 +136,7 @@ function CombatSurface({ city, place, vehicle, difficulty, controls, progress, o
       },
     });
     const onChange = (state: LifecycleState) => { graphicsRef.current = state.graphics; setPage(state); };
-    const runtime = bindMatchRuntime({ controls, match: current, loop, surface: stageRef.current, onChange });
+    const runtime = bindMatchRuntime({ controls, match: current, loop, surface: stageRef.current, onChange, muted: currentMute() });
     runtimeRef.current = runtime;
     // A match started while the view is lost waits, like the one before it, for the 3D retry and the player's resume.
     if (graphicsRef.current !== "ok") runtime.rendererFailed();
@@ -138,6 +147,8 @@ function CombatSurface({ city, place, vehicle, difficulty, controls, progress, o
       current.restart();
       current.drainEvents();
       bus.current.events.length = 0;
+      previousLock = null;
+      runtime.sound.clear();
       shownTick = 0;
       shownStatus = "running";
       // A restart is a tap, so it resumes too; it stays paused while there is nothing to draw with.
@@ -168,8 +179,12 @@ function CombatSurface({ city, place, vehicle, difficulty, controls, progress, o
   const won = result?.status === "won";
   const retryLevel = result && stepDifficulty(result.difficulty, won ? "harder" : "easier");
   const retry = DIFFICULTIES.find(({ id }) => id === retryLevel);
+  const toggleSound = () => {
+    runtimeRef.current?.sound.setMuted(!muted);
+    onSoundChange(!muted);
+  };
   return <section className="drive" aria-label="Combat city">
-    {snapshot && <Hud snapshot={snapshot} onRestart={() => restartRef.current()} />}
+    {snapshot && <Hud snapshot={snapshot} onRestart={() => restartRef.current()} muted={muted} onToggleSound={toggleSound} />}
     <div ref={stageRef} className="drive-stage" style={{ position: "relative", maxWidth: "none" }}>
       {match && <CityBattle city={city} match={match} bus={bus} vehicle={vehicle} page={page} onRendererFailed={rendererFailed} onRetry={retryRenderer} />}
       <div aria-hidden="true" style={{ position: "absolute", inset: 0, borderRadius: 12, pointerEvents: "none", boxShadow: hurt ? "inset 0 0 70px 18px rgba(232,60,40,0.55)" : "inset 0 0 0 0 rgba(232,60,40,0)", transition: "box-shadow 120ms ease-out" }} />
@@ -186,7 +201,7 @@ function CombatSurface({ city, place, vehicle, difficulty, controls, progress, o
       </div>}
       {page.paused && page.graphics === "ok" && <button type="button" className="resume" onClick={() => runtimeRef.current?.resume()}>Paused — tap to resume</button>}
     </div>
-    <p className="drive-hint">On a phone, drag the left side to steer (drag down to reverse) and use the buttons on the right to brake and fire; Auto gas keeps you driving. On a keyboard, WASD or arrows drive, Space fires, Q fires a missile, E uses your special, Shift is the handbrake and R restarts. A gamepad works too.</p>
+    <p className="drive-hint">Tap the arena to activate sound. On a phone, drag the left side to steer (drag down to reverse) and use the buttons on the right to brake and fire; Auto gas keeps you driving. On a keyboard, WASD or arrows drive, Space fires, Q fires a missile, E uses your special, Shift is the handbrake and R restarts. A gamepad works too.</p>
   </section>;
 }
 
@@ -209,12 +224,14 @@ export default function App({ loadCity = loadLiveCityInBrowser, search, createMa
   const { phase } = flow;
   // Progress lives here, above the match and its renderer, so neither can take it down with them.
   const [progress] = useState(() => createProgressStore());
+  const [muted, setMuted] = useState(readSoundMuted);
+  const changeSound = (next: boolean) => { setMuted(next); saveSoundMuted(next); };
   useEffect(() => saveOnInterruption(progress), [progress]);
   const leaveMatch = () => { progress.save(); flow.changePlace(); };
   return <main>
     <header><a className="arcade" href="https://www.oleyarcade.com/">← OleyArcade</a><span className="edition">{phase.name === "playing" ? phase.place.name : "Garage preview"}</span></header>
     {phase.name === "playing"
-      ? <CombatSurface city={phase.city} place={phase.place} vehicle={vehicle} difficulty={flow.difficulty} controls={controls} progress={progress} onChangePlace={leaveMatch} onRetryDifficulty={flow.setDifficulty} />
+      ? <CombatSurface city={phase.city} place={phase.place} vehicle={vehicle} difficulty={flow.difficulty} controls={controls} progress={progress} muted={muted} onSoundChange={changeSound} onChangePlace={leaveMatch} onRetryDifficulty={flow.setDifficulty} />
       : <>
         <section className="intro" aria-labelledby="title"><p className="eyebrow">The world is your arena</p><h1 id="title">WRECK<span>TERRA</span></h1><p className="lede">Take the scenic route.<br/>Leave a wreck.</p></section>
         <StartScreen flow={flow} search={placeSearch} selected={selected} onSelectVehicle={setSelected} createMap={createMap} />
