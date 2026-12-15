@@ -1,0 +1,74 @@
+- id: WRECK-T24
+  title: Add a Training run in the pinned Midtown city, with four target cars that never shoot back and a checklist of moves to learn, started from its own button and earning no reward
+  repo: wreckterra
+  depends_on:
+    - WRECK-T12
+    - WRECK-T15
+    - WRECK-T18
+  priority: 1
+  type: implement
+  verify: auto
+  principles:
+    tdd: strict
+  budget_usd: 30
+  risk: high
+  band_meaning: span
+  origin: architect
+  files:
+    - src/sim/combat.ts
+    - src/game/training.ts
+    - src/game/Hud.tsx
+    - src/ui/StartScreen.tsx
+    - src/App.tsx
+    - src/styles.css
+    - tests/unit/training.test.tsx
+  status: queued
+  attempts: 0
+  rationale: |
+    The approved product brief's "First release" decision is "Solo first with training and short skirmishes" (quoted in WRECK-T12's design), and its objective is a "training and skirmish prototype". The short skirmish has shipped (WRECK-T10, T12, T13, T16, T18, T21, T23); training never did. It lived in WRECK-T4's design ("Deliver training and a 3-6 minute timed solo battle"), and WRECK-T4 was retired and replaced by WRECK-T12, which carried the skirmish over but not the training. Today a new player's first contact is a live match against four armed bots. The held release task WRECK-T6 also needs training to exist: its iPhone receipt is "a physical iPhone Safari playthrough (training plus a complete skirmish ...)".
+    Research: the product README (https://github.com/craigoley/wreckterra/blob/HEAD/README.md) puts "Central Park solo combat" first on the roadmap, before progression, curated and searched arenas, World Drive and online authority. Training is the part of that first step still missing. The README also says to "File implementation tasks against actual runtime callers"; this task names them: createCityMatch( in src/sim/combat.ts, the bot fire gate in src/sim/bots.ts (`tick >= rules.botGraceTicks`), useStartFlow in src/ui/StartScreen.tsx and CombatSurface in src/App.tsx.
+    Settled by lookup: is this already filed or decided? -> no. No file under src/ mentions training (grep), no shard in plan/tasks.d or entry in plan/roadmap.md files it, and only the retired WRECK-T4 designed it.
+    Settled by lookup: where does training take place? -> the pinned Midtown city bundled in src/App.tsx (PINNED_CITY, parsed from public/maps/midtown/city.json). It needs no tile request, works offline, and always opens, so a first-time player is never stopped by a refused live build. Live places stay for skirmishes.
+    Settled by lookup: may training touch skirmish rules or seeded replays? -> no. AGENTS.md keeps the simulation "fixed-tick, seeded and independent of React/rendering". WRECK-T18 pins Normal to today's bot rules ("WRECK-T18: normal difficulty equals today's bot rules"). Training is one opt-in option; a match that does not set it runs exactly as now.
+    Settled by lookup: how are bots made harmless without new bot code? -> bots fire guns, missiles and specials only inside the `tick >= rules.botGraceTicks` gate in src/sim/bots.ts. Training passes rules whose grace never ends, so bots still drive and chase as moving targets but never attack. Bot driving and routing are unchanged.
+    Settled by lookup: does training earn garage points or passport stamps? -> no. WRECK-T5 rewards a finished match once, and the brief's Progression decision says not to make players grind. A run against targets that cannot fight back is not a match result. So training records nothing, is open from the start and is never gated by progress. This keeps it away from WRECK-T20's progress files (src/progress/*).
+    Settled by lookup: does it collide with queued WRECK-T19, WRECK-T20 or WRECK-T22? -> only at different call sites. WRECK-T19 and WRECK-T22 change the refused screen and the live-load path of StartScreen.tsx; this adds a button and a flow action on the start view. WRECK-T20 changes useMatchReward's fields; this skips that hook only in training.
+    Sizing: risk high, band span. The training option (combat.ts), the checklist (training.ts), the HUD that shows it, the start button and flow action (StartScreen.tsx) and the App wiring that skips rewards must change together. Otherwise training could earn rewards, use a live load, or show a checklist for a match whose bots fight back.
+  design: |
+    INVARIANT skirmish-unchanged: a match created without `training` (or with `training: false`) gives identical snapshots and events for the same seed and inputs, on every level. CONTRACT_VERSION, MatchState and the snapshot shape are unchanged; training is not written into the snapshot.
+    INVARIANT one-reward-per-skirmish: a finished skirmish is still rewarded once, and again only for a new match (WRECK-T5).
+    INVARIANT menus-start-nothing: picking a place, a car or a level still never starts anything. Play starts a skirmish and the new Training button starts training; nothing else starts a run (WRECK-T15).
+    1. src/sim/combat.ts: CombatOptions gains `training?: boolean`. When it is true, createCityMatch uses difficultyRules("easy") with botGraceTicks set to Number.POSITIVE_INFINITY, so bots chase but never fire, launch missiles or use specials. Everything else stays the same: spawns, pickups, the player's weapons, the five-minute limit and the win rule. Restart keeps the option.
+    2. src/game/training.ts (no React): TRAINING_STEPS lists, in order: drive (player speed at or above 8), land a gun hit, lock on and fire a missile (a player missile-launched event with a targetId), use your special, grab a pickup, and wreck a target. trainingSteps(previous, events, snapshot, playerId) returns the next done-set. Only the player's own events count, a step once done stays done, and an empty set comes back after a restart.
+    3. src/ui/StartScreen.tsx: StartFlow gains train(). It sets phase "playing" with place MIDTOWN, the pinned city, live false and training true, and never calls loadCity. The start view shows a "Training" button beside Play with the line "Learn the controls against targets that never shoot back". It is disabled, with a stated reason, when the pinned city could not be read. FlowPhase "playing" gains `training: boolean`, which is false for play() and playPinned().
+    4. src/App.tsx: CombatSurface takes `training` and passes it to createCityMatch(. In training it folds each frame's drained events through trainingSteps( and does not call awardMatch. Its results dialog says "Training complete" when every step is done and "Training over" otherwise, and offers Restart and "Back to start" with no difficulty-retry button.
+    5. src/game/Hud.tsx: a TrainingChecklist (a list with each step's done state for assistive tech) appears in the HUD only in training. It stays visible on a phone without covering the touch controls.
+    6. tests/unit/training.test.tsx, with these exact titles (the acceptance proofs name them):
+       - "WRECK-T24: a match without training replays exactly as before" — on each level, a seeded city match with `training` omitted and one with `training: false`, fed the same inputs, end with identical snapshots and event lists;
+       - "WRECK-T24: training bots chase but never fire" — in a seeded training match the player sits still in range for 60 seconds, takes no damage and sees no bot shot, missile or special events, while bots close the distance to the player;
+       - "WRECK-T24: the checklist follows only the player's own moves" — each step is marked by its own player event, a bot's pickup or hit marks nothing, a done step stays done, and a restart clears the list;
+       - "WRECK-T24: training starts in pinned Midtown without a tile request and earns nothing" — render App with a loadCity spy, press Training: the spy is never called, the HUD shows the checklist, and a finished run leaves the progress store's matches and points unchanged.
+  acceptance:
+    - claim: "invariant:skirmish-unchanged — a match that does not opt into training replays exactly as before on every level"
+      proof: "unit test: WRECK-T24: a match without training replays exactly as before"
+    - claim: "invariant:one-reward-per-skirmish — a finished skirmish is still rewarded once, and again only for a new match"
+      proof: "unit test: WRECK-T5: the running app awards a finished match once, and again only for a new match"
+    - claim: "invariant:menus-start-nothing — picking a place, car or level still starts nothing; only Play and Training start a run"
+      proof: "unit test: WRECK-T15: only the Play button starts a match"
+    - claim: "Training bots drive at the player but never shoot, launch missiles or use specials"
+      proof: "unit test: WRECK-T24: training bots chase but never fire"
+    - claim: "The training checklist is driven only by the player's own events and resets on restart"
+      proof: "unit test: WRECK-T24: the checklist follows only the player's own moves"
+    - claim: "Training opens the pinned Midtown city without a tile request and records no reward"
+      proof: "unit test: WRECK-T24: training starts in pinned Midtown without a tile request and earns nothing"
+    - claim: "The running match folds its events into the training checklist"
+      proof: "grep: trainingSteps( in src/App.tsx"
+    - claim: "The HUD renders the training checklist element (JSX render site, not a bare mention)"
+      proof: "grep: <TrainingChecklist in src/game/Hud.tsx"
+  falsifier: |
+    Each of these should fail a test:
+    - Make training only lower bot damage instead of closing the fire gate: the never-fire test fails.
+    - Let `training` change the rng draw order or rules when it is false: the replays-exactly test fails.
+    - Count a bot's pickup toward the checklist: the player's-own-moves test fails.
+    - Route Training through loadCity, or call awardMatch at the end of a run: the pinned-Midtown test fails.
+  note: Filed by the architect (PLAN expand) as the remaining half of the brief's first release ("training and short skirmishes"), which WRECK-T4 designed and WRECK-T12 did not carry over. It makes no existing task obsolete, and WRECK-T6's iPhone playthrough can then include training.
