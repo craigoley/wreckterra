@@ -31,21 +31,22 @@ export interface AudioOutput extends AudioPort {
   close(): unknown;
 }
 
-function browserAudio(): AudioOutput | null {
+function browserAudio(): AudioContext | null {
   // Older iPhones only have the prefixed constructor.
-  const scope = globalThis as { AudioContext?: new () => AudioOutput; webkitAudioContext?: new () => AudioOutput };
+  const scope = globalThis as { AudioContext?: typeof AudioContext; webkitAudioContext?: typeof AudioContext };
   const Context = scope.AudioContext ?? scope.webkitAudioContext;
   return Context ? new Context() : null;
 }
 
 /**
- * The page's real audio output. The game plays no sound yet. No context exists until the first
- * `resume`, which must come from a user gesture; where there is no Web Audio it does nothing.
+ * The page's real audio output. No context exists until the first `resume`, which must come from a
+ * user gesture. Where there is no Web Audio it does nothing.
  */
-export function createAudioPort(create: () => AudioOutput | null = browserAudio): AudioOutput {
-  let output: AudioOutput | null = null;
+export function createAudioPort(create: () => AudioContext | null = browserAudio): AudioOutput & { context(): AudioContext | null } {
+  let output: AudioContext | null = null;
   let closed = false;
   return {
+    context: () => output,
     suspend: () => output?.suspend(),
     resume() {
       if (closed) return undefined;

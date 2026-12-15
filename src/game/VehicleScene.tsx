@@ -7,6 +7,7 @@ import type { CombatAuthority } from "../sim/contracts";
 import type { EventBus, LoopHandle } from "../sim/world";
 import { bindDrivingInput, createDrivingControls, type DrivingControls } from "./input";
 import { bindPageLifecycle, createAudioPort, type LifecycleState, type PageLifecycle } from "./lifecycle";
+import { createMatchSound } from "./sound";
 
 export const VEHICLES = [
   { id: "switchback", name: "Switchback", role: "All-rounder", color: "#e88b43", speed: 3, armor: 3 },
@@ -28,13 +29,18 @@ export interface MatchRuntime {
   /** The element holding the 3D view and the touch controls. */
   surface: Element | null;
   onChange: (state: LifecycleState) => void;
+  muted?: boolean;
+}
+
+export interface MatchRuntimeHandle extends PageLifecycle {
+  sound: ReturnType<typeof createMatchSound>;
 }
 
 /**
  * Wire one running match to the page: every interruption releases the held controls in the simulation
  * as well as on screen, and a hidden page or lost graphics holds the match until the player resumes.
  */
-export function bindMatchRuntime({ controls, match, loop, surface, onChange }: MatchRuntime): PageLifecycle {
+export function bindMatchRuntime({ controls, match, loop, surface, onChange, muted = false }: MatchRuntime): MatchRuntimeHandle {
   const playerId = match.snapshot().vehicles[0]!.playerId;
   const detachInput = bindDrivingInput(controls, {
     surface,
@@ -42,7 +48,27 @@ export function bindMatchRuntime({ controls, match, loop, surface, onChange }: M
   });
   const audio = createAudioPort();
   const lifecycle = bindPageLifecycle({ loop, surface, audio, onChange, onPause: () => controls.clear() });
-  return { ...lifecycle, dispose: () => { lifecycle.dispose(); detachInput(); audio.close(); } };
+  const sound = createMatchSound({ context: audio.context, muted });
+  const activateAudio = (event: Event) => {
+    const { pointerType, button } = event as PointerEvent;
+    // Browsers grant activation on mouse press and on touch or pen release.
+    if (button !== 0 || (pointerType === "mouse") !== (event.type === "pointerdown")) return;
+    if (!lifecycle.state().paused && audio.context()?.state !== "running") lifecycle.resume();
+  };
+  surface?.addEventListener("pointerdown", activateAudio, true);
+  surface?.addEventListener("pointerup", activateAudio, true);
+  return {
+    ...lifecycle,
+    sound,
+    dispose() {
+      surface?.removeEventListener("pointerdown", activateAudio, true);
+      surface?.removeEventListener("pointerup", activateAudio, true);
+      lifecycle.dispose();
+      detachInput();
+      sound.clear();
+      audio.close();
+    },
+  };
 }
 
 export function VehicleScene({ vehicle }: { vehicle: Vehicle }) {
