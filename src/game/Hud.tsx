@@ -46,8 +46,19 @@ function Radar({ snapshot }: { snapshot: CombatSnapshot }) {
   );
 }
 
+function SoundSwitch({ muted, onToggle }: { muted: boolean; onToggle: () => void }) {
+  return <button type="button" role="switch" aria-label="Sound" aria-checked={!muted} className="sound-switch" onClick={onToggle}>
+    Sound <span aria-hidden="true">{muted ? "Off" : "On"}</span>
+  </button>;
+}
+
 /** Always-visible health, ammo, special, lock and match state, with a one-tap restart. */
-export function Hud({ snapshot, onRestart }: { snapshot: CombatSnapshot; onRestart: () => void }) {
+export function Hud({ snapshot, onRestart, muted, onToggleSound }: {
+  snapshot: CombatSnapshot;
+  onRestart: () => void;
+  muted: boolean;
+  onToggleSound: () => void;
+}) {
   const player = snapshot.vehicles.find((v) => v.playerId === PLAYER_ID);
   if (!player) return null;
   const { match } = snapshot;
@@ -66,7 +77,10 @@ export function Hud({ snapshot, onRestart }: { snapshot: CombatSnapshot; onResta
           <span className="hud-value">{Math.round(player.health)} / {player.maxHealth}</span>
         </div>
         <div className="hud-clock" aria-label="Time left">{clock((match.timeLimitTicks - elapsed) / TICK_RATE)}</div>
-        <button type="button" className="restart" onClick={onRestart}>Restart</button>
+        <div className="hud-actions">
+          <SoundSwitch muted={muted} onToggle={onToggleSound} />
+          <button type="button" className="restart" onClick={onRestart}>Restart</button>
+        </div>
       </div>
       <div className="hud-row hud-stats">
         <span>Missiles {player.missiles}/{player.maxMissiles}</span>
