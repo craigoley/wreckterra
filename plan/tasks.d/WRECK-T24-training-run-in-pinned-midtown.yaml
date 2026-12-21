@@ -52,8 +52,10 @@
     - claim: "invariant:skirmish-unchanged — a match that does not opt into training replays exactly as before on every level"
       proof: "unit test: WRECK-T24: a match without training replays exactly as before"
     - claim: "invariant:one-reward-per-skirmish — a finished skirmish is still rewarded once, and again only for a new match"
+      kind: guard
       proof: "unit test: WRECK-T5: the running app awards a finished match once, and again only for a new match"
     - claim: "invariant:menus-start-nothing — picking a place, car or level still starts nothing; only Play and Training start a run"
+      kind: guard
       proof: "unit test: WRECK-T15: only the Play button starts a match"
     - claim: "Training bots drive at the player but never shoot, launch missiles or use specials"
       proof: "unit test: WRECK-T24: training bots chase but never fire"
