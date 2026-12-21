@@ -9,6 +9,7 @@
  * scripts/acquire-midtown.mjs) at development time. Production never calls a map data server for them.
  */
 import type { CityData } from "./city-compiler";
+import { loadCity } from "./midtown";
 
 export interface PinnedCity {
   id: string;
@@ -38,7 +39,6 @@ export function findPinnedCity(place: { name: string; lat: number; lon: number }
 }
 
 /** Load a pinned copy from our own origin. */
-export async function loadPinnedCity(entry: PinnedCity, fetchImpl: typeof fetch = fetch): Promise<CityData> {
-  const { loadCity } = await import("./midtown");
+export function loadPinnedCity(entry: PinnedCity, fetchImpl: typeof fetch = fetch): Promise<CityData> {
   return loadCity(entry.url, fetchImpl);
 }
