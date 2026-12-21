@@ -11,12 +11,13 @@
  */
 import { VEHICLE_KINDS } from "../sim/arena";
 import type { MatchReason, VehicleKind } from "../sim/contracts";
+import { isDifficulty, type Difficulty } from "../sim/difficulty";
 
 export const PROFILE_KEY = "wreckterra.profile";
 /** Where a damaged save is copied before a new one replaces it. */
 export const DAMAGED_KEY = "wreckterra.profile.damaged";
 export const PROFILE_FORMAT = "wreckterra-profile";
-export const PROFILE_VERSION = 1;
+export const PROFILE_VERSION = 2;
 
 /** One finished match. Rewards are derived from these facts, never stored as running totals. */
 export interface MatchRecord {
@@ -25,6 +26,7 @@ export interface MatchRecord {
   outcome: "won" | "lost";
   reason: MatchReason;
   ticks: number;
+  difficulty: Difficulty | null;
   /** The curated place the match was fought in, or null anywhere else. */
   passport: string | null;
   /** The vehicle was still locked when this match was played. */
@@ -53,8 +55,16 @@ export function mergeProfiles(base: Profile, extra: Profile): Profile {
 /** Turns data of version N into version N + 1. */
 export type Migration = (data: Record<string, unknown>) => Record<string, unknown>;
 
-/** Keyed by the version migrated from. Version 1 is the first format, so there is nothing to migrate yet. */
-export const MIGRATIONS: Readonly<Record<number, Migration>> = {};
+/** Keyed by the version migrated from. */
+export const MIGRATIONS: Readonly<Record<number, Migration>> = {
+  1: (data) => ({
+    ...data,
+    version: 2,
+    matches: Array.isArray(data.matches)
+      ? data.matches.map((record: unknown) => isObject(record) ? { ...record, difficulty: null } : record)
+      : data.matches,
+  }),
+};
 
 export type Decoded =
   | { ok: true; profile: Profile; migrated: boolean }
@@ -72,13 +82,14 @@ function isObject(value: unknown): value is Record<string, unknown> {
 
 function readRecord(value: unknown): MatchRecord | null {
   if (!isObject(value)) return null;
-  const { id, vehicle, outcome, reason, ticks, passport, testDrive } = value;
+  const { id, vehicle, outcome, reason, ticks, difficulty, passport, testDrive } = value;
   if (typeof id !== "string" || id.length === 0) return null;
   if (!VEHICLE_KINDS.includes(vehicle as VehicleKind) || (outcome !== "won" && outcome !== "lost")) return null;
   if (!REASONS.includes(reason as MatchReason) || typeof ticks !== "number" || !Number.isInteger(ticks) || ticks < 0) return null;
+  if (difficulty !== null && !isDifficulty(difficulty)) return null;
   if ((passport !== null && typeof passport !== "string") || typeof testDrive !== "boolean") return null;
   // A file cannot declare itself verified: only a server could, and there is none yet.
-  return { id, vehicle: vehicle as VehicleKind, outcome, reason: reason as MatchReason, ticks, passport, testDrive, verified: false };
+  return { id, vehicle: vehicle as VehicleKind, outcome, reason: reason as MatchReason, ticks, difficulty, passport, testDrive, verified: false };
 }
 
 const corrupt = (detail: string): Decoded => ({ ok: false, kind: "corrupt", detail });
