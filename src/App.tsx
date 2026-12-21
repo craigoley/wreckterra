@@ -2,6 +2,7 @@ import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react"
 import cityFile from "../public/maps/midtown/city.json";
 import { Garage, RewardSummary } from "./game/Garage";
 import { Hud } from "./game/Hud";
+import { NO_TRAINING_DONE, trainingComplete, trainingSteps, type TrainingDone } from "./game/training";
 import type { DrivingControls } from "./game/input";
 import { RUNNING, type GraphicsState, type LifecycleState } from "./game/lifecycle";
 import { cuesFor, readSoundMuted, saveSoundMuted } from "./game/sound";
@@ -60,12 +61,13 @@ function passportName(place: Place): string | null {
 }
 
 /** Reward each play of a match once, as soon as it ends. Returns the reward to show, or null while running. */
-function useMatchReward(progress: ProgressStore, snapshot: CombatSnapshot | null, vehicle: Vehicle, place: Place): Award | null {
+function useMatchReward(progress: ProgressStore, snapshot: CombatSnapshot | null, vehicle: Vehicle, place: Place, training: boolean): Award | null {
   const playId = useRef<string | null>(null);
   const [award, setAward] = useState<Award | null>(null);
   const status = snapshot?.match.status;
   useEffect(() => {
-    if (!snapshot) return;
+    // A training run is not a match result: it records nothing.
+    if (training || !snapshot) return;
     // A running match is a new play: the next result gets its own id.
     if (snapshot.match.status === "running") { playId.current = null; setAward(null); return; }
     playId.current ??= newMatchId();
@@ -80,14 +82,16 @@ function useMatchReward(progress: ProgressStore, snapshot: CombatSnapshot | null
     }));
     // Keyed on the status alone: later snapshots of an ended match are the same result.
   }, [status]);
-  return award;
+  return training ? null : award;
 }
 
-function CombatSurface({ city, place, vehicle, difficulty, controls, progress, muted, onSoundChange, onChangePlace, onRetryDifficulty }: {
+function CombatSurface({ city, place, vehicle, difficulty, training, controls, progress, muted, onSoundChange, onChangePlace, onRetryDifficulty }: {
   city: CityData;
   place: Place;
   vehicle: Vehicle;
   difficulty: Difficulty;
+  /** A training run: targets that never fire, a checklist, and no reward. */
+  training: boolean;
   controls: DrivingControls;
   progress: ProgressStore;
   muted: boolean;
@@ -106,13 +110,15 @@ function CombatSurface({ city, place, vehicle, difficulty, controls, progress, m
   // A new match (a retry on another level) gets a new runtime, which cannot hear the old canvas come back.
   const graphicsRef = useRef<GraphicsState>("ok");
   const [failure, setFailure] = useState<string | null>(null);
-  const award = useMatchReward(progress, snapshot, vehicle, place);
+  const award = useMatchReward(progress, snapshot, vehicle, place, training);
+  const [trained, setTrained] = useState<TrainingDone>(NO_TRAINING_DONE);
 
   useEffect(() => {
     let current: CombatAuthority;
-    try { current = createCityMatch(city, { seed: MATCH_SEED, playerVehicle: vehicle.id, difficulty }); }
+    try { current = createCityMatch(city, { seed: MATCH_SEED, playerVehicle: vehicle.id, difficulty, training }); }
     catch (error) { setFailure(error instanceof Error ? error.message : "The combat simulation could not start."); return undefined; }
     setFailure(null);
+    setTrained(NO_TRAINING_DONE);
     setMatch(current);
     setSnapshot(current.snapshot());
     bus.current.events.length = 0;
@@ -136,6 +142,7 @@ function CombatSurface({ city, place, vehicle, difficulty, controls, progress, m
         runtime.sound.playCues(cuesFor(events, PLAYER_ID, { before: previousLock, after: lock }, next));
         previousLock = lock;
         pushEvents(bus.current, events);
+        if (training) setTrained((done) => trainingSteps(done, events, next, PLAYER_ID));
         if (next.tick - shownTick >= HUD_EVERY_TICKS || next.tick < shownTick || next.match.status !== shownStatus) {
           shownTick = next.tick;
           shownStatus = next.match.status;
@@ -162,6 +169,7 @@ function CombatSurface({ city, place, vehicle, difficulty, controls, progress, m
       // A restart is a tap, so it resumes too; it stays paused while there is nothing to draw with.
       runtime.resume();
       setSnapshot(current.snapshot());
+      setTrained(NO_TRAINING_DONE);
     };
     const keyDown = (event: KeyboardEvent) => {
       if (event.key === "r" || event.key === "R") { restartRef.current(); event.preventDefault(); }
@@ -175,7 +183,7 @@ function CombatSurface({ city, place, vehicle, difficulty, controls, progress, m
       runtimeRef.current = null;
       restartRef.current = () => undefined;
     };
-  }, [city, vehicle, difficulty, controls]);
+  }, [city, vehicle, difficulty, training, controls]);
 
   const rendererFailed = useCallback(() => runtimeRef.current?.rendererFailed(), []);
   const retryRenderer = useCallback(() => runtimeRef.current?.retry(), []);
@@ -185,26 +193,26 @@ function CombatSurface({ city, place, vehicle, difficulty, controls, progress, m
   const hurt = snapshot && player && player.alive && snapshot.tick - player.lastHitTick < 12 && snapshot.match.status === "running";
   const result = snapshot && snapshot.match.status !== "running" ? snapshot.match : null;
   const won = result?.status === "won";
-  const retryLevel = result && stepDifficulty(result.difficulty, won ? "harder" : "easier");
+  const retryLevel = result && !training && stepDifficulty(result.difficulty, won ? "harder" : "easier");
   const retry = DIFFICULTIES.find(({ id }) => id === retryLevel);
   const toggleSound = () => {
     runtimeRef.current?.sound.setMuted(!muted);
     onSoundChange(!muted);
   };
   return <section className="drive" aria-label="Combat city">
-    {snapshot && <Hud snapshot={snapshot} onRestart={() => restartRef.current()} muted={muted} onToggleSound={toggleSound} />}
+    {snapshot && <Hud snapshot={snapshot} onRestart={() => restartRef.current()} muted={muted} onToggleSound={toggleSound} training={training ? trained : undefined} />}
     <div ref={stageRef} className="drive-stage" style={{ position: "relative", maxWidth: "none" }}>
       {match && <CityBattle city={city} match={match} bus={bus} vehicle={vehicle} page={page} onRendererFailed={rendererFailed} onRetry={retryRenderer} />}
       <div aria-hidden="true" style={{ position: "absolute", inset: 0, borderRadius: 12, pointerEvents: "none", boxShadow: hurt ? "inset 0 0 70px 18px rgba(232,60,40,0.55)" : "inset 0 0 0 0 rgba(232,60,40,0)", transition: "box-shadow 120ms ease-out" }} />
       <TouchControls controls={controls} />
       {result && <div className="results" role="dialog" aria-label="Match results">
-        <p>{won ? "Victory" : "Wrecked"}</p>
-        <p className="results-level">Difficulty: {DIFFICULTIES.find((d) => d.id === result.difficulty)?.label ?? result.difficulty}</p>
+        <p>{training ? (trainingComplete(trained) ? "Training complete" : "Training over") : won ? "Victory" : "Wrecked"}</p>
+        {!training && <p className="results-level">Difficulty: {DIFFICULTIES.find((d) => d.id === result.difficulty)?.label ?? result.difficulty}</p>}
         {award && <RewardSummary store={progress} award={award} />}
         <div className="results-actions">
           <button type="button" onClick={() => restartRef.current()}>Restart</button>
-          {retry && <button type="button" onClick={() => onRetryDifficulty(retry.id)}>{won ? "Try" : "Retry on"} {retry.label}</button>}
-          <button type="button" onClick={onChangePlace}>Change place</button>
+          {retry && !training && <button type="button" onClick={() => onRetryDifficulty(retry.id)}>{won ? "Try" : "Retry on"} {retry.label}</button>}
+          <button type="button" onClick={onChangePlace}>{training ? "Back to start" : "Change place"}</button>
         </div>
       </div>}
       {page.paused && page.graphics === "ok" && <button type="button" className="resume" onClick={() => runtimeRef.current?.resume()}>Paused — tap to resume</button>}
@@ -239,7 +247,7 @@ export default function App({ loadCity = loadLiveCityInBrowser, search, createMa
   return <main>
     <header><a className="arcade" href="https://www.oleyarcade.com/">← OleyArcade</a><span className="edition">{phase.name === "playing" ? phase.place.name : "Garage preview"}</span></header>
     {phase.name === "playing"
-      ? <CombatSurface city={phase.city} place={phase.place} vehicle={vehicle} difficulty={flow.difficulty} controls={controls} progress={progress} muted={muted} onSoundChange={changeSound} onChangePlace={leaveMatch} onRetryDifficulty={flow.setDifficulty} />
+      ? <CombatSurface city={phase.city} place={phase.place} vehicle={vehicle} difficulty={flow.difficulty} training={phase.training} controls={controls} progress={progress} muted={muted} onSoundChange={changeSound} onChangePlace={leaveMatch} onRetryDifficulty={flow.setDifficulty} />
       : <>
         <section className="intro" aria-labelledby="title"><p className="eyebrow">The world is your arena</p><h1 id="title">WRECK<span>TERRA</span></h1><p className="lede">Take the scenic route.<br/>Leave a wreck.</p></section>
         <StartScreen flow={flow} search={placeSearch} selected={selected} onSelectVehicle={setSelected} createMap={createMap} />

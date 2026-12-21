@@ -75,6 +75,11 @@ export interface CombatOptions {
   bots?: number;
   /** How hard the bots fight. Omitted means Normal, the rules before levels existed. */
   difficulty?: Difficulty;
+  /**
+   * A training run: the bots drive and chase as moving targets but never fire, launch a missile or use a
+   * special. Omitted or false is a skirmish, which runs exactly as it always did. Restart keeps it.
+   */
+  training?: boolean;
 }
 
 interface Rocket extends MissileState {
@@ -287,9 +292,11 @@ function createMatch(place: Place, options: CombatOptions): CombatAuthority {
   const playerKind = options.playerVehicle ?? "switchback";
   const botCount = Math.max(0, Math.min(MAX_BOTS, Math.floor(options.bots ?? MAX_BOTS)));
   const layout = place.layout;
-  const difficulty = options.difficulty ?? DEFAULT_MATCH_DIFFICULTY;
+  const training = options.training === true;
+  // A training run is Easy with a grace that never ends, so the bots' fire gate (`tick >= botGraceTicks`) never opens.
+  const difficulty = training ? "easy" : options.difficulty ?? DEFAULT_MATCH_DIFFICULTY;
   // Bots hit softer than the player so four of them are a threat, not an instant loss; the level sets how much.
-  const rules = difficultyRules(difficulty);
+  const rules = training ? { ...difficultyRules("easy"), botGraceTicks: Number.POSITIVE_INFINITY } : difficultyRules(difficulty);
 
   let rng = createRng(seed);
   let cars: Car[] = [];
