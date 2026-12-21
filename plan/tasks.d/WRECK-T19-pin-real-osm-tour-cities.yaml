@@ -15,6 +15,8 @@
   origin: architect
   files:
     - scripts/acquire-city.mjs
+    - scripts/cut-city-extract.py
+    - src/maps/midtown.ts
     - src/maps/pinned-cities.ts
     - src/maps/tile-city.ts
     - src/ui/StartScreen.tsx
@@ -31,13 +33,6 @@
     - tests/unit/pinned-cities.test.ts
     - tests/unit/start-screen.test.tsx
     - tests/unit/tile-city.test.ts
-  # refusal-amendment (WRECK-T19, run WRECK-T19-1796263443628, 2026-12-03T02:48:17.779Z): the worker refused criterion 1 [needs-operator-input] — proposed add-precondition: record the operator decision the worker needs as a precondition, then re-dispatch
-  #   worker evidence: Acquisition requires an approved Overpass connection or the three genuine query responses with source receipts.
-  # refusal-amendment (WRECK-T19, run WRECK-T19-1796263443628, 2026-12-03T02:48:17.779Z): the worker refused criterion 4 [needs-operator-input] — proposed add-precondition: record the operator decision the worker needs as a precondition, then re-dispatch
-  #   worker evidence: The road graphs require the genuine extracts before they can be compiled and verified.
-  # refusal-amendment (WRECK-T19, run WRECK-T19-1796263443628, 2026-12-03T02:48:17.779Z): the worker refused criterion 7 [needs-operator-input] — proposed add-precondition: record the operator decision the worker needs as a precondition, then re-dispatch
-  #   worker evidence: Shibuya’s notice requires its source receipt and compiled counts.
-  #   this task is held from dispatch until its record changes; an Architect must make the change above
   status: queued
   attempts: 0
   rationale: |
@@ -52,10 +47,10 @@
     INVARIANT real-data-only: every pinned tour city is a real OpenStreetMap extract (receipt kind "openstreetmap", URL, query, date, SHA-256), never a synthetic stand-in.
     INVARIANT same-place-fallback: a refused suggested place offers its own pinned copy. Only a place with no pinned copy (a dropped pin or a search result) is offered Midtown. The refused screen never names a city it does not offer.
     INVARIANT live-first: suggested places still try live tiles first. Midtown's pinned files and its bundled import in src/App.tsx are unchanged.
-    1. scripts/acquire-city.mjs <id> generalises scripts/acquire-midtown.mjs, which stays as it is. It reads the city's centre from src/maps/pinned-cities.ts and uses squareBox(centre, LIVE_HALF_SIZE_M) from src/maps/tile-city.ts as the bbox, so a pinned copy covers the same 700 m square as the live city. It keeps the same Overpass query shape, User-Agent, element sort, SHA-256 receipt and compileCity call, plus the --compile-only and --skip-invalid flags. It has no --stand-in flag. If Overpass is unreachable it exits non-zero, and the implementer reports the task blocked rather than committing anything.
+    1. scripts/acquire-city.mjs <id> generalises scripts/acquire-midtown.mjs, which stays as it is. It reads the city's centre from src/maps/pinned-cities.ts and uses squareBox(centre, LIVE_HALF_SIZE_M) from src/maps/tile-city.ts as the bbox, so a pinned copy covers the same 700 m square as the live city. It keeps the same Overpass query shape, User-Agent, element sort, SHA-256 receipt and compileCity call, plus the --compile-only and --skip-invalid flags. It has no --stand-in flag. If Overpass is unreachable it exits non-zero. It then takes --from-extract <cut.json>: the same square cut by scripts/cut-city-extract.py from a public OpenStreetMap extract, selecting the same ways and trees as the query, with the extract's URL, date and SHA-256 in the receipt. The operator approved the BBBike extracts for the three cities on 2026-12-21, after Overpass answered 502 (at capacity).
     2. src/maps/pinned-cities.ts exports PINNED_CITIES: id, place name, lat and lon (equal to the SUGGESTED_PLACES entry) and the city file URL under public/maps/<id>/city.json. The ids are chicago-loop, sf-downtown and shibuya; Midtown is listed too, pointing at its existing files. It also exports findPinnedCity(place), which matches a place by name and by coordinates within 0.001 degrees and returns null otherwise, and loadPinnedCity(entry), which uses loadCity( from src/maps/midtown.ts on our own origin.
     3. public/maps/<id>/ holds source.osm.json, city.json and a NOTICE.txt with the same sections as the Midtown NOTICE (source, ODbL 1.0, element count, SHA-256, compiled counts, how to refresh).
-    4. src/maps/tile-city.ts: a failed outcome's reason states only why the live build failed. The sentence naming Midtown moves to the caller, so the start screen can name the city it actually offers.
+    4. src/maps/tile-city.ts: a failed outcome's reason states only why the live build failed. The sentence naming Midtown moves to the caller (loadPlayableCity in src/maps/midtown.ts keeps it), so the start screen can name the city it actually offers.
     5. src/ui/StartScreen.tsx and src/App.tsx: StartFlowDeps gets a lookup of the pinned copy for a place, and App wires it through findPinnedCity(. On refusal the screen offers "Play pinned <place name>" for a tour city, or "Play pinned Midtown" otherwise. Playing a pinned copy keeps the chosen place in the playing phase, so passport credit names the real place played.
     6. Tests use these exact titles (the acceptance proofs name them):
        tests/unit/pinned-cities.test.ts:
