@@ -5,7 +5,7 @@
  *
  * INVARIANT real-data-only: every building, road and park in a live city is a tile feature. Nothing
  * here generates stand-in geometry. When tiles cannot be fetched or hold no drivable roads the
- * outcome says so and offers the pinned city instead. The street graph, spawns and sidewalks are
+ * outcome says so, and the caller offers a pinned city it names. The street graph, spawns and sidewalks are
  * derived from the real roads by `compileCity`; the scattered trees and lamps it would add are
  * dropped because no tile carries them.
  *
@@ -310,7 +310,7 @@ export type LiveCityOutcome =
  */
 export async function loadLiveCity(point: LatLon, deps: LiveCityDeps): Promise<LiveCityOutcome> {
   const notes: string[] = [];
-  const fail = (reason: string): LiveCityOutcome => ({ ok: false, reason: `${reason} The pinned Midtown city is offered instead.`, fallback: PINNED_FALLBACK, notes });
+  const fail = (reason: string): LiveCityOutcome => ({ ok: false, reason, fallback: PINNED_FALLBACK, notes });
   if (!Number.isFinite(point.lat) || !Number.isFinite(point.lon)) return fail("That place has no usable coordinates.");
   const center = roundPoint(point);
   const pointKey = cityCacheKey(center);

@@ -1,0 +1,37 @@
+Wreckterra: Shibuya map data notice
+===================================
+
+What this folder holds
+----------------------
+source.osm.json  The pinned map snapshot the city is compiled from. Its "wreckterra" header records
+                 where it came from (URL), when it was retrieved, the selection, and a SHA-256 of
+                 the "elements" array, which a test re-computes.
+city.json        The game's city file, compiled from source.osm.json by src/maps/city-compiler.ts.
+                 It is deterministic: the same snapshot always gives the same bytes.
+
+Source and licence
+------------------
+Real map data comes from OpenStreetMap (https://www.openstreetmap.org/copyright), copyright
+OpenStreetMap contributors, available under the Open Database Licence (ODbL) 1.0
+(https://opendatacommons.org/licenses/odbl/1.0/). Anyone redistributing this data, or a database
+derived from it such as city.json, must keep this attribution and share it under the same licence.
+The game shows "OpenStreetMap contributors" on the page while the city is on screen.
+
+The snapshot
+------------
+source.osm.json is the 700 m square around the suggested centre of Shibuya, Tokyo, cut from the
+public OpenStreetMap extract https://download.bbbike.org/osm/bbbike/Tokyo/Tokyo.osm.pbf
+retrieved on 2026-12-21 (data timestamp 2026-12-19T00:00:00Z, file SHA-256
+cca4f1abd01cf94fe55c03180047a7ed0117d9fb9b43059bddd52de8163e4f63).
+It holds 9436 elements, SHA-256 of the elements array
+cdc2f4665cd516532e92428ed7bddf3c91353c446232e094c06819d1e870f1a2. city.json compiles to
+803 buildings, 308 roads and 16 spawns, with 1 rejected way.
+
+To refresh it, run on a networked machine:
+
+    node scripts/acquire-city.mjs shibuya --skip-invalid
+
+That downloads the square from the Overpass API. When Overpass is busy, cut the square from a public
+extract with scripts/cut-city-extract.py and add `--from-extract <cut.json>`. Use `--compile-only` to
+recompile from the pinned file and `--skip-invalid` to drop ways with bad geometry (they are listed in
+city.json under "rejected"). Production never calls Overpass, Nominatim or a tile server for this file.

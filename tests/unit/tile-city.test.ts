@@ -120,7 +120,8 @@ describe("tile city", () => {
     if (failed.ok) return;
     expect(failed.fallback).toBe("pinned-midtown");
     expect(failed.reason).toContain("network down");
-    expect(failed.reason).toContain("pinned Midtown");
+    // The reason says only why the live build failed: the start screen names the pinned city it offers.
+    expect(failed.reason).not.toContain("Midtown");
     expect("city" in failed).toBe(false);
 
     const playable = await loadPlayableCity(MIDTOWN, {

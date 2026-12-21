@@ -11,6 +11,7 @@ import { toCommand } from "./input/intent";
 import type { LatLon } from "./maps/city-cache";
 import type { CityData } from "./maps/city-compiler";
 import { parseCity } from "./maps/midtown";
+import { findPinnedCity, loadPinnedCity } from "./maps/pinned-cities";
 import { loadLiveCity, type LiveCityOutcome } from "./maps/tile-city";
 import { createProgressStore, saveOnInterruption, type ProgressStore } from "./progress/profile";
 import { awardMatch, newMatchId, type Award } from "./progress/rewards";
@@ -45,6 +46,12 @@ async function loadLiveCityInBrowser(point: LatLon, report: (message: string) =>
       return tiles;
     },
   });
+}
+
+/** A tour city's own pinned copy. Midtown's is bundled above, so it needs no fetch. */
+function pinnedCopy(place: Place): (() => Promise<CityData>) | null {
+  const entry = findPinnedCity(place);
+  return entry && entry.id !== "midtown" ? () => loadPinnedCity(entry) : null;
 }
 
 /** The passport name of a curated place; a dropped pin or a search result has none. */
@@ -220,7 +227,7 @@ export default function App({ loadCity = loadLiveCityInBrowser, search, createMa
   // One controls adapter (keys, touch, gamepad) drives the city fight.
   const controls = useDriverControls();
   const [placeSearch] = useState<PlaceSearch>(() => search ?? createPlaceSearch());
-  const flow = useStartFlow({ loadCity, pinned: PINNED_CITY });
+  const flow = useStartFlow({ loadCity, pinned: PINNED_CITY, pinnedCopy });
   const { phase } = flow;
   // Progress lives here, above the match and its renderer, so neither can take it down with them.
   const [progress] = useState(() => createProgressStore());
