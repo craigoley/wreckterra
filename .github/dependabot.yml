@@ -15,7 +15,8 @@ updates:
         patterns: ["react", "react-dom"]
       # The coverage provider must match the exact vitest version it plugs into.
       vitest:
-        patterns: ["vitest", "@vitest/*"]
+        # Dependabot ranks a wildcard below the catch-all group, so the provider needs its exact name here.
+        patterns: ["vitest", "@vitest/coverage-v8", "@vitest/*"]
       npm-minor-and-patch:
         update-types: [minor, patch]
   - package-ecosystem: github-actions
