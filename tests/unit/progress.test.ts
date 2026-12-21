@@ -7,7 +7,7 @@ import { Garage } from "../../src/game/Garage";
 import { parseCity } from "../../src/maps/midtown";
 import type { LiveCityOutcome } from "../../src/maps/tile-city";
 import {
-  createProgressStore, DAMAGED_KEY, decodeProfile, encodeProfile, PROFILE_KEY, PROFILE_VERSION, type MatchRecord, type ProfileStorage,
+  createProgressStore, DAMAGED_KEY, decodeProfile, encodeProfile, MIGRATIONS, PROFILE_KEY, PROFILE_VERSION, type MatchRecord, type ProfileStorage,
 } from "../../src/progress/profile";
 import {
   assertSidegrades, awardMatch, garagePoints, garageView, passportBadges, UNLOCK_POINTS, vehicleAccess, vehicleMastery, type MatchResult,
@@ -72,10 +72,10 @@ function device(initial: Record<string, string> = {}) {
 }
 
 const result = (matchId: string, over: Partial<MatchResult> = {}): MatchResult => (
-  { matchId, vehicle: "switchback", status: "won", reason: "last-car-running", ticks: 900, passport: null, ...over }
+  { matchId, vehicle: "switchback", status: "won", reason: "last-car-running", ticks: 900, difficulty: "easy", passport: null, ...over }
 );
 const record = (id: string, over: Partial<MatchRecord> = {}): MatchRecord => (
-  { id, vehicle: "switchback", outcome: "won", reason: "last-car-running", ticks: 900, passport: null, testDrive: false, verified: false, ...over }
+  { id, vehicle: "switchback", outcome: "won", reason: "last-car-running", ticks: 900, difficulty: "easy", passport: null, testDrive: false, verified: false, ...over }
 );
 const savedIds = (text: string | null | undefined): string[] => {
   const decoded = decodeProfile(text ?? "");
@@ -239,11 +239,10 @@ describe("WRECK-T5: mastery and interruption-safe progress", () => {
   });
 
   it("migrates an older save forward and rejects one it has no migration for", () => {
-    // No earlier format has shipped; this stand-in proves the chain that the next version will use.
-    const older = JSON.stringify({ format: "wreckterra-profile", version: PROFILE_VERSION - 1, results: [record("old")] });
+    const older = JSON.stringify({ format: "wreckterra-profile", version: 0, results: [record("old")] });
     expect(decodeProfile(older)).toMatchObject({ ok: false, kind: "corrupt" });
-    const migrated = decodeProfile(older, { [PROFILE_VERSION - 1]: (data) => ({ ...data, matches: data.results }) });
-    expect(migrated).toMatchObject({ ok: true, migrated: true, profile: { matches: [{ id: "old" }] } });
+    const migrated = decodeProfile(older, { ...MIGRATIONS, 0: (data) => ({ ...data, version: 1, matches: data.results }) });
+    expect(migrated).toMatchObject({ ok: true, migrated: true, profile: { matches: [{ id: "old", difficulty: null }] } });
     expect(decodeProfile(encodeProfile({ matches: [record("m1")] }))).toMatchObject({ ok: true, migrated: false });
     for (const text of ["null", "[]", "{}", '{"format":"other","version":1,"matches":[]}']) expect(decodeProfile(text)).toMatchObject({ ok: false, kind: "corrupt" });
   });
