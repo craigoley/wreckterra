@@ -20,7 +20,6 @@ import {
   type OsmSnapshot,
   type OsmWay,
   type SnapshotReceipt,
-  type Spawn,
   type Vec2,
 } from "./city-compiler";
 import { cityCacheKey, readCachedCity, roundPoint, writeCachedCity, type CityStore, type LatLon } from "./city-cache";
@@ -183,6 +182,12 @@ function numberOf(value: string | number | boolean | undefined): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
+/** Hold a compiled city to the play square around its centre: ways may run past the edge, cars, pickups and spawns may not. */
+export function limitToPlaySquare(city: CityData, halfSizeM: number = LIVE_HALF_SIZE_M): CityData {
+  const bounds: Bounds = { minX: -halfSizeM, maxX: halfSizeM, minZ: -halfSizeM, maxZ: halfSizeM };
+  return { ...city, bounds, spawns: city.spawns.filter((s) => s.x > bounds.minX && s.x < bounds.maxX && s.z > bounds.minZ && s.z < bounds.maxZ) };
+}
+
 /**
  * Convert decoded tile features into a playable city around `center`. Pure and deterministic. A city
  * with no drivable road graph, or no spawn on it, is refused with a reason instead of being padded.
@@ -274,17 +279,14 @@ export function buildTileCity(tiles: TileSet, center: LatLon, options: { halfSiz
   if (compiled.roads.length === 0 || compiled.graph.edges.length === 0) {
     return refuse("The map tiles for this place hold no drivable roads, so there is nothing to play on.");
   }
-  const bounds: Bounds = { minX: -half, maxX: half, minZ: -half, maxZ: half };
-  const spawns: Spawn[] = compiled.spawns.filter((s) => s.x > bounds.minX && s.x < bounds.maxX && s.z > bounds.minZ && s.z < bounds.maxZ);
-  if (spawns.length === 0) return refuse("The roads in the map tiles for this place leave no clear spot to start a car.");
+  const square = limitToPlaySquare(compiled, half);
+  if (square.spawns.length === 0) return refuse("The roads in the map tiles for this place leave no clear spot to start a car.");
 
   const city: CityData = {
-    ...compiled,
-    bounds,
+    ...square,
     // The compiler scatters trees and lamps by rule; no tile carries them, so a live city has none.
     trees: [] as Vec2[],
     lamps: [] as Vec2[],
-    spawns,
     source: { ...compiled.source, attribution: OPENMAPTILES_ATTRIBUTION, licence: OPENMAPTILES_LICENCE },
   };
   return { ok: true, city, stats };

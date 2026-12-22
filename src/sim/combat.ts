@@ -166,7 +166,11 @@ function cityPads(city: CityData): PickupPad[] {
   for (const e of city.graph.edges) {
     for (const [a, b] of [[e.from, e.to], [e.to, e.from]] as const) neighbours.set(a, (neighbours.get(a) ?? new Set<number>()).add(b));
   }
-  const nodes = city.graph.nodes.map((node, index) => ({ node, index, degree: neighbours.get(index)?.size ?? 0 }));
+  const { bounds } = city;
+  // Streets run on past the play square, and no car can reach a junction out there.
+  const nodes = city.graph.nodes
+    .map((node, index) => ({ node, index, degree: neighbours.get(index)?.size ?? 0 }))
+    .filter(({ node }) => node.x > bounds.minX && node.x < bounds.maxX && node.z > bounds.minZ && node.z < bounds.maxZ);
   let pool = nodes.filter((n) => n.degree >= 3);
   if (pool.length < CITY_PICKUPS) pool = nodes.filter((n) => n.degree >= 2);
   pool = pool.sort((a, b) => Math.hypot(a.node.x, a.node.z) - Math.hypot(b.node.x, b.node.z) || a.index - b.index);

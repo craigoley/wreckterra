@@ -5,7 +5,8 @@ import { describe, expect, it } from "vitest";
 import { compileCity, serializeCity, type OsmSnapshot } from "../../src/maps/city-compiler";
 import { parseCity } from "../../src/maps/midtown";
 import { findPinnedCity, PINNED_CITIES } from "../../src/maps/pinned-cities";
-import { LIVE_HALF_SIZE_M, squareBox } from "../../src/maps/tile-city";
+import { LIVE_HALF_SIZE_M, limitToPlaySquare, squareBox } from "../../src/maps/tile-city";
+import { createCityMatch } from "../../src/sim/combat";
 import { SUGGESTED_PLACES } from "../../src/ui/StartScreen";
 
 const TOUR = PINNED_CITIES.filter((c) => c.id !== "midtown");
@@ -25,7 +26,7 @@ describe("pinned tour cities", () => {
       // OpenStreetMap ids are positive; the synthetic stand-in's are negative.
       expect(snapshot.elements.every((e) => (e as { id: number }).id > 0)).toBe(true);
       expect(receipt.bbox).toEqual(squareBox(entry, LIVE_HALF_SIZE_M));
-      expect(serializeCity(compileCity(snapshot, { invalid: "skip" }))).toBe(readFileSync(file(entry.id, "city.json"), "utf8"));
+      expect(serializeCity(limitToPlaySquare(compileCity(snapshot, { invalid: "skip" })))).toBe(readFileSync(file(entry.id, "city.json"), "utf8"));
       expect(statSync(file(entry.id, "city.json")).size).toBeLessThan(MAX_CITY_BYTES);
       const notice = readFileSync(file(entry.id, "NOTICE.txt"), "utf8");
       expect(notice).toContain("OpenStreetMap contributors");
@@ -39,6 +40,11 @@ describe("pinned tour cities", () => {
       const city = parseCity(JSON.parse(readFileSync(file(entry.id, "city.json"), "utf8")));
       expect(city.graph.edges.length).toBeGreaterThan(0);
       expect(city.spawns.length).toBeGreaterThanOrEqual(5);
+      // The copy plays on the live city's square, so a match never sends anyone outside it.
+      expect(city.bounds).toEqual({ minX: -LIVE_HALF_SIZE_M, maxX: LIVE_HALF_SIZE_M, minZ: -LIVE_HALF_SIZE_M, maxZ: LIVE_HALF_SIZE_M });
+      const { pickups, vehicles } = createCityMatch(city, { seed: 1 }).snapshot();
+      expect(pickups).toHaveLength(4);
+      for (const at of [...city.spawns, ...pickups, ...vehicles]) expect(Math.max(Math.abs(at.x), Math.abs(at.z))).toBeLessThan(LIVE_HALF_SIZE_M);
       expect(SUGGESTED_PLACES).toContainEqual({ name: entry.name, lat: entry.lat, lon: entry.lon });
       expect(snapshotOf(entry.id).wreckterra.origin).toEqual({ lat: entry.lat, lon: entry.lon });
     }

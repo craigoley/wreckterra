@@ -144,8 +144,8 @@ export function useStartFlow(deps: StartFlowDeps): StartFlow {
   const [recent, setRecent] = useState<Place[]>(() => readRecentPlaces(storage.current ?? null));
   const [difficulty, setDifficultyState] = useState<Difficulty>(() => readDifficulty(storage.current ?? null));
 
-  const refuse = (place: Place, reason: string, ownCopy = true) => {
-    const own = ownCopy && depsRef.current.pinnedCopy?.(place);
+  const refuse = (place: Place, reason: string) => {
+    const own = depsRef.current.pinnedCopy?.(place);
     setPhase({ name: "refused", place, reason, offer: own ? place.name : depsRef.current.pinned ? MIDTOWN_OFFER : null });
   };
 
@@ -195,7 +195,7 @@ export function useStartFlow(deps: StartFlowDeps): StartFlow {
         setRecent(rememberPlace(storage.current ?? null, place));
         setPhase({ name: "playing", place, city, live: false, training: false });
       }, (error: unknown) => {
-        if (token.current === mine) refuse(place, `The pinned copy of ${place.name} could not be loaded (${error instanceof Error ? error.message : String(error)}).`, false);
+        if (token.current === mine) refuse(place, `The pinned copy of ${place.name} could not be loaded (${error instanceof Error ? error.message : String(error)}). Try it again, or pick another place.`);
       });
     },
     train: () => {

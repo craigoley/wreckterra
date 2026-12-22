@@ -19,7 +19,7 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 // The game's own modules, loaded the way the app resolves them, so the square cannot drift from the live one.
 const load = async (path) => (await runnerImport(resolve(root, path), { root, configFile: false, logLevel: "error" })).module;
 const { PINNED_CITIES } = await load("src/maps/pinned-cities.ts");
-const { LIVE_HALF_SIZE_M, squareBox } = await load("src/maps/tile-city.ts");
+const { LIVE_HALF_SIZE_M, limitToPlaySquare, squareBox } = await load("src/maps/tile-city.ts");
 const { compileCity, serializeCity } = await load("src/maps/city-compiler.ts");
 
 const args = process.argv.slice(2);
@@ -92,7 +92,7 @@ function compile(options) {
   const snapshot = JSON.parse(readFileSync(sourcePath, "utf8"));
   const actual = sha256(snapshot.elements);
   if (actual !== snapshot.wreckterra.sha256) throw new Error(`source.osm.json does not match its pinned SHA-256 (${actual})`);
-  const compiled = compileCity(snapshot, options);
+  const compiled = limitToPlaySquare(compileCity(snapshot, options));
   writeFileSync(resolve(dir, "city.json"), serializeCity(compiled));
   console.log(`compiled ${compiled.buildings.length} buildings, ${compiled.roads.length} roads, ${compiled.spawns.length} spawns; rejected ${compiled.rejected.length}`);
 }

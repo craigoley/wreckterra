@@ -171,12 +171,15 @@ describe("pinned tour cities", () => {
     expect(fetched).toHaveBeenCalledTimes(1);
   });
 
-  it("a pinned copy that cannot be loaded says so and offers Midtown", async () => {
-    serveMaps(() => new Response("gone", { status: 404 }));
+  it("WRECK-T19: a refused tour city offers its own pinned copy again after a failed load, never Midtown", async () => {
+    let online = false;
+    serveMaps(() => (online ? new Response(shibuyaFile) : new Response("gone", { status: 404 })));
     await refuseShibuya();
     fireEvent.click(screen.getByRole("button", { name: "Play pinned Shibuya, Tokyo" }));
     await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("HTTP 404"));
-    fireEvent.click(screen.getByRole("button", { name: "Play pinned Midtown" }));
+    expect(screen.queryByRole("button", { name: "Play pinned Midtown" })).toBeNull();
+    online = true;
+    fireEvent.click(screen.getByRole("button", { name: "Play pinned Shibuya, Tokyo" }));
     expect(await screen.findByLabelText("Combat city")).toBeTruthy();
   });
 });
