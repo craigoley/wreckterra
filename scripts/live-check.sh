@@ -11,11 +11,12 @@ failed=0
 
 # check <name> <path> <command that reads the response body on stdin and succeeds when it is right>
 check() {
-  local name="$1" path="$2" code why
+  local name="$1" path="$2" code why i
   shift 2
   for ((i = 1; i <= TRIES; i++)); do
-    code="$(curl -sS -L --max-time 20 -o "$body" -w '%{http_code}' "$BASE$path" 2>/dev/null)"
-    if [[ "$code" != 200 ]]; then
+    if ! code="$(curl -sS -L --max-time 20 -o "$body" -w '%{http_code}' "$BASE$path" 2>/dev/null)"; then
+      why="the transfer did not finish (HTTP $code)"
+    elif [[ "$code" != 200 ]]; then
       why="HTTP $code"
     elif ! "$@" < "$body" > /dev/null 2>&1; then
       why="HTTP 200 with the wrong content"
