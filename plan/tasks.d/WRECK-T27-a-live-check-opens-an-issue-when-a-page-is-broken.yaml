@@ -18,13 +18,14 @@
     - tests/unit/the-live-check-fails-on-a-broken-page.test.ts
   rationale: |-
     OBSERVED 2026-12-22: nothing in the fleet looks at this live site after a deploy.
-    Two faults on sister sites show the cost. askthebot's share image answered 200 with 0 bytes, and no check or task named it until someone opened the address by hand. The Word Isles leaderboard failed from 2026-11-22 to 2026-12-22, and nothing said so until a person looked.
+    Two faults in the fleet's sites on that day show the cost. askthebot's share image answered 200 with 0 bytes, and no check or task named it until someone opened the address by hand. The Word Isles leaderboard failed from 2026-11-22 to 2026-12-22, and nothing said so until a person looked.
     Word Isles now has the pattern to copy: .github/workflows/live-check.yml and scripts/live-check.sh in craigoley/v0-word-archipelago. A failing run opens one issue. Core polls the issues of managed repositories (.remudero/managed-repos.json, which lists this one), so the issue becomes fleet work.
   design: |-
-    1. Copy both files from craigoley/v0-word-archipelago. Keep the three tries, the issue title rule, the issues API read (not issue search) and the pinned checkout action.
+    1. Copy both files from craigoley/v0-word-archipelago. Keep the three tries, the issue title rule, the issues API read (not issue search), the job permissions (issues: write) and the pinned checkout action.
     2. Probe https://wreckterra.vercel.app. The checks:
        - the home page answers 200 and holds "Wreckterra"
        - the module script that the home page loads answers 200 as JavaScript (read its address from the page, because it carries a build hash)
+       The script takes the base address as its first argument and follows redirects.
     3. Judge the body on every check. A 200 alone proves nothing.
     4. This repository is public, so standard runners are free. Run once an hour. Keep workflow_dispatch, so a person can run it at once.
     5. tests/unit/the-live-check-fails-on-a-broken-page.test.ts runs the script with bash against a local HTTP server, with LIVE_CHECK_TRIES=1. One test serves right answers and expects exit 0. One serves a 200 with wrong content and expects exit 1 and the word FAILED. No test reaches the network.
@@ -36,7 +37,9 @@
       proof: 'unit test: a healthy site passes the live check'
     - claim: "A failing run opens one issue, and a later healthy run closes it."
       proof: 'grep: gh issue close in .github/workflows/live-check.yml'
+    - claim: "A failing run opens the issue."
+      proof: 'grep: gh issue create in .github/workflows/live-check.yml'
   falsifier: "At base the script does not exist, so every proof is red. CLOSE IF a scheduled workflow in this repository already reads the live pages and opens an issue."
   note: |-
-    reservation hand-off: run-unfiled-1797965698727 -> run-unfiled-1797965698727
+    reservation hand-off: run-unfiled-1797965698727 -> claude/project-thread-63h0ok
     An operator session builds this one, because it adds a workflow file.
