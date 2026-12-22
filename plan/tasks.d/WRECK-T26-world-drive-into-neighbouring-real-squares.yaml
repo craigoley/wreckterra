@@ -1,0 +1,94 @@
+- id: WRECK-T26
+  title: Add a bounded World Drive that carries the car from a live city's edge into the next real 700 m square, loads one square at a time and holds the car at an edge that is not ready
+  repo: wreckterra
+  depends_on:
+    - WRECK-T14
+    - WRECK-T15
+    - WRECK-T22
+    - WRECK-T24
+  priority: 1
+  type: implement
+  verify: auto
+  principles:
+    tdd: strict
+  budget_usd: 30
+  risk: high
+  band_meaning: span
+  origin: architect
+  files:
+    - src/maps/world-cells.ts
+    - src/sim/combat.ts
+    - src/game/WorldDrive.tsx
+    - src/ui/StartScreen.tsx
+    - src/App.tsx
+    - src/styles.css
+    - tests/unit/world-drive.test.tsx
+  status: queued
+  attempts: 0
+  rationale: |
+    Research: the product README (https://github.com/craigoley/wreckterra/blob/HEAD/README.md) gives the roadmap order "Central Park solo combat, progression, curated and searched arenas, bounded World Drive streaming, then online authority", and says to "File implementation tasks against actual runtime callers as the frontier becomes ready". The first three steps have merged: solo city combat (WRECK-T10, T11, T12, T13, T16, T18, T23, T24), progression (WRECK-T5, T20, T21) and curated and searched arenas (WRECK-T14, T15, T19, T22). Bounded World Drive is next. Today every live city is one 700 m square (LIVE_HALF_SIZE_M in src/maps/tile-city.ts) closed by walls: the car stops at the bounds clamp in src/sim/combat.ts, and nothing lies past it.
+    Research: OpenFreeMap, the tile source live-tiles.ts already uses, says "there are no limits on the number of map views or requests" and "Attribution is required". For heavier use it asks for "4 parallel requests" at most (https://openfreemap.org/). One square is at most four z14 tiles (tilesCovering), so loading one square at a time keeps World Drive within that limit, and AGENTS.md's "Public map/geocoding endpoints are not an unbounded runtime backend" holds.
+    Settled by lookup: is this already filed or decided? -> only as a reserved record. WRECK-T8 in plan/roadmap.md is outside the dispatch plan, and the roadmap says to "re-file them against the current callers, with WRECK-T12 in place of WRECK-T4 and WRECK-T22 in place of WRECK-T7, rather than dispatching these records". This task is that re-filing, cut to a first bounded slice. No shard in plan/tasks.d and no file under src/ streams a neighbouring square (grep for neighbour, streaming and WorldDrive finds nothing).
+    Settled by lookup: is the frontier ready? -> yes. WRECK-T8 depends on WRECK-T7 (now WRECK-T22, merged) and WRECK-T5 (merged). The live-square loader loadLiveCity( in src/maps/tile-city.ts, the shared builds in createCityJobs( (src/maps/city-jobs.ts) and the device cache keyed by cityCacheKey( (src/maps/city-cache.ts) all exist, and App already passes requestCity to the start flow.
+    Settled by lookup: how do neighbouring squares line up without gaps, given that loadLiveCity rounds every point to 0.001 degrees (roundPoint, POINT_DECIMALS = 3)? -> put square centres on a lattice of whole 0.001-degree steps. Each step is rounded down to fit inside the 700 m square less a fixed overlap. Then every neighbour centre is already a rounded point and uses the same device-cache key as a picked place, and adjacent squares always overlap with no gap.
+    Settled by lookup: what stops the car at a square that is not ready? -> the existing bounds clamp in src/sim/combat.ts, which already walls every city at its own square. Handoff happens only into a ready square, so the car never reaches unverified ground, and no new geometry is invented (WRECK-T14's real-data-only invariant).
+    Settled by lookup: does World Drive earn rewards or carry bots? -> no in this slice. WRECK-T5 rewards a finished match, and a drive never finishes. WRECK-T24 set the precedent that a non-match run records nothing, which keeps this task away from src/progress/*. WRECK-T8's design calls encounters "optional", so bot encounters are left for a later task.
+    Settled by lookup: may this change skirmish replays? -> no. AGENTS.md keeps the simulation "fixed-tick, seeded and independent of React/rendering". createCityMatch( with bots: 0 currently ends at once ("last-car-running" in src/sim/combat.ts), so free drive must be its own opt-in option and must leave every other match exactly as it is.
+    Sizing: risk high, band span. The lattice and handoff math (world-cells.ts), the free-drive option (combat.ts), the surface that swaps squares (WorldDrive.tsx), the start button and flow action (StartScreen.tsx) and the App wiring that skips rewards must change together. Otherwise a handoff could jump the car, a drive could earn rewards, or the button could start a run with nothing to swap into.
+  design: |
+    INVARIANT skirmish-unchanged: a match created without `freeDrive` gives identical snapshots and events for the same seed and inputs, on every level and in training. CONTRACT_VERSION, MatchState and the snapshot shape are unchanged.
+    INVARIANT menus-start-nothing: picking a place, a car or a level still never starts anything. Only Play, Training, Restart and the new World Drive button start a run (WRECK-T15, WRECK-T24).
+    INVARIANT real-data-only: every square World Drive shows is a live tile city from loadLiveCity or its device cache. Nothing is generated to fill a gap, and a square that cannot be built stays a closed edge with its reason (WRECK-T14).
+    INVARIANT one-build-per-place: requests for one square share one build through the createCityJobs loader App already uses (WRECK-T22).
+    INVARIANT one-reward-per-skirmish: a finished skirmish is still rewarded once, and again only for a new match (WRECK-T5). World Drive records nothing.
+    1. src/maps/world-cells.ts (no React, no DOM): export OVERLAP_M = 40, HANDOFF_HYSTERESIS_M = 10, WORLD_DRIVE_RADIUS_CELLS = 8 and MAX_SQUARES_IN_MEMORY = 4. createCellLattice(origin) rounds the origin with roundPoint. It fixes latStep and lonStep in whole 0.001-degree units, rounded down from (2 * LIVE_HALF_SIZE_M - 2 * OVERLAP_M) metres at the origin's latitude, and returns neighbourCell(i, j). That gives the centre, the cityCacheKey and the projected offset in metres from the origin square, or a refusal with a reason when |i| or |j| is over WORLD_DRIVE_RADIUS_CELLS ("This is as far as World Drive reaches from <place>") or when liveCityPointProblem( refuses the centre (polar limit or antimeridian). handoffFor(position, stepMetres) returns the neighbour (di, dj) once the car is more than step/2 + HANDOFF_HYSTERESIS_M past the current centre along either axis, diagonals included, and null otherwise. carryOver(car, fromOffset, toOffset) moves x and z by the offset between the two centres and keeps heading and velocity.
+    2. src/sim/combat.ts: CombatOptions gains `freeDrive?: { start?: { x: number; z: number; heading: number; vx: number; vz: number } }`. When it is set, createCityMatch( adds no bots and no pickups, the match never ends (status stays "running", with no time limit or win check), and the player starts at `start` when one is given (otherwise at the first spawn). Walls, collisions, handling and the player's weapons are unchanged. With freeDrive omitted, nothing about the match changes, including rng draw order.
+    3. src/game/WorldDrive.tsx: it runs the free-drive match through the same loop, lifecycle pause (WRECK-T2), input intent (WRECK-T16), chase camera and sound switch a skirmish uses. Each frame it reads the player's position. Within 120 m of a handoff line it requests that neighbour through the shared loader, at most one unresolved request at a time. A ready neighbour is entered with handoffFor( and carryOver(, by creating a new free-drive match on that square with the carried-over start. A square that is unsupported, out of radius or still loading leaves the car against the current square's wall, and an on-screen line says why ("Loading the next streets…", the refusal reason, or the radius line). A retryable failure offers a Retry button. At most MAX_SQUARES_IN_MEMORY built cities stay in memory, least recently used first out, and an evicted square comes back through the loader (from the device cache). The OpenMapTiles attribution stays visible all the time. A Leave button returns to the start screen.
+    4. src/ui/StartScreen.tsx: StartFlow gains drive(place). It loads the picked place's live square through loadCity like play() does and enters phase "playing" with `drive: true`. FlowPhase "playing" gains `drive: boolean`, which is false for play(), playPinned() and train(). The start view shows a "World Drive" button beside Play with the line "Drive on past the edge into the real streets around it". A refused World Drive start shows its reason and Try again for a retryable failure (which retries World Drive), and offers no pinned city, because a pinned copy has no neighbouring squares.
+    5. src/App.tsx: it loads the drive with lazy(() => import("./game/WorldDrive")), as VehicleScene does for the city scene, so a player who never drives downloads none of it. In a drive phase it renders <WorldDrive with the picked place, the first city and the shared requestCity loader, instead of CombatSurface, and never calls awardMatch.
+    6. tests/unit/world-drive.test.tsx, with these exact titles (the acceptance proofs name them):
+       - "WRECK-T26: a match without free drive replays exactly as before": on each level and in training, a seeded city match with freeDrive omitted and one with `freeDrive: undefined`, fed the same inputs, end with identical snapshots and event lists, with bots and pickups present and the match ending as before;
+       - "WRECK-T26: neighbour squares sit on the rounded-point lattice and overlap": for origins at latitudes 0, 40.758, -33.9 and 69.9, every neighbour centre equals roundPoint of itself, adjacent squares overlap by at least 2 * OVERLAP_M metres on both axes, and a cell past WORLD_DRIVE_RADIUS_CELLS, past latitude 70 or across the antimeridian comes back refused with a reason;
+       - "WRECK-T26: the car crosses into a ready square without a jump and waits at a square that is not ready": after carryOver the car's lat/lon is within 1 m of where it was, with the same heading and velocity, and it does not hand back until it moves 2 * HANDOFF_HYSTERESIS_M back. With the neighbour unresolved, 30 seconds of full throttle at the edge keep the car inside the current square, with no handoff and exactly one loader call;
+       - "WRECK-T26: World Drive loads one square at a time and keeps at most four in memory": with a deferred loadCity spy, a scripted drive through six squares never has two unresolved calls, never holds more than MAX_SQUARES_IN_MEMORY cities, makes no call for a square still in memory and makes one call when it returns to an evicted square;
+       - "WRECK-T26: World Drive starts only from its button and earns nothing": render App with a loadCity spy. Picking a place starts nothing. Pressing World Drive calls the spy with the picked point. The running drive has no bots, and after leaving, the progress store's matches and points are unchanged. A refused start shows its reason and no pinned-city offer.
+  acceptance:
+    - claim: "invariant:skirmish-unchanged — a city match that does not opt into free drive still starts with the player and four armed bots on road spawns and keeps the combat, pickup and end rules"
+      kind: guard
+      proof: "unit test: WRECK-T12: a city match starts on road spawns and keeps the combat rules"
+    - claim: "A seeded match with freeDrive omitted and one with freeDrive undefined give identical snapshots and events on every level and in training, so the new option draws nothing when unused"
+      proof: "unit test: WRECK-T26: a match without free drive replays exactly as before"
+    - claim: "invariant:menus-start-nothing — picking a place, car or level still starts nothing; only Play, Training, Restart and World Drive start a run"
+      kind: guard
+      proof: "unit test: WRECK-T15: only the Play button starts a match"
+    - claim: "invariant:real-data-only — every square is a live tile city, and a failed one falls back with a reason, never invented geometry"
+      kind: guard
+      proof: "unit test: WRECK-T14: a live city uses only tile features and a failed fetch falls back to the pinned city"
+    - claim: "invariant:one-build-per-place — concurrent requests for one square share one build"
+      kind: guard
+      proof: "unit test: WRECK-T22: concurrent requests for one place share one build"
+    - claim: "invariant:one-reward-per-skirmish — a finished skirmish is still rewarded once, and again only for a new match"
+      kind: guard
+      proof: "unit test: WRECK-T5: the running app awards a finished match once, and again only for a new match"
+    - claim: "Neighbouring squares are rounded points on one lattice, overlap with no gap, and are bounded by radius, latitude and the antimeridian"
+      proof: "unit test: WRECK-T26: neighbour squares sit on the rounded-point lattice and overlap"
+    - claim: "A handoff keeps the car's real position, heading and velocity, and a square that is not ready holds the car at the current wall"
+      proof: "unit test: WRECK-T26: the car crosses into a ready square without a jump and waits at a square that is not ready"
+    - claim: "World Drive keeps one square request in flight and at most four squares in memory"
+      proof: "unit test: WRECK-T26: World Drive loads one square at a time and keeps at most four in memory"
+    - claim: "World Drive starts only from its own button, runs with no bots and records no reward"
+      proof: "unit test: WRECK-T26: World Drive starts only from its button and earns nothing"
+    - claim: "The running drive decides handoffs with the lattice (call site, not a bare mention)"
+      proof: "grep: handoffFor( in src/game/WorldDrive.tsx"
+    - claim: "App renders the World Drive surface for a drive phase (JSX render site)"
+      proof: "grep: <WorldDrive in src/App.tsx"
+    - claim: "App loads the World Drive module on demand (call site of the new module)"
+      proof: 'grep: import("\./game/WorldDrive") in src/App.tsx'
+  falsifier: |
+    Each of these should fail a test:
+    - Centre neighbours at exactly 700 m without rounding to the 0.001-degree lattice: the lattice test fails, because the centre is not its own rounded point.
+    - Hand off at the square's edge without the overlap, or drop the velocity on handoff: the no-jump test fails.
+    - Prefetch all eight neighbours at once, or never evict: the one-at-a-time test fails.
+    - Let freeDrive draw from the rng when it is omitted: the replays-exactly test fails.
+    - Call awardMatch when a drive is left, or offer the pinned city after a refused drive: the button test fails.
+  note: Filed by the architect (PLAN expand) as the first bounded slice of the reserved WRECK-T8 record in plan/roadmap.md, re-filed against today's callers as the roadmap asks. Bot encounters in World Drive, origin shifts within one sim and a worker for chunk builds stay later work. WRECK-T8 is kept, not deleted.
