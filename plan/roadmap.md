@@ -1,4 +1,39 @@
-# Wreckterra expansion roadmap
+# Wreckterra roadmap
+
+A goal under **Decided** comes from a ruling or from this repository's own documents. A goal under **Proposed** is a
+suggestion: it comes after every decided goal and the owner may strike it. Goals are in order. Check what is already live
+before you plan, because this page says where the product is going and not what is built. Each task should change something
+a player can see, do or rely on. If nothing here is worth building next, plan nothing.
+
+**Who it is for:** someone with a phone and five minutes who wants to wreck cars in a city they know.
+
+## Decided
+
+1. **Drive on from one real square into the next.** World Drive starts with one car and no bots, and loads the next square
+   of the real map before the car reaches it. Then come encounters along the way and longer trips. Missing map data stops
+   the car safely and is never replaced by invented streets. First slice: WRECK-T26.
+2. **Every match feels good on a phone.** `plan/feel-checklist.md` is the bar: something to fight in ten seconds, hits that
+   land, real danger, a match under five minutes, a steady frame rate in Safari. A line that a real device misses is the
+   next task.
+3. **A reason to return.** Mastery, the city passport and favourite places make a second city worth playing after the first,
+   and no progress is lost to a closed tab.
+4. **Play with other people, last.** Online play starts only once the solo game is good, and only with an authority that
+   survives loss and reconnects.
+
+Always: original cars, drivers, names, sounds and art, and real cities from OpenStreetMap with its attribution.
+
+## Proposed
+
+5. **Challenge a friend to a city.** A link opens the same place, car and difficulty, with the score to beat.
+6. **More to fight.** A new original enemy or weapon that changes how a match is played, one at a time.
+
+## Not now
+
+- A paid service. That needs the owner's approval first.
+- Anything copied from an existing game.
+- README or cleanup work of its own. It goes in the task that makes it necessary.
+
+## Reserved records
 
 The first release is a mobile-first solo Central Park combat prototype. Its initial six implementation tasks remain held until their recorded runner, App, CI and onboarding prerequisites are verified. Repository starter work is preparation, not gameplay credit.
 
@@ -8,7 +43,7 @@ Status (2026-12-03): WRECK-T3 and WRECK-T4, which these records depend on, are r
 
 Status (2026-12-22): WRECK-T8's first bounded slice is re-filed against the current callers as WRECK-T26 (plan/tasks.d/WRECK-T26-world-drive-into-neighbouring-real-squares.yaml). It is a bot-free World Drive that loads neighbouring live squares one at a time. The record below stays reserved for the later work: encounters, origin shifts within one sim, and chunk workers.
 
-## WRECK-T7-search-and-custom-arenas.yaml
+### WRECK-T7-search-and-custom-arenas.yaml
 
 ```yaml
 - id: WRECK-T7
@@ -51,7 +86,7 @@ Status (2026-12-22): WRECK-T8's first bounded slice is re-filed against the curr
   falsifier: Remove the corresponding input, identity, invariant, source validation or evidence guard independently. Its discriminating unit/browser proof must fail and pass on restoration. Confirm actual nonzero test counts; pin artifacts and compare the same units. Physical-device and live deployment receipts remain separate from fixtures.
 ```
 
-## WRECK-T8-world-drive-streaming.yaml
+### WRECK-T8-world-drive-streaming.yaml
 
 ```yaml
 - id: WRECK-T8
@@ -94,7 +129,7 @@ Status (2026-12-22): WRECK-T8's first bounded slice is re-filed against the curr
   falsifier: Remove the corresponding input, identity, invariant, source validation or evidence guard independently. Its discriminating unit/browser proof must fail and pass on restoration. Confirm actual nonzero test counts; pin artifacts and compare the same units. Physical-device and live deployment receipts remain separate from fixtures.
 ```
 
-## WRECK-T9-online-authority-foundation.yaml
+### WRECK-T9-online-authority-foundation.yaml
 
 ```yaml
 - id: WRECK-T9
