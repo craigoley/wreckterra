@@ -60,10 +60,13 @@
   acceptance:
     - claim: invariant:one-build-per-place — concurrent requests for one place share one build
       proof: "unit test: WRECK-T22: concurrent requests for one place share one build"
+      kind: guard
     - claim: invariant:distinct-failures — unsupported places are told apart from retryable failures
       proof: "unit test: WRECK-T22: an unsupported place is told apart from a retryable failure"
+      kind: guard
     - claim: invariant:private-favourites — favourites persist locally, are capped, survive unreadable storage and never start a match
       proof: "unit test: WRECK-T22: favourites stay on the device and never start a match"
+      kind: guard
     - claim: The refused screen offers Try again only for a retryable failure
       proof: "unit test: WRECK-T22: the refused screen offers Try again only for a retryable failure"
     - claim: The app routes city builds through the shared jobs
