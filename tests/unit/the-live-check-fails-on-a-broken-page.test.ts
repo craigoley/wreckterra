@@ -1,0 +1,45 @@
+// @vitest-environment node
+import { spawn } from "node:child_process";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { afterEach, expect, it } from "vitest";
+
+const HEALTHY: Record<string, string | Buffer> = {
+  "/": "<title>Wreckterra</title><script type=\"module\" crossorigin src=\"/assets/index-a1.js\"></script>",
+  "/assets/index-a1.js": "const game = 1;",
+};
+
+let server: Server | undefined;
+afterEach(() => new Promise<void>((done) => (server ? server.close(() => done()) : done())));
+
+/** Serve the pages on a local port, run the real script against them, and return what it said. */
+async function liveCheck(pages: Record<string, string | Buffer>): Promise<{ code: number | null; output: string }> {
+  server = createServer((request, response) => {
+    const body = pages[new URL(request.url ?? "/", "http://localhost").pathname];
+    response.writeHead(body === undefined ? 404 : 200).end(body);
+  });
+  await new Promise<void>((ready) => server!.listen(0, "127.0.0.1", ready));
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const child = spawn("bash", ["scripts/live-check.sh", base], { env: { ...process.env, LIVE_CHECK_TRIES: "1" } });
+  let output = "";
+  child.stdout.on("data", (chunk) => (output += chunk));
+  const code = await new Promise<number | null>((done) => child.on("close", done));
+  return { code, output };
+}
+
+it("a healthy site passes the live check", async () => {
+  const { code, output } = await liveCheck(HEALTHY);
+  expect(output).not.toContain("FAILED");
+  expect(code).toBe(0);
+});
+
+it("a page with the wrong content fails the live check", async () => {
+  for (const path of Object.keys(HEALTHY)) {
+    // Every address answers 200, and one of them answers with nothing.
+    const { code, output } = await liveCheck({ ...HEALTHY, [path]: "" });
+    expect(output, path).toContain("FAILED");
+    expect(code, path).toBe(1);
+    await new Promise<void>((done) => server!.close(() => done()));
+    server = undefined;
+  }
+});

@@ -1,0 +1,46 @@
+name: Live check
+
+# Probes wreckterra.vercel.app every hour. One failing run opens one issue; a later healthy run closes it. The fleet polls
+# this repo's issues, so a fault becomes fleet work with no person watching.
+on:
+  schedule:
+    - cron: "47 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: live-check
+  cancel-in-progress: false
+
+jobs:
+  probe:
+    name: Probe the live site
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - name: Probe, then open or close the outage issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          TITLE: "Live check failing on wreckterra.vercel.app"
+        run: |
+          healthy=true
+          report="$(scripts/live-check.sh)" || healthy=false
+          echo "$report" | tee -a "$GITHUB_STEP_SUMMARY"
+          # The issues API, not `gh issue list --author`: that one asks the search index, which missed the open
+          # issue on 2026-12-22, so a healthy run left it open and a failing run would have opened a second one.
+          open="$(gh api "repos/$REPO/issues?state=open&creator=github-actions%5Bbot%5D&per_page=100" \
+            --jq "[.[] | select(.title == \"$TITLE\")][0].number // empty")"
+          if [[ "$healthy" == true && -n "$open" ]]; then
+            gh issue close "$open" --repo "$REPO" --comment "Every check passes again. Run: $RUN_URL"
+          elif [[ "$healthy" == false && -z "$open" ]]; then
+            printf 'The live check failed.\n\n```\n%s\n```\n\nReproduce it with `scripts/live-check.sh`. Find the cause in the Vercel runtime logs. This issue closes by itself when a later run passes.\n\nFirst failing run: %s\n' \
+              "$report" "$RUN_URL" | gh issue create --repo "$REPO" --title "$TITLE" --body-file -
+          fi
