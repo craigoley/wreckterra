@@ -1,0 +1,30 @@
+- id: WRECK-T25
+  title: "Wreckterra commits no routing table, so its workers use core's"
+  repo: wreckterra
+  depends_on: []
+  priority: 0.3
+  type: implement
+  verify: auto
+  principles:
+    tdd: strict
+  budget_usd: 3
+  risk: medium
+  origin: architect
+  status: queued
+  attempts: 0
+  files:
+    - .remudero/mounts.yaml
+    - tests/unit/wreckterra-commits-no-routing-table.test.ts
+  rationale: |-
+    A fleet worker reads its model table from the checkout it works in first and from core's install second (core src/lib/worker.ts, capabilityTableSearchPaths). This repository's .remudero/mounts.yaml is an old copy of core's table, added once in PR 8 and never refreshed, so it already differs from core's and still lists retired models.
+    Its header says core refuses a plan for a repository without a table. Core PR 23107 (W1-T17698, merged 2026-12-22) removed that refusal.
+  design: |-
+    1. Delete .remudero/mounts.yaml. Do not replace it with a newer copy: that copy would go stale in the same way.
+    2. Add tests/unit/wreckterra-commits-no-routing-table.test.ts with exactly one test, titled "WRECK-T25: Wreckterra commits no routing table of its own". It asserts that .remudero/mounts.yaml does not exist at the repository root, and its failure message says that a copy goes stale and that core's table is the one to change.
+    Land it only once the running fleet contains core PR 23107. The implementation branch exists already, which claims the task until then.
+    Core's table also decides which provider leads for each role, so a before/after difference here is not the effect of a model.
+    NO-INVARIANTS: this removes a configuration copy and changes no shipped behaviour of the game.
+  acceptance:
+    - claim: Wreckterra commits no routing table, and a new copy fails the suite.
+      proof: "unit test: WRECK-T25: Wreckterra commits no routing table of its own"
+  falsifier: "At base .remudero/mounts.yaml exists, so the new test is red. Restore the file after the change and it goes red again. CLOSE IF .remudero/mounts.yaml is already absent from main."
