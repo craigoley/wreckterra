@@ -12,15 +12,17 @@ const HEALTHY: Record<string, string | Buffer> = {
 let server: Server | undefined;
 afterEach(() => new Promise<void>((done) => (server ? server.close(() => done()) : done())));
 
-/** Serve the pages on a local port, run the real script against them, and return what it said. */
-async function liveCheck(pages: Record<string, string | Buffer>): Promise<{ code: number | null; output: string }> {
+/** Serve the pages on a local port, after this many failed answers, and return what the real script said. */
+async function liveCheck(pages: Record<string, string | Buffer>, failures = 0): Promise<{ code: number | null; output: string }> {
+  let left = failures;
   server = createServer((request, response) => {
+    if (left-- > 0) return void response.writeHead(503).end();
     const body = pages[new URL(request.url ?? "/", "http://localhost").pathname];
     response.writeHead(body === undefined ? 404 : 200).end(body);
   });
   await new Promise<void>((ready) => server!.listen(0, "127.0.0.1", ready));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  const child = spawn("bash", ["scripts/live-check.sh", base], { env: { ...process.env, LIVE_CHECK_TRIES: "1" } });
+  const child = spawn("bash", ["scripts/live-check.sh", base], { env: { ...process.env, LIVE_CHECK_TRIES: String(failures + 1), LIVE_CHECK_WAIT_SECONDS: "0" } });
   let output = "";
   child.stdout.on("data", (chunk) => (output += chunk));
   const code = await new Promise<number | null>((done) => child.on("close", done));
@@ -42,4 +44,10 @@ it("a page with the wrong content fails the live check", async () => {
     await new Promise<void>((done) => server!.close(() => done()));
     server = undefined;
   }
+});
+
+it("one failed answer does not fail the live check", async () => {
+  const { code, output } = await liveCheck(HEALTHY, 1);
+  expect(output).not.toContain("FAILED");
+  expect(code).toBe(0);
 });

@@ -30,12 +30,13 @@ check() {
 }
 
 
-# The home page names its script, and the address carries a build hash, so read it from the page.
-script="$(curl -sSL --max-time 20 "$BASE/" 2>/dev/null | grep -oE '<script[^>]+type="module"[^>]+src="[^"]+"' | head -1 | sed -E 's/.*src="([^"]+)"/\1/')"
 # is_script: the body holds something, and it is not the HTML page that a single-page host serves for a missing file
 is_script() { local start; start="$(head -c 200 | tr -d '\0')"; [[ -n "$start" ]] && ! grep -qiE '<!doctype|<html' <<<"$start"; }
 
 check "home page" "/" grep -q "Wreckterra"
+# The home page names its script, and the address carries a build hash, so read it from the page.
+# $body still holds the page that the check above fetched, with its retries, so nothing here can fail on its own.
+script="$(grep -oE '<script[^>]+type="module"[^>]+src="[^"]+"' "$body" | head -1 | sed -E 's/.*src="([^"]+)"/\1/')"
 check "game script" "${script:-/no-script-on-the-home-page}" is_script
 
 exit "$failed"
