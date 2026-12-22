@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import App from "../../src/App";
@@ -31,7 +33,7 @@ function fakeSearch(): PlaceSearch & { search: ReturnType<typeof vi.fn> } {
 }
 
 const never = () => new Promise<LiveCityOutcome>(() => undefined);
-const refusal: LiveCityOutcome = { ok: false, reason: "The live map tiles could not be fetched (offline). The pinned Midtown city is offered instead.", fallback: "pinned-midtown", notes: [] };
+const refusal: LiveCityOutcome = { ok: false, reason: "The live map tiles could not be fetched (offline).", fallback: "pinned-midtown", notes: [] };
 
 async function open(loadCity: (point: { lat: number; lon: number }) => Promise<LiveCityOutcome> = never) {
   const map = fakeMap();
@@ -118,6 +120,67 @@ describe("start screen", () => {
     expect(screen.getByLabelText("Combat city")).toBeTruthy();
     // The results screen is where Restart and Change place live; Change place returns to the start screen.
     expect(screen.queryByRole("dialog", { name: "Match results" })).toBeNull();
+  });
+});
+
+describe("pinned tour cities", () => {
+  const shibuyaFile = readFileSync(resolve(process.cwd(), "public/maps/shibuya/city.json"), "utf8");
+  /** Our own origin: serves the pinned files and records what was asked for. */
+  function serveMaps(answer: () => Response = () => new Response(shibuyaFile)) {
+    const fetched = vi.fn(async (_url: string) => answer());
+    vi.stubGlobal("fetch", fetched);
+    return fetched;
+  }
+  const refuseShibuya = async () => {
+    const opened = await open(async () => refusal);
+    fireEvent.click(screen.getByRole("button", { name: "Shibuya, Tokyo" }));
+    fireEvent.click(screen.getByRole("button", { name: "Play" }));
+    await screen.findByRole("alert");
+    return opened;
+  };
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("WRECK-T19: a refused tour city offers its own pinned copy", async () => {
+    const fetched = serveMaps();
+    const { map } = await refuseShibuya();
+    expect(screen.queryByRole("button", { name: "Play pinned Midtown" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Play pinned Shibuya, Tokyo" }));
+    await screen.findByLabelText("Combat city");
+    expect(fetched.mock.calls.map(([url]) => url)).toEqual(["/maps/shibuya/city.json"]);
+    // The match names the place really played, so the passport credits Shibuya.
+    expect(screen.getByRole("banner").textContent).toContain("Shibuya, Tokyo");
+
+    // A dropped pin has no copy of its own.
+    cleanup();
+    const again = await open(async () => refusal);
+    again.map.tap({ lat: 48.8584, lon: 2.2945 });
+    fireEvent.click(screen.getByRole("button", { name: "Play" }));
+    expect(await screen.findByRole("button", { name: "Play pinned Midtown" })).toBeTruthy();
+    expect(map).not.toBe(again.map);
+  });
+
+  it("WRECK-T19: a suggested place tries live tiles before its pinned copy", async () => {
+    const fetched = serveMaps();
+    const { load } = await refuseShibuya();
+    expect(load).toHaveBeenCalledTimes(1);
+    expect(load.mock.calls[0]![0]).toEqual({ lat: 35.6595, lon: 139.7005 });
+    // The refusal alone fetches nothing: the copy is read only when the player chooses it.
+    expect(fetched).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Play pinned Shibuya, Tokyo" }));
+    await screen.findByLabelText("Combat city");
+    expect(fetched).toHaveBeenCalledTimes(1);
+  });
+
+  it("WRECK-T19: a refused tour city offers its own pinned copy again after a failed load, never Midtown", async () => {
+    let online = false;
+    serveMaps(() => (online ? new Response(shibuyaFile) : new Response("gone", { status: 404 })));
+    await refuseShibuya();
+    fireEvent.click(screen.getByRole("button", { name: "Play pinned Shibuya, Tokyo" }));
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("HTTP 404"));
+    expect(screen.queryByRole("button", { name: "Play pinned Midtown" })).toBeNull();
+    online = true;
+    fireEvent.click(screen.getByRole("button", { name: "Play pinned Shibuya, Tokyo" }));
+    expect(await screen.findByLabelText("Combat city")).toBeTruthy();
   });
 });
 

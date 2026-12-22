@@ -86,7 +86,7 @@ export async function loadPlayableCity(point: LatLon, options: PlayableCityOptio
   try {
     const outcome = await loadLiveCity(point, options.live ?? (await browserLiveDeps()));
     if (outcome.ok) return { city: outcome.city, live: true, reason: null };
-    reason = outcome.reason;
+    reason = `${outcome.reason} The pinned Midtown city is offered instead.`;
   } catch (error) {
     reason = `Live map tiles are not available (${error instanceof Error ? error.message : String(error)}). The pinned Midtown city is offered instead.`;
   }

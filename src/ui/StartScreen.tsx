@@ -25,6 +25,8 @@ export const SUGGESTED_PLACES: readonly Place[] = [
   { name: "Downtown San Francisco", lat: 37.7879, lon: -122.4075 },
   { name: "Shibuya, Tokyo", lat: 35.6595, lon: 139.7005 },
 ];
+/** What the refused screen calls the pinned city it offers a place that has no copy of its own. */
+export const MIDTOWN_OFFER = "Midtown";
 export const RECENT_KEY = "wreckterra.recent-places.v1";
 export const MAX_RECENT = 5;
 export const MAP_STYLE_URL = "https://tiles.openfreemap.org/styles/liberty";
@@ -91,15 +93,18 @@ export function playAreaRing(point: LatLon, halfSizeM: number = LIVE_HALF_SIZE_M
 export interface StartFlowDeps {
   /** Build a live city for a point, reporting progress messages as it goes. */
   loadCity(point: LatLon, report: (message: string) => void): Promise<LiveCityOutcome>;
-  /** The pinned Midtown city offered when a place is refused; null when it could not be read. */
+  /** The pinned Midtown city offered when a refused place has no copy of its own; null when it could not be read. */
   pinned: CityData | null;
+  /** Loads a tour city's own pinned copy; null for a place that has none, which is offered Midtown. */
+  pinnedCopy?(place: Place): (() => Promise<CityData>) | null;
   storage?: PlaceStorage | null;
 }
 
 export type FlowPhase =
   | { name: "start" }
   | { name: "loading"; place: Place; message: string }
-  | { name: "refused"; place: Place; reason: string }
+  /** `offer` names the pinned city the screen may play instead, or is null when there is none. */
+  | { name: "refused"; place: Place; reason: string; offer: string | null }
   | { name: "playing"; place: Place; city: CityData; live: boolean; /** A training run: targets that never fire, and no reward. */ training: boolean };
 
 export interface PickedPlace { place: Place; /** True when the map should fly to it (a list or search pick, not a tap on the map). */ fly: boolean }
@@ -116,7 +121,7 @@ export interface StartFlow {
   pick(place: Place, fly: boolean): void;
   /** Start a match at a place. Called only from the Play button. */
   play(place: Place): void;
-  /** Play the pinned Midtown city, offered after a refusal. */
+  /** Play the pinned city a refusal offers: the place's own copy, or Midtown when it has none. */
   playPinned(): void;
   /** Start a training run in the pinned Midtown city. Called only from the Training button; never loads a city. */
   train(): void;
@@ -139,6 +144,11 @@ export function useStartFlow(deps: StartFlowDeps): StartFlow {
   const [recent, setRecent] = useState<Place[]>(() => readRecentPlaces(storage.current ?? null));
   const [difficulty, setDifficultyState] = useState<Difficulty>(() => readDifficulty(storage.current ?? null));
 
+  const refuse = (place: Place, reason: string) => {
+    const own = depsRef.current.pinnedCopy?.(place);
+    setPhase({ name: "refused", place, reason, offer: own ? place.name : depsRef.current.pinned ? MIDTOWN_OFFER : null });
+  };
+
   const play = (place: Place) => {
     const mine = (token.current += 1);
     const live = () => token.current === mine;
@@ -150,10 +160,10 @@ export function useStartFlow(deps: StartFlowDeps): StartFlow {
           setRecent(rememberPlace(storage.current ?? null, place));
           setPhase({ name: "playing", place, city: outcome.city, live: true, training: false });
         } else {
-          setPhase({ name: "refused", place, reason: outcome.reason });
+          refuse(place, outcome.reason);
         }
       }, (error: unknown) => {
-        if (live()) setPhase({ name: "refused", place, reason: `The city could not be built (${error instanceof Error ? error.message : String(error)}).` });
+        if (live()) refuse(place, `The city could not be built (${error instanceof Error ? error.message : String(error)}).`);
       });
   };
 
@@ -162,18 +172,31 @@ export function useStartFlow(deps: StartFlowDeps): StartFlow {
     picked,
     recent,
     difficulty,
+    pinnedAvailable: deps.pinned !== null,
     setDifficulty: (level) => {
       setDifficultyState(level);
       try { storage.current?.setItem(DIFFICULTY_KEY, level); } catch { /* unsaved: the pick still holds for this session */ }
     },
-    pinnedAvailable: deps.pinned !== null,
     pick: (place, fly) => setPicked({ place, fly }),
     play,
     playPinned: () => {
-      const city = depsRef.current.pinned;
-      if (!city) return;
-      token.current += 1;
-      setPhase({ name: "playing", place: MIDTOWN, city, live: false, training: false });
+      if (phase.name !== "refused" || phase.offer === null) return;
+      const mine = (token.current += 1);
+      const { place, offer } = phase;
+      const copy = offer === MIDTOWN_OFFER ? null : depsRef.current.pinnedCopy?.(place);
+      if (!copy) {
+        const city = depsRef.current.pinned;
+        if (city) setPhase({ name: "playing", place: MIDTOWN, city, live: false, training: false });
+        return;
+      }
+      setPhase({ name: "loading", place, message: "Loading the pinned map…" });
+      copy().then((city) => {
+        if (token.current !== mine) return;
+        setRecent(rememberPlace(storage.current ?? null, place));
+        setPhase({ name: "playing", place, city, live: false, training: false });
+      }, (error: unknown) => {
+        if (token.current === mine) refuse(place, `The pinned copy of ${place.name} could not be loaded (${error instanceof Error ? error.message : String(error)}). Try it again, or pick another place.`);
+      });
     },
     train: () => {
       const city = depsRef.current.pinned;
@@ -367,7 +390,7 @@ export function StartScreen({ flow, search, selected, onSelectVehicle, createMap
       <p role="alert">{phase.reason}</p>
       <div className="start-actions">
         <button type="button" onClick={flow.changePlace}>Choose another place</button>
-        {flow.pinnedAvailable ? <button type="button" onClick={flow.playPinned}>Play pinned Midtown</button> : <p>The pinned Midtown city could not be read either.</p>}
+        {phase.offer ? <button type="button" onClick={flow.playPinned}>Play pinned {phase.offer}</button> : <p>The pinned Midtown city could not be read either.</p>}
       </div>
     </section>;
   }
