@@ -1,0 +1,246 @@
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
+import { toCommand } from "../input/intent";
+import type { CityData } from "../maps/city-compiler";
+import { OPENMAPTILES_ATTRIBUTION } from "../maps/tile-city";
+import {
+  carryOver, createCellLattice, handoffFor, HANDOFF_HYSTERESIS_M, MAX_SQUARES_IN_MEMORY, type WorldCell,
+} from "../maps/world-cells";
+import { createCityMatch, PLAYER_ID, type CityMatchAuthority } from "../sim/combat";
+import type { CombatAuthority, CombatSnapshot } from "../sim/contracts";
+import { pushEvents, startLoop, type EventBus } from "../sim/world";
+import type { Place } from "../ui/place-search";
+import type { DriveCityLoader } from "../ui/StartScreen";
+import type { DrivingControls } from "./input";
+import { RUNNING, type LifecycleState } from "./lifecycle";
+import { cuesFor } from "./sound";
+import { TouchControls } from "./TouchControls";
+import { bindMatchRuntime, CityBattle, type MatchRuntimeHandle, type Vehicle } from "./VehicleScene";
+
+const PREFETCH_M = 120;
+const LOADING = { message: "Loading the next streets…" };
+
+interface WorldDriveProps {
+  place: Place;
+  city: CityData;
+  loadCity: DriveCityLoader;
+  vehicle: Vehicle;
+  controls: DrivingControls;
+  muted: boolean;
+  onSoundChange(muted: boolean): void;
+  onLeave(): void;
+  onEnterCity(city: CityData): void;
+}
+
+interface Scene { city: CityData; match: CityMatchAuthority; key: string }
+interface Edge { message: string; retry?: WorldCell }
+
+function prefetchDirection(position: { x: number; z: number }, stepMetres: { x: number; z: number }) {
+  const eastWest = stepMetres.x / 2 + HANDOFF_HYSTERESIS_M - Math.abs(position.x);
+  const northSouth = stepMetres.z / 2 + HANDOFF_HYSTERESIS_M - Math.abs(position.z);
+  if (Math.min(eastWest, northSouth) > PREFETCH_M) return null;
+  return eastWest <= northSouth ? { di: Math.sign(position.x), dj: 0 } : { di: 0, dj: Math.sign(position.z) };
+}
+
+function createDrive(
+  { place, city, loadCity, vehicle }: Pick<WorldDriveProps, "place" | "city" | "loadCity" | "vehicle">,
+  showEdge: (edge: Edge | null) => void,
+  enter: (scene: Scene, crossed: boolean) => void,
+) {
+  const lattice = createCellLattice(place);
+  const first = lattice.neighbourCell(0, 0);
+  if (!first.ok) throw new Error(first.reason);
+  const options = { seed: 20261124, playerVehicle: vehicle.id };
+  let match = createCityMatch(city, { ...options, freeDrive: {} });
+  let active = first;
+  const built = new Map([[active.key, city]]);
+  const failures = new Map<string, { message: string; retryable: boolean }>();
+  const lifetime = new AbortController();
+  let pending = false;
+  let target: WorldCell | null = null;
+  let shown: Edge | null = null;
+  enter({ city, match, key: first.key }, false);
+
+  function show(edge: Edge | null) {
+    if (edge?.message === shown?.message && edge?.retry?.key === shown?.retry?.key) return;
+    shown = edge;
+    showEdge(edge);
+  }
+
+  function remember(key: string, square: CityData) {
+    built.delete(key);
+    if (built.size >= MAX_SQUARES_IN_MEMORY) {
+      for (const old of built.keys()) {
+        if (old === active.key) continue;
+        built.delete(old);
+        break;
+      }
+    }
+    built.set(key, square);
+  }
+
+  function showTarget(next: WorldCell) {
+    const failure = failures.get(next.key);
+    if (built.has(next.key)) show(null);
+    else if (failure) show({ message: failure.message, retry: failure.retryable ? next : undefined });
+    else show(LOADING);
+  }
+
+  async function request(next: WorldCell) {
+    if (lifetime.signal.aborted || pending) return;
+    pending = true;
+    failures.delete(next.key);
+    show(LOADING);
+    try {
+      const outcome = await loadCity(next.center, () => undefined, lifetime.signal);
+      if (lifetime.signal.aborted) return;
+      if (outcome.ok) remember(next.key, outcome.city);
+      else failures.set(next.key, { message: outcome.reason, retryable: outcome.kind === "retryable" });
+    } catch (error) {
+      if (!lifetime.signal.aborted) {
+        failures.set(next.key, { message: `The city could not be built (${error instanceof Error ? error.message : String(error)}).`, retryable: true });
+      }
+    } finally {
+      pending = false;
+      if (!lifetime.signal.aborted && target?.key === next.key) showTarget(next);
+    }
+  }
+
+  return {
+    // Keep one page lifecycle, input binding and audio context while the local match changes.
+    authority: {
+      get layout() { return match.layout; },
+      snapshot: () => match.snapshot(),
+      advance: (seconds) => match.advance(seconds),
+      submitInput: (input) => match.submitInput(input),
+      drainEvents: () => match.drainEvents(),
+      restart: () => match.restart(),
+      dispose() {
+        lifetime.abort();
+        built.clear();
+        match.dispose();
+      },
+    } satisfies CombatAuthority,
+    stream() {
+      const position = match.playerMotion();
+      const crossing = handoffFor(position, active.stepMetres);
+      const direction = crossing ?? prefetchDirection(position, active.stepMetres);
+      target = null;
+      if (!direction) { show(null); return; }
+      const next = lattice.neighbourCell(active.i + direction.di, active.j + direction.dj);
+      if (!next.ok) { show({ message: next.reason }); return; }
+      target = next;
+      const square = built.get(next.key);
+      if (crossing && square) {
+        const start = carryOver(position, active.offset, next.offset);
+        let nextMatch: CityMatchAuthority;
+        try {
+          nextMatch = createCityMatch(square, { ...options, freeDrive: { start } });
+        } catch (error) {
+          built.delete(next.key);
+          failures.set(next.key, {
+            message: error instanceof Error ? error.message : "The next square could not start.",
+            retryable: true,
+          });
+          showTarget(next);
+          return;
+        }
+        match.dispose();
+        match = nextMatch;
+        active = next;
+        remember(next.key, square);
+        target = null;
+        show(null);
+        enter({ city: square, match, key: next.key }, true);
+      } else {
+        showTarget(next);
+        if (!square && !failures.has(next.key)) void request(next);
+      }
+    },
+    retry(next: WorldCell) {
+      if (target?.key === next.key && failures.get(next.key)?.retryable) void request(next);
+    },
+  };
+}
+
+export default function WorldDrive(props: WorldDriveProps) {
+  const { controls, vehicle, muted, onSoundChange, onLeave } = props;
+  const stageRef = useRef<HTMLDivElement>(null);
+  const runtimeRef = useRef<MatchRuntimeHandle | null>(null);
+  const driveRef = useRef<ReturnType<typeof createDrive> | null>(null);
+  const bus = useRef<EventBus>({ events: [] });
+  const [scene, setScene] = useState<Scene | null>(null);
+  const [page, setPage] = useState<LifecycleState>(RUNNING);
+  const [edge, setEdge] = useState<Edge | null>(null);
+  const [failure, setFailure] = useState<string | null>(null);
+  const notifyEntered = useEffectEvent((city: CityData) => props.onEnterCity(city));
+
+  const startDrive = useEffectEvent(() => {
+    let drive: ReturnType<typeof createDrive>;
+    try {
+      drive = createDrive(props, setEdge, (next, crossed) => {
+        bus.current.events.length = 0;
+        setScene(next);
+        if (crossed) notifyEntered(next.city);
+      });
+    } catch (error) {
+      setFailure(error instanceof Error ? error.message : "The driving simulation could not start.");
+      return undefined;
+    }
+
+    driveRef.current = drive;
+    const { authority } = drive;
+    const loop = startLoop(authority, {
+      sample: (target) => {
+        const now = authority.snapshot();
+        const intent = controls.sample(undefined, { tick: now.tick, speed: now.vehicles[0]!.speed });
+        target.submitInput(toCommand(intent, now.tick, PLAYER_ID));
+      },
+      onFrame: (frame, ticks) => {
+        if (ticks > 0) controls.consume();
+        const events = authority.drainEvents();
+        runtime.sound.playCues(cuesFor(events, PLAYER_ID, { before: null, after: null }, frame as CombatSnapshot));
+        pushEvents(bus.current, events);
+        drive.stream();
+      },
+    });
+    const runtime = bindMatchRuntime({ controls, match: authority, loop, surface: stageRef.current, onChange: setPage, muted });
+    runtimeRef.current = runtime;
+    return () => {
+      runtime.dispose();
+      loop.stop();
+      authority.dispose();
+      runtimeRef.current = null;
+      driveRef.current = null;
+    };
+  });
+  useEffect(() => startDrive(), []);
+
+  const rendererFailed = useCallback(() => runtimeRef.current?.rendererFailed(), []);
+  const retryRenderer = useCallback(() => runtimeRef.current?.retry(), []);
+  const toggleSound = () => {
+    runtimeRef.current?.sound.setMuted(!muted);
+    onSoundChange(!muted);
+  };
+  const retry = edge?.retry;
+
+  return <section className="drive world-drive" aria-label="World Drive">
+    <div className="world-drive-actions">
+      <h2>World Drive</h2>
+      <button type="button" className="sound-switch" role="switch" aria-label="Sound" aria-checked={!muted} onClick={toggleSound}>
+        Sound <span aria-hidden="true">{muted ? "Off" : "On"}</span>
+      </button>
+      <button type="button" onClick={onLeave}>Leave</button>
+    </div>
+    {failure && <p role="alert" className="drive-error">{failure}</p>}
+    <div ref={stageRef} className="drive-stage world-drive-stage">
+      {scene && <CityBattle key={scene.key} city={scene.city} match={scene.match} bus={bus} vehicle={vehicle} page={page} onRendererFailed={rendererFailed} onRetry={retryRenderer} />}
+      {scene && <TouchControls controls={controls} />}
+      {page.paused && page.graphics === "ok" && <button type="button" className="resume" onClick={() => runtimeRef.current?.resume()}>Paused — tap to resume</button>}
+    </div>
+    <div className="world-drive-edge">
+      <p role="status">{edge?.message}</p>
+      {retry && <button type="button" onClick={() => driveRef.current?.retry(retry)}>Retry</button>}
+    </div>
+    <p className="world-drive-credit">{OPENMAPTILES_ATTRIBUTION}</p>
+  </section>;
+}

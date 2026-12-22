@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import cityFile from "../public/maps/midtown/city.json";
 import { Garage, RewardSummary } from "./game/Garage";
 import { Hud } from "./game/Hud";
@@ -22,11 +22,12 @@ import { CONTRACT_VERSION, type CombatAuthority, type CombatSnapshot } from "./s
 import { pushEvents, startLoop, type EventBus } from "./sim/world";
 import { createPlaceSearch, type Place, type PlaceSearch } from "./ui/place-search";
 import { DIFFICULTIES, stepDifficulty, type Difficulty } from "./sim/difficulty";
-import { StartScreen, SUGGESTED_PLACES, useStartFlow, type MapFactory } from "./ui/StartScreen";
+import { StartScreen, SUGGESTED_PLACES, useStartFlow, type DriveCityLoader, type MapFactory } from "./ui/StartScreen";
 
 const MATCH_SEED = 20261124;
 /** Redraw the HUD this often (in ticks); the 3D view reads the match every frame regardless. */
 const HUD_EVERY_TICKS = 4;
+const WorldDrive = lazy(() => import("./game/WorldDrive"));
 
 /** The compiled Midtown district ships inside the app; it is what a refused place falls back to, offline too. */
 const PINNED_CITY: CityData | null = (() => {
@@ -240,7 +241,24 @@ export default function App({ loadCity = loadLiveCityInBrowser, search, createMa
   const cityLoader = useRef(loadCity);
   cityLoader.current = loadCity;
   const [requestCity] = useState(() => createCityJobs((point, report) => cityLoader.current(point, report)));
-  const flow = useStartFlow({ loadCity: requestCity, pinned: PINNED_CITY, pinnedCopy });
+  const [requestDriveCity] = useState((): DriveCityLoader => {
+    let running: Promise<LiveCityOutcome> | null = null;
+    // A tile build can outlive Leave. Wait for it before starting another World Drive request.
+    const load: DriveCityLoader = (point, report, signal) => {
+      if (signal.aborted) return Promise.reject(signal.reason);
+      if (running) {
+        const next = () => load(point, report, signal);
+        return running.then(next, next);
+      }
+      const job = requestCity(point, report);
+      running = job;
+      const done = () => { running = null; };
+      void job.then(done, done);
+      return job;
+    };
+    return load;
+  });
+  const flow = useStartFlow({ loadCity: requestCity, loadDriveCity: requestDriveCity, pinned: PINNED_CITY, pinnedCopy });
   const { phase } = flow;
   // Progress lives here, above the match and its renderer, so neither can take it down with them.
   const [progress] = useState(() => createProgressStore());
@@ -251,7 +269,14 @@ export default function App({ loadCity = loadLiveCityInBrowser, search, createMa
   return <main>
     <header><a className="arcade" href="https://www.oleyarcade.com/">← OleyArcade</a><span className="edition">{phase.name === "playing" ? phase.place.name : "Garage preview"}</span></header>
     {phase.name === "playing"
-      ? <CombatSurface city={phase.city} place={phase.place} vehicle={vehicle} difficulty={flow.difficulty} training={phase.training} controls={controls} progress={progress} muted={muted} onSoundChange={changeSound} onChangePlace={leaveMatch} onRetryDifficulty={flow.setDifficulty} />
+      ? phase.drive
+        ? <Suspense fallback={<section className="drive" aria-label="Opening World Drive">
+            <p role="status">Opening World Drive…</p><button type="button" onClick={flow.changePlace}>Leave</button>
+          </section>}>
+            <WorldDrive place={phase.place} city={phase.city} loadCity={requestDriveCity} vehicle={vehicle} controls={controls}
+              muted={muted} onSoundChange={changeSound} onLeave={flow.changePlace} onEnterCity={flow.enterDriveCity} />
+          </Suspense>
+        : <CombatSurface city={phase.city} place={phase.place} vehicle={vehicle} difficulty={flow.difficulty} training={phase.training} controls={controls} progress={progress} muted={muted} onSoundChange={changeSound} onChangePlace={leaveMatch} onRetryDifficulty={flow.setDifficulty} />
       : <>
         <section className="intro" aria-labelledby="title"><p className="eyebrow">The world is your arena</p><h1 id="title">WRECK<span>TERRA</span></h1><p className="lede">Take the scenic route.<br/>Leave a wreck.</p></section>
         <StartScreen flow={flow} search={placeSearch} selected={selected} onSelectVehicle={setSelected} createMap={createMap} />
