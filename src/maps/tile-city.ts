@@ -12,6 +12,7 @@
  * This file imports no tile decoder: `live-tiles.ts` owns pbf, and hands features in.
  */
 import {
+  CityCompileError,
   compileCity,
   project,
   type Bounds,
@@ -34,6 +35,7 @@ export const OPENMAPTILES_LICENCE = "Open Database Licence (ODbL) 1.0 (map data)
 export const PINNED_FALLBACK = "pinned-midtown" as const;
 
 const METRES_PER_DEGREE = 111_320;
+const NO_DRIVABLE_ROADS = "The map tiles for this place hold no drivable roads, so there is nothing to play on.";
 
 /** [longitude, latitude] in degrees. */
 export type LonLat = [number, number];
@@ -78,9 +80,11 @@ export interface TileCityStats {
   duplicates: number;
 }
 
+export type LiveCityFailureKind = "unsupported" | "retryable";
+
 export type TileCityResult =
   | { ok: true; city: CityData; stats: TileCityStats }
-  | { ok: false; reason: string; stats: TileCityStats };
+  | { ok: false; kind: LiveCityFailureKind; reason: string; stats: TileCityStats };
 
 /* ---------------------------------------------------------------- tile math */
 
@@ -108,17 +112,24 @@ export function squareBox(center: LatLon, halfSizeM: number): { south: number; n
   return { south: center.lat - dLat, north: center.lat + dLat, west: center.lon - dLon, east: center.lon + dLon };
 }
 
+class UnsupportedTileCoverage extends RangeError {}
+
+export function liveCityPointProblem(point: LatLon): string | null {
+  if (!Number.isFinite(point.lat) || !Number.isFinite(point.lon)) return "That place has no usable coordinates.";
+  if (Math.abs(point.lat) > MAX_LIVE_LATITUDE || Math.abs(point.lon) > 180) return "That place is outside the area live tiles can cover.";
+  return null;
+}
+
 /** The z14 tiles that cover the square around a point: at most four. */
 export function tilesCovering(center: LatLon, halfSizeM: number = LIVE_HALF_SIZE_M, z: number = TILE_ZOOM): TileCoord[] {
-  if (!Number.isFinite(center.lat) || !Number.isFinite(center.lon) || Math.abs(center.lat) > MAX_LIVE_LATITUDE || Math.abs(center.lon) > 180) {
-    throw new RangeError("that place is outside the area live tiles can cover");
-  }
+  const problem = liveCityPointProblem(center);
+  if (problem) throw new UnsupportedTileCoverage(problem);
   const box = squareBox(center, halfSizeM);
   const nw = lonLatToTile(box.north, box.west, z);
   const se = lonLatToTile(box.south, box.east, z);
   const tiles: TileCoord[] = [];
   for (let y = nw.y; y <= se.y; y += 1) for (let x = nw.x; x <= se.x; x += 1) tiles.push({ z, x, y });
-  if (tiles.length > 4) throw new RangeError(`the square needs ${tiles.length} tiles; the limit is 4`);
+  if (tiles.length > 4) throw new UnsupportedTileCoverage(`the square needs ${tiles.length} tiles; the limit is 4`);
   return tiles;
 }
 
@@ -195,7 +206,7 @@ export function limitToPlaySquare(city: CityData, halfSizeM: number = LIVE_HALF_
 export function buildTileCity(tiles: TileSet, center: LatLon, options: { halfSizeM?: number } = {}): TileCityResult {
   const half = options.halfSizeM ?? LIVE_HALF_SIZE_M;
   const stats = emptyStats();
-  const refuse = (reason: string): TileCityResult => ({ ok: false, reason, stats });
+  const refuse = (reason: string, kind: LiveCityFailureKind = "unsupported"): TileCityResult => ({ ok: false, kind, reason, stats });
   if (!Number.isFinite(center.lat) || !Number.isFinite(center.lon)) return refuse("The picked place has no usable coordinates.");
 
   const nodes: OsmNode[] = [];
@@ -267,8 +278,12 @@ export function buildTileCity(tiles: TileSet, center: LatLon, options: { halfSiz
   try {
     compiled = compileCity(snapshot, { invalid: "skip", maxSpawns: 16 });
   } catch (error) {
+    // A decoded tile can be empty after the compiler skips degenerate geometry.
+    if (error instanceof CityCompileError && error.message === "snapshot has no buildings, roads or parks") {
+      return refuse(NO_DRIVABLE_ROADS);
+    }
     const detail = error instanceof Error ? error.message : String(error);
-    return refuse(`The map tiles for this place could not be turned into a city (${detail}).`);
+    return refuse(`The map tiles for this place could not be turned into a city (${detail}).`, "retryable");
   }
   stats.buildings = compiled.buildings.length;
   stats.roads = compiled.roads.length;
@@ -277,7 +292,7 @@ export function buildTileCity(tiles: TileSet, center: LatLon, options: { halfSiz
   stats.rejected = compiled.rejected.length;
 
   if (compiled.roads.length === 0 || compiled.graph.edges.length === 0) {
-    return refuse("The map tiles for this place hold no drivable roads, so there is nothing to play on.");
+    return refuse(NO_DRIVABLE_ROADS);
   }
   const square = limitToPlaySquare(compiled, half);
   if (square.spawns.length === 0) return refuse("The roads in the map tiles for this place leave no clear spot to start a car.");
@@ -301,19 +316,22 @@ export interface LiveCityDeps {
   cache?: CityStore;
 }
 
-export type LiveCityOutcome =
-  | { ok: true; city: CityData; from: "cache" | "network"; stats: TileCityStats | null; notes: string[] }
-  | { ok: false; reason: string; fallback: typeof PINNED_FALLBACK; notes: string[] };
+type LiveCitySuccess = { ok: true; city: CityData; from: "cache" | "network"; stats: TileCityStats | null; notes: string[] };
+type LiveCityFailure = { ok: false; kind: LiveCityFailureKind; reason: string; fallback: typeof PINNED_FALLBACK; notes: string[] };
+
+/** Injected loaders predating failure classification can still return an unclassified refusal. */
+export type LiveCityOutcome = LiveCitySuccess | (Omit<LiveCityFailure, "kind"> & { kind?: LiveCityFailureKind });
 
 /**
  * Load a live city for a picked point: from the device cache when one exists (no request is made),
  * otherwise from freshly fetched tiles, which are then cached. On any failure the outcome carries a
  * reason and offers the pinned city; it never carries generated geometry.
  */
-export async function loadLiveCity(point: LatLon, deps: LiveCityDeps): Promise<LiveCityOutcome> {
+export async function loadLiveCity(point: LatLon, deps: LiveCityDeps): Promise<LiveCitySuccess | LiveCityFailure> {
   const notes: string[] = [];
-  const fail = (reason: string): LiveCityOutcome => ({ ok: false, reason, fallback: PINNED_FALLBACK, notes });
-  if (!Number.isFinite(point.lat) || !Number.isFinite(point.lon)) return fail("That place has no usable coordinates.");
+  const fail = (kind: LiveCityFailureKind, reason: string): LiveCityFailure => ({ ok: false, kind, reason, fallback: PINNED_FALLBACK, notes });
+  const problem = liveCityPointProblem(point);
+  if (problem) return fail("unsupported", problem);
   const center = roundPoint(point);
   const pointKey = cityCacheKey(center);
 
@@ -330,10 +348,11 @@ export async function loadLiveCity(point: LatLon, deps: LiveCityDeps): Promise<L
   try {
     tiles = await deps.fetchTiles({ center, halfSizeM: LIVE_HALF_SIZE_M });
   } catch (error) {
-    return fail(`The live map tiles could not be fetched (${error instanceof Error ? error.message : String(error)}).`);
+    if (error instanceof UnsupportedTileCoverage) return fail("unsupported", error.message);
+    return fail("retryable", `The live map tiles could not be fetched (${error instanceof Error ? error.message : String(error)}).`);
   }
   const built = buildTileCity(tiles, center);
-  if (!built.ok) return fail(built.reason);
+  if (!built.ok) return fail(built.kind, built.reason);
 
   if (deps.cache) {
     try {

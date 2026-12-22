@@ -9,8 +9,9 @@ import { cuesFor, readSoundMuted, saveSoundMuted } from "./game/sound";
 import { TouchControls } from "./game/TouchControls";
 import { bindMatchRuntime, CityBattle, useDriverControls, VEHICLES, type MatchRuntimeHandle, type Vehicle } from "./game/VehicleScene";
 import { toCommand } from "./input/intent";
-import type { LatLon } from "./maps/city-cache";
+import { createIndexedDbStore, type LatLon } from "./maps/city-cache";
 import type { CityData } from "./maps/city-compiler";
+import { createCityJobs } from "./maps/city-jobs";
 import { parseCity } from "./maps/midtown";
 import { findPinnedCity, loadPinnedCity } from "./maps/pinned-cities";
 import { loadLiveCity, type LiveCityOutcome } from "./maps/tile-city";
@@ -34,13 +35,13 @@ const PINNED_CITY: CityData | null = (() => {
 })();
 
 /** Build a live city for a picked point from OpenFreeMap tiles, caching it on the device and reporting progress. */
-async function loadLiveCityInBrowser(point: LatLon, report: (message: string) => void): Promise<LiveCityOutcome> {
+async function loadLiveCityInBrowser(point: LatLon, report: (message: string) => void) {
   report("Preparing the map tile loader…");
-  // Loaded on demand so the tile decoder stays out of the start screen's first load.
-  const [{ fetchTileFeatures }, { createIndexedDbStore }] = await Promise.all([import("./maps/live-tiles"), import("./maps/city-cache")]);
   return loadLiveCity(point, {
     cache: createIndexedDbStore(),
     fetchTiles: async (request) => {
+      // Load the decoder only when the city needs tiles.
+      const { fetchTileFeatures } = await import("./maps/live-tiles");
       report("Fetching map tiles…");
       const tiles = await fetchTileFeatures(request);
       report(`Building the city from ${tiles.features.length} map features…`);
@@ -236,7 +237,10 @@ export default function App({ loadCity = loadLiveCityInBrowser, search, createMa
   // One controls adapter (keys, touch, gamepad) drives the city fight.
   const controls = useDriverControls();
   const [placeSearch] = useState<PlaceSearch>(() => search ?? createPlaceSearch());
-  const flow = useStartFlow({ loadCity, pinned: PINNED_CITY, pinnedCopy });
+  const cityLoader = useRef(loadCity);
+  cityLoader.current = loadCity;
+  const [requestCity] = useState(() => createCityJobs((point, report) => cityLoader.current(point, report)));
+  const flow = useStartFlow({ loadCity: requestCity, pinned: PINNED_CITY, pinnedCopy });
   const { phase } = flow;
   // Progress lives here, above the match and its renderer, so neither can take it down with them.
   const [progress] = useState(() => createProgressStore());
