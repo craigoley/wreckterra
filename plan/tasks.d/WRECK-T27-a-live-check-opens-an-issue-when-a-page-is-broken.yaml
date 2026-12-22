@@ -10,6 +10,7 @@
   risk: medium
   origin: operator
   status: queued
+  dispatch_hold: true
   attempts: 0
   files:
     - .github/workflows/live-check.yml
