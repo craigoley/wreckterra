@@ -23,7 +23,8 @@
     - tests/unit/city-jobs.test.ts
     - tests/unit/favourite-places.test.tsx
     - tests/unit/tile-city.test.ts
-  status: queued
+  status: blocked
+  retirement: closed  # closed as built 2026-12-22: shipped whole in wreckterra#118, merged 7bd0473
   attempts: 0
   rationale: |
     This rewrites the reserved roadmap entry WRECK-T7 for the current code; the roadmap says not to reuse its id. WRECK-T7 depends on the retired WRECK-T3 and WRECK-T4, and names files that do not exist (src/maps/discovery.ts, src/maps/jobs.ts, src/game/MapPicker.tsx). Most of it has already shipped another way: map pin and submit-only search (WRECK-T15, src/ui/StartScreen.tsx and src/ui/place-search.ts) and a live tile compiler with a device cache (WRECK-T14, src/maps/tile-city.ts and src/maps/city-cache.ts). Three of its promises are still missing in today's code:
