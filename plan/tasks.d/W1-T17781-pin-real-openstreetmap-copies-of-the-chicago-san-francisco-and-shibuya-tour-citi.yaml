@@ -78,10 +78,13 @@
       proof: "unit test: WRECK-T19: every pinned tour city has a drivable road graph at its suggested centre"
     - claim: The pinned catalogue lists the tour cities
       proof: "grep: export const PINNED_CITIES in src/maps/pinned-cities.ts"
+      satisfied_by: "#102"
     - claim: The app looks up a place's pinned copy at runtime
       proof: "grep: findPinnedCity( in src/App.tsx"
+      satisfied_by: "#102"
     - claim: Shibuya's pinned data carries its licence notice
       proof: "grep: Open Database Licence in public/maps/shibuya/NOTICE.txt"
+      satisfied_by: "#102"
   falsifier: |
     Each of these should fail a test:
     - Commit a --stand-in snapshot for any tour city: the receipt-kind check fails.
