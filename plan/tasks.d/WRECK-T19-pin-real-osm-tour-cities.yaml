@@ -34,6 +34,7 @@
     - tests/unit/pinned-cities.test.ts
     - tests/unit/start-screen.test.tsx
     - tests/unit/tile-city.test.ts
+    - "src/maps/city-compiler.ts"
   status: queued
   attempts: 0
   rationale: |
