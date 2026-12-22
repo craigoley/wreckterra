@@ -67,6 +67,11 @@
 .picker-problem { padding: .75rem; border: 2px solid #e88b43; border-radius: 12px; font-size: .9rem; }
 .place-chips { display: flex; flex-wrap: wrap; gap: .5rem; margin: .5rem 0; }
 .place-chips button, .place-results button { min-height: 2.75rem; padding: .5rem .8rem; }
+.place-selection { display: flex; align-items: center; justify-content: space-between; gap: .5rem 1rem; flex-wrap: wrap; }
+.favourite-star { min-height: 2.75rem; padding: .5rem .8rem; }
+.favourite-star span { font-size: 1.2em; }
+.favourite-star[aria-pressed="true"] { color: #f8c27b; border-color: #e88b43; }
+.favourite-places h3 { margin: .75rem 0 0; font-size: .85rem; }
 .place-search label { display: block; font-size: .7rem; letter-spacing: .12em; text-transform: uppercase; color: #a9b99f; margin-bottom: .35rem; }
 .place-search-row { display: flex; gap: .5rem; }
 .place-search-row input { flex: 1; min-width: 0; min-height: 2.75rem; padding: .5rem .75rem; font: inherit; color: inherit; background: #131c16; border: 1px solid #3a4e3e; border-radius: 4px; }

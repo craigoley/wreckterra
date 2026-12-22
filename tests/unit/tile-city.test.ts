@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { cityCacheKey, createIndexedDbStore, createMemoryStore, roundPoint, type CityStore } from "../../src/maps/city-cache";
 import { DEFAULT_BUILDING_HEIGHT_M, parseHeightMeters, project, type CityData, type OsmNode, type OsmWay, type Vec2 } from "../../src/maps/city-compiler";
 import { loadPlayableCity, parseCity } from "../../src/maps/midtown";
@@ -221,6 +221,18 @@ describe("tile city", () => {
     expect(tiles.every((t) => t.z === 14)).toBe(true);
     expect(() => tilesCovering({ lat: 78, lon: 15 })).toThrow(/outside the area/);
     expect(() => tilesCovering({ lat: Number.NaN, lon: 0 })).toThrow();
+  });
+
+  it("classifies invalid coordinates, missing spawns, and decoder range errors by their cause", async () => {
+    const fetchTiles = vi.fn(async () => tileSet([roadFeature([[center.lon, center.lat], [center.lon + 0.0001, center.lat]])]));
+    expect(await loadLiveCity({ lat: Number.NaN, lon: 0 }, { fetchTiles })).toMatchObject({ ok: false, kind: "unsupported" });
+    expect(await loadLiveCity({ lat: 70.0001, lon: 15 }, { fetchTiles })).toMatchObject({ ok: false, kind: "unsupported" });
+    expect(fetchTiles).not.toHaveBeenCalled();
+    expect(await loadLiveCity(MIDTOWN, { fetchTiles })).toMatchObject({
+      ok: false, kind: "unsupported", reason: expect.stringContaining("no clear spot"),
+    });
+    const decodeError = await loadLiveCity(MIDTOWN, { fetchTiles: async () => { throw new RangeError("invalid tile length"); } });
+    expect(decodeError).toMatchObject({ ok: false, kind: "retryable" });
   });
 
   it("hashes the tile features with a pure SHA-256", () => {
