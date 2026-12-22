@@ -91,4 +91,7 @@
     - Prefetch all eight neighbours at once, or never evict: the one-at-a-time test fails.
     - Let freeDrive draw from the rng when it is omitted: the replays-exactly test fails.
     - Call awardMatch when a drive is left, or offer the pinned city after a refused drive: the button test fails.
-  note: Filed by the architect (PLAN expand) as the first bounded slice of the reserved WRECK-T8 record in plan/roadmap.md, re-filed against today's callers as the roadmap asks. Bot encounters in World Drive, origin shifts within one sim and a worker for chunk builds stay later work. WRECK-T8 is kept, not deleted.
+  note: |
+    Filed by the architect (PLAN expand) as the first bounded slice of the reserved WRECK-T8 record in plan/roadmap.md, re-filed against today's callers as the roadmap asks. Bot encounters in World Drive, origin shifts within one sim and a worker for chunk builds stay later work. WRECK-T8 is kept, not deleted.
+    This replaces pull request 127, which filed the same record for the same planning run and was closed.
+    reservation hand-off: run-PLAN-expand-1797944297008 -> claude/project-thread-kws4av
