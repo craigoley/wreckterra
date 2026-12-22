@@ -19,6 +19,7 @@
     - src/maps/midtown.ts
     - src/maps/pinned-cities.ts
     - src/maps/tile-city.ts
+    - src/sim/combat.ts
     - src/ui/StartScreen.tsx
     - src/App.tsx
     - public/maps/chicago-loop/source.osm.json
