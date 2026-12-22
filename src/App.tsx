@@ -10,6 +10,7 @@ import { TouchControls } from "./game/TouchControls";
 import { bindMatchRuntime, CityBattle, useDriverControls, VEHICLES, type MatchRuntimeHandle, type Vehicle } from "./game/VehicleScene";
 import { toCommand } from "./input/intent";
 import type { LatLon } from "./maps/city-cache";
+import { createCityJobs } from "./maps/city-jobs";
 import type { CityData } from "./maps/city-compiler";
 import { parseCity } from "./maps/midtown";
 import { findPinnedCity, loadPinnedCity } from "./maps/pinned-cities";
@@ -236,7 +237,11 @@ export default function App({ loadCity = loadLiveCityInBrowser, search, createMa
   // One controls adapter (keys, touch, gamepad) drives the city fight.
   const controls = useDriverControls();
   const [placeSearch] = useState<PlaceSearch>(() => search ?? createPlaceSearch());
-  const flow = useStartFlow({ loadCity, pinned: PINNED_CITY, pinnedCopy });
+  // One shared build per place for the whole app: a second press for a place being built joins the first.
+  const loadRef = useRef(loadCity);
+  loadRef.current = loadCity;
+  const [cityJobs] = useState(() => createCityJobs((point, report) => loadRef.current(point, report)));
+  const flow = useStartFlow({ loadCity: cityJobs, pinned: PINNED_CITY, pinnedCopy });
   const { phase } = flow;
   // Progress lives here, above the match and its renderer, so neither can take it down with them.
   const [progress] = useState(() => createProgressStore());

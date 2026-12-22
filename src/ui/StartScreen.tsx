@@ -29,6 +29,8 @@ export const SUGGESTED_PLACES: readonly Place[] = [
 export const MIDTOWN_OFFER = "Midtown";
 export const RECENT_KEY = "wreckterra.recent-places.v1";
 export const MAX_RECENT = 5;
+export const FAVOURITE_KEY = "wreckterra.favourite-places.v1";
+export const MAX_FAVOURITES = 12;
 export const MAP_STYLE_URL = "https://tiles.openfreemap.org/styles/liberty";
 
 export const DIFFICULTY_KEY = "wreckterra.difficulty.v1";
@@ -70,6 +72,34 @@ export function rememberPlace(storage: PlaceStorage | null, place: Place): Place
   return next;
 }
 
+function samePlace(a: Place, b: Place): boolean {
+  return a.name === b.name || (Math.abs(a.lat - b.lat) < 0.001 && Math.abs(a.lon - b.lon) < 0.001);
+}
+
+/**
+ * INVARIANT private-favourites: favourites live only in this device's local storage and are never sent
+ * anywhere or gated by progress. Unreadable storage counts as no favourites.
+ */
+export function readFavouritePlaces(storage: PlaceStorage | null): Place[] {
+  if (!storage) return [];
+  try {
+    const parsed: unknown = JSON.parse(storage.getItem(FAVOURITE_KEY) ?? "[]");
+    return Array.isArray(parsed) ? parsed.filter(isPlace).slice(0, MAX_FAVOURITES) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function isFavouritePlace(favourites: readonly Place[], place: Place): boolean {
+  return favourites.some((p) => samePlace(p, place));
+}
+
+/** Star a place (newest first, one per spot, twelve at most) or, when it is already starred, unstar it. */
+export function toggleFavouritePlace(favourites: readonly Place[], place: Place): Place[] {
+  if (isFavouritePlace(favourites, place)) return favourites.filter((p) => !samePlace(p, place));
+  return [place, ...favourites].slice(0, MAX_FAVOURITES);
+}
+
 /** A tap on a wrapped world map can report a longitude past +-180; bring it back and clamp the latitude. */
 export function normalisePoint(point: LatLon): LatLon {
   const lon = ((((point.lon + 180) % 360) + 360) % 360) - 180;
@@ -104,7 +134,8 @@ export type FlowPhase =
   | { name: "start" }
   | { name: "loading"; place: Place; message: string }
   /** `offer` names the pinned city the screen may play instead, or is null when there is none. */
-  | { name: "refused"; place: Place; reason: string; offer: string | null }
+  /** `retryable` is true only for a failure a second try can fix (the network, a timeout, a decode). */
+  | { name: "refused"; place: Place; reason: string; offer: string | null; retryable: boolean }
   | { name: "playing"; place: Place; city: CityData; live: boolean; /** A training run: targets that never fire, and no reward. */ training: boolean };
 
 export interface PickedPlace { place: Place; /** True when the map should fly to it (a list or search pick, not a tap on the map). */ fly: boolean }
@@ -113,6 +144,10 @@ export interface StartFlow {
   phase: FlowPhase;
   picked: PickedPlace;
   recent: Place[];
+  /** Places the player starred, newest first. Kept on this device only. */
+  favourites: Place[];
+  /** Star or unstar a place. Never starts a match. */
+  toggleFavourite(place: Place): void;
   /** The bot difficulty the next match runs on; Easy until the player picks another. */
   difficulty: Difficulty;
   /** Choose a difficulty and remember it. Never starts a match. */
@@ -121,6 +156,8 @@ export interface StartFlow {
   pick(place: Place, fly: boolean): void;
   /** Start a match at a place. Called only from the Play button. */
   play(place: Place): void;
+  /** Build the refused place again. Called only from the Try again button, which a retryable refusal shows. */
+  retry(): void;
   /** Play the pinned city a refusal offers: the place's own copy, or Midtown when it has none. */
   playPinned(): void;
   /** Start a training run in the pinned Midtown city. Called only from the Training button; never loads a city. */
@@ -142,11 +179,12 @@ export function useStartFlow(deps: StartFlowDeps): StartFlow {
   const [phase, setPhase] = useState<FlowPhase>({ name: "start" });
   const [picked, setPicked] = useState<PickedPlace>({ place: MIDTOWN, fly: false });
   const [recent, setRecent] = useState<Place[]>(() => readRecentPlaces(storage.current ?? null));
+  const [favourites, setFavourites] = useState<Place[]>(() => readFavouritePlaces(storage.current ?? null));
   const [difficulty, setDifficultyState] = useState<Difficulty>(() => readDifficulty(storage.current ?? null));
 
-  const refuse = (place: Place, reason: string) => {
+  const refuse = (place: Place, reason: string, retryable = false) => {
     const own = depsRef.current.pinnedCopy?.(place);
-    setPhase({ name: "refused", place, reason, offer: own ? place.name : depsRef.current.pinned ? MIDTOWN_OFFER : null });
+    setPhase({ name: "refused", place, reason, retryable, offer: own ? place.name : depsRef.current.pinned ? MIDTOWN_OFFER : null });
   };
 
   const play = (place: Place) => {
@@ -160,10 +198,10 @@ export function useStartFlow(deps: StartFlowDeps): StartFlow {
           setRecent(rememberPlace(storage.current ?? null, place));
           setPhase({ name: "playing", place, city: outcome.city, live: true, training: false });
         } else {
-          refuse(place, outcome.reason);
+          refuse(place, outcome.reason, outcome.kind === "retryable");
         }
       }, (error: unknown) => {
-        if (live()) refuse(place, `The city could not be built (${error instanceof Error ? error.message : String(error)}).`);
+        if (live()) refuse(place, `The city could not be built (${error instanceof Error ? error.message : String(error)}).`, true);
       });
   };
 
@@ -171,6 +209,12 @@ export function useStartFlow(deps: StartFlowDeps): StartFlow {
     phase,
     picked,
     recent,
+    favourites,
+    toggleFavourite: (place) => {
+      const next = toggleFavouritePlace(favourites, place);
+      setFavourites(next);
+      try { storage.current?.setItem(FAVOURITE_KEY, JSON.stringify(next)); } catch { /* unsaved: the list still holds for this session */ }
+    },
     difficulty,
     pinnedAvailable: deps.pinned !== null,
     setDifficulty: (level) => {
@@ -179,6 +223,7 @@ export function useStartFlow(deps: StartFlowDeps): StartFlow {
     },
     pick: (place, fly) => setPicked({ place, fly }),
     play,
+    retry: () => { if (phase.name === "refused" && phase.retryable) play(phase.place); },
     playPinned: () => {
       if (phase.name !== "refused" || phase.offer === null) return;
       const mine = (token.current += 1);
@@ -351,6 +396,17 @@ function PlaceSearchBox({ search, onPick }: { search: PlaceSearch; onPick: (plac
   </div>;
 }
 
+/** The starred places as chips, and the star that adds or removes the selected place. Picking never starts a match. */
+function FavouritePlaces({ flow, onChoose }: { flow: StartFlow; onChoose: (place: Place) => void }) {
+  const selected = flow.picked.place;
+  const starred = isFavouritePlace(flow.favourites, selected);
+  return <div className="favourite-places">
+    <button type="button" className="favourite-star" aria-pressed={starred} aria-label={`Favourite ${selected.name}`} onClick={() => flow.toggleFavourite(selected)}>{starred ? "★ Favourite" : "☆ Favourite"}</button>
+    {flow.favourites.length > 0 ? <div className="place-chips" role="group" aria-label="Favourite places">{flow.favourites.map((place) => <button key={`${place.lat},${place.lon}`} type="button" onClick={() => onChoose(place)}>{place.name}</button>)}</div> : null}
+    <p className="favourite-note">Favourites stay on this device.</p>
+  </div>;
+}
+
 function DifficultyPicker({ value, onChange }: { value: Difficulty; onChange: (level: Difficulty) => void }) {
   return <fieldset className="difficulty" role="radiogroup" aria-label="Difficulty">
     <legend>Difficulty</legend>
@@ -389,6 +445,7 @@ export function StartScreen({ flow, search, selected, onSelectVehicle, createMap
       <h2>{phase.place.name} cannot be played</h2>
       <p role="alert">{phase.reason}</p>
       <div className="start-actions">
+        {phase.retryable ? <button type="button" onClick={flow.retry}>Try again</button> : null}
         <button type="button" onClick={flow.changePlace}>Choose another place</button>
         {phase.offer ? <button type="button" onClick={flow.playPinned}>Play pinned {phase.offer}</button> : <p>The pinned Midtown city could not be read either.</p>}
       </div>
@@ -403,6 +460,7 @@ export function StartScreen({ flow, search, selected, onSelectVehicle, createMap
       <p className="picked" aria-live="polite">Selected place: <strong>{picked.place.name}</strong></p>
       <div className="place-chips" role="group" aria-label="Suggested places">{SUGGESTED_PLACES.map((place) => <button key={place.name} type="button" onClick={() => choose(place)}>{place.name}</button>)}</div>
       {flow.recent.length > 0 ? <div className="place-chips" role="group" aria-label="Recent places">{flow.recent.map((place) => <button key={`${place.lat},${place.lon}`} type="button" onClick={() => choose(place)}>{place.name}</button>)}</div> : null}
+      <FavouritePlaces flow={flow} onChoose={choose} />
       <PlaceSearchBox search={search} onPick={choose} />
     </section>
     <section className="garage" aria-label="Vehicle garage"><VehicleScene vehicle={vehicle} />

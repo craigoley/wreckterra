@@ -127,3 +127,6 @@
 .training-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: .25rem .9rem; font-size: .8rem; color: #bcc7b8; }
 .training-done { color: #53e08a; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+.favourite-places { margin: .5rem 0; }
+.favourite-star { min-height: 2.75rem; padding: .5rem .8rem; }
+.favourite-note { margin: .25rem 0 0; font-size: .85rem; opacity: .75; }

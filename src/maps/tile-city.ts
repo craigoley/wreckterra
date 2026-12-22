@@ -78,9 +78,15 @@ export interface TileCityStats {
   duplicates: number;
 }
 
+/**
+ * Why a place failed. "unsupported": nothing a retry changes (no coordinates, out of tile range, no drivable
+ * road graph, no spawn). "retryable": the network, a timeout or a decode went wrong this time.
+ */
+export type FailureKind = "unsupported" | "retryable";
+
 export type TileCityResult =
   | { ok: true; city: CityData; stats: TileCityStats }
-  | { ok: false; reason: string; stats: TileCityStats };
+  | { ok: false; reason: string; kind: FailureKind; stats: TileCityStats };
 
 /* ---------------------------------------------------------------- tile math */
 
@@ -195,7 +201,7 @@ export function limitToPlaySquare(city: CityData, halfSizeM: number = LIVE_HALF_
 export function buildTileCity(tiles: TileSet, center: LatLon, options: { halfSizeM?: number } = {}): TileCityResult {
   const half = options.halfSizeM ?? LIVE_HALF_SIZE_M;
   const stats = emptyStats();
-  const refuse = (reason: string): TileCityResult => ({ ok: false, reason, stats });
+  const refuse = (reason: string, kind: FailureKind = "unsupported"): TileCityResult => ({ ok: false, reason, kind, stats });
   if (!Number.isFinite(center.lat) || !Number.isFinite(center.lon)) return refuse("The picked place has no usable coordinates.");
 
   const nodes: OsmNode[] = [];
@@ -252,6 +258,9 @@ export function buildTileCity(tiles: TileSet, center: LatLon, options: { halfSiz
     }
   }
 
+  // Tiles that hold no building, road or park at all leave the compiler nothing to read; that is an empty place, not a failure.
+  if (ways.length === 0) return refuse("The map tiles for this place hold no drivable roads, so there is nothing to play on.");
+
   const box = squareBox(center, half);
   const receipt: SnapshotReceipt = {
     kind: "openstreetmap",
@@ -268,7 +277,7 @@ export function buildTileCity(tiles: TileSet, center: LatLon, options: { halfSiz
     compiled = compileCity(snapshot, { invalid: "skip", maxSpawns: 16 });
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error);
-    return refuse(`The map tiles for this place could not be turned into a city (${detail}).`);
+    return refuse(`The map tiles for this place could not be turned into a city (${detail}).`, "retryable");
   }
   stats.buildings = compiled.buildings.length;
   stats.roads = compiled.roads.length;
@@ -303,7 +312,8 @@ export interface LiveCityDeps {
 
 export type LiveCityOutcome =
   | { ok: true; city: CityData; from: "cache" | "network"; stats: TileCityStats | null; notes: string[] }
-  | { ok: false; reason: string; fallback: typeof PINNED_FALLBACK; notes: string[] };
+  /** `kind` is set by `loadLiveCity`; an outcome without one is treated as unsupported, so it never offers a retry. */
+  | { ok: false; reason: string; kind?: FailureKind; fallback: typeof PINNED_FALLBACK; notes: string[] };
 
 /**
  * Load a live city for a picked point: from the device cache when one exists (no request is made),
@@ -312,8 +322,9 @@ export type LiveCityOutcome =
  */
 export async function loadLiveCity(point: LatLon, deps: LiveCityDeps): Promise<LiveCityOutcome> {
   const notes: string[] = [];
-  const fail = (reason: string): LiveCityOutcome => ({ ok: false, reason, fallback: PINNED_FALLBACK, notes });
-  if (!Number.isFinite(point.lat) || !Number.isFinite(point.lon)) return fail("That place has no usable coordinates.");
+  const fail = (reason: string, kind: FailureKind): LiveCityOutcome => ({ ok: false, reason, kind, fallback: PINNED_FALLBACK, notes });
+  if (!Number.isFinite(point.lat) || !Number.isFinite(point.lon)) return fail("That place has no usable coordinates.", "unsupported");
+  if (Math.abs(point.lat) > MAX_LIVE_LATITUDE || Math.abs(point.lon) > 180) return fail("That place is outside the area live tiles can cover.", "unsupported");
   const center = roundPoint(point);
   const pointKey = cityCacheKey(center);
 
@@ -330,10 +341,11 @@ export async function loadLiveCity(point: LatLon, deps: LiveCityDeps): Promise<L
   try {
     tiles = await deps.fetchTiles({ center, halfSizeM: LIVE_HALF_SIZE_M });
   } catch (error) {
-    return fail(`The live map tiles could not be fetched (${error instanceof Error ? error.message : String(error)}).`);
+    // A RangeError is the tile maths refusing the place (too many tiles); no retry changes that.
+    return fail(`The live map tiles could not be fetched (${error instanceof Error ? error.message : String(error)}).`, error instanceof RangeError ? "unsupported" : "retryable");
   }
   const built = buildTileCity(tiles, center);
-  if (!built.ok) return fail(built.reason);
+  if (!built.ok) return fail(built.reason, built.kind);
 
   if (deps.cache) {
     try {
