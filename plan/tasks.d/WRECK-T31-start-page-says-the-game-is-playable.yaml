@@ -1,0 +1,49 @@
+- id: WRECK-T31
+  title: Stop the start page and README telling a player the driving prototype is still in development, and say what is playable today
+  repo: wreckterra
+  depends_on:
+    - WRECK-T15
+  priority: 1
+  type: implement
+  verify: auto
+  principles:
+    tdd: strict
+  budget_usd: 10
+  risk: high
+  band_meaning: span
+  origin: architect
+  files:
+    - src/App.tsx
+    - README.md
+    - tests/unit/starter.test.tsx
+  status: queued
+  attempts: 0
+  rationale: |
+    Research: the roadmap (https://github.com/craigoley/wreckterra/blob/HEAD/plan/roadmap.md) says that README or cleanup work goes "in the task that makes it necessary", and this run's planning rules make one exception, for text that misleads a user today. This is that exception. It serves Decided goal 1 ("Drive on from one real square into the next") and goal 3 ("A reason to return"), because the start page tells a new player that neither exists yet.
+    What the player notices: today the start screen's footer says "New York is up first. The driving prototype is in development. This garage lets you preview the original starter vehicles.", and the header badge reads "Garage preview" (src/App.tsx). Both are false. A player can pick any real place, fight armed bots there, take a World Drive or a Training run, and earn mastery and passport stamps (WRECK-T12, T14, T15, T24, T26, T20). A first-time visitor who reads the footer is told the game is not playable and may leave. After this task the footer and badge say what the page does. README.md line 5 makes the same false claim to anyone opening the repository ("Driving and the Central Park combat prototype are next; the starter does not claim gameplay"), and its line 9 still gives the old "Central Park solo combat" roadmap order, which plan/roadmap.md replaced.
+    Settled by lookup: is this already filed or decided? -> no. No shard in plan/tasks.d touches the footer, the "Garage preview" badge or README.md. The text dates from the repository starter (tests/unit/starter.test.tsx, "exposes the garage, portfolio link and truthful development state", pins "driving prototype is in development"). Every later task built gameplay around it and none changed it.
+    Settled by lookup: is it its own task or part of another? -> its own. No queued task edits src/App.tsx's footer or README.md. WRECK-T29 and WRECK-T30 edit other files, so this can be built beside them. The text misleads a player today, which is the allowed exception.
+    Settled by lookup: should AGENTS.md's stale lines change too? -> not here. AGENTS.md is read by workers, not players, so the misleading-to-a-user exception does not cover it. It is left for the task that next needs it.
+    Sizing: risk high, band span, because the files are the app shell (src/App.tsx) and the repository README. The change is text only, with no logic change.
+  design: |
+    INVARIANT vehicle-picker: picking a car still updates the preview and the accessible selection together, and the OleyArcade link is unchanged.
+    1. src/App.tsx: when no match is playing, the header badge reads "Pick a place" in place of "Garage preview". The footer becomes `<footer><strong>Every real place is an arena.</strong><p>Pick a spot on the map, choose a car and fight armed bots on its real streets, or take a World Drive through them.</p></footer>`. No other markup or logic changes.
+    2. README.md: line 5 is replaced by "Pick any real place on the start screen's world map, choose an original car and fight armed bots on its real OpenStreetMap streets, take a World Drive into the squares around it, or learn the controls in Training." Line 9's roadmap sentence is replaced by "The roadmap is plan/roadmap.md." The build, check and "How plans land" text is unchanged.
+    3. tests/unit/starter.test.tsx: the starter test stops asserting "driving prototype is in development". A new test with this exact title (the acceptance proof names it): "WRECK-T31: the start page says the game is playable and names no prototype": render App. The footer shows "Every real place is an arena.", the header badge shows "Pick a place", and no text on the page matches /in development|Garage preview|preview the original/. The OleyArcade link still points to https://www.oleyarcade.com/.
+  acceptance:
+    - claim: "invariant:vehicle-picker — picking a car updates the preview and the accessible selection together"
+      kind: guard
+      proof: "unit test: updates the visible vehicle and accessible selection together"
+    - claim: "The start page says what is playable and no longer calls itself a prototype in development or a garage preview"
+      proof: "unit test: WRECK-T31: the start page says the game is playable and names no prototype"
+    - claim: "The footer text that replaces the development notice is in the app shell"
+      proof: "grep: Every real place is an arena. in src/App.tsx"
+    - claim: "The README says what a player can do today"
+      proof: "grep: Pick any real place on the start screen's world map in README.md"
+  falsifier: |
+    Each of these should fail a test:
+    - Keep "The driving prototype is in development." in the footer: the WRECK-T31 test fails.
+    - Keep the "Garage preview" badge: the WRECK-T31 test fails.
+    - Drop the OleyArcade link while editing the header: the WRECK-T31 test fails.
+  note: |
+    Filed by the architect (PLAN expand) under the exception for text that misleads a user today. Text only. No gameplay changes.
