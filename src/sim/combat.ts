@@ -33,6 +33,7 @@ export const PLAYER_ID = "player-1";
 export const MAX_BOTS = 4;
 export const ENCOUNTER_BOTS = 2;
 export const ENCOUNTER_MIN_GAP_M = 80;
+export const FOLLOW_RADIUS_M = 60;
 
 export const GUN_DAMAGE = 4;
 export const GUN_COOLDOWN_TICKS = 7;
@@ -83,12 +84,15 @@ export interface CombatOptions {
    */
   training?: boolean;
   /** An untimed city drive, optionally continuing from another square with an encounter. */
-  freeDrive?: { start?: PlayerMotion; condition?: CarriedCondition; encounter?: { bots: number } };
+  freeDrive?: { start?: PlayerMotion; condition?: CarriedCondition; encounter?: { bots: number }; followers?: Follower[] };
 }
 
 interface PlayerMotion { x: number; z: number; heading: number; vx: number; vz: number }
 
 export type CarriedCondition = { health: number; missiles: number; specialCooldown: number };
+
+/** A bot that was on the car's tail when it crossed into this square: it keeps its car and condition. */
+export type Follower = { kind: VehicleKind; x: number; z: number; heading: number; speed: number; condition: CarriedCondition };
 
 export function carriedCondition({ health, missiles, specialCooldown }: CombatVehicleState): CarriedCondition {
   return { health, missiles, specialCooldown };
@@ -209,7 +213,7 @@ function cityPads(city: CityData): PickupPad[] {
   });
 }
 
-function cityPlace(city: CityData, freeDrive: CombatOptions["freeDrive"], encounterBots: number): Place {
+function cityPlace(city: CityData, freeDrive: CombatOptions["freeDrive"], encounterBots: number, followers: number): Place {
   const geometry = createIndexedGeometry(city);
   const { bounds } = city;
   const layout: CombatArenaLayout = {
@@ -258,7 +262,7 @@ function cityPlace(city: CityData, freeDrive: CombatOptions["freeDrive"], encoun
       car.x = Math.max(bounds.minX + margin, Math.min(bounds.maxX - margin, car.x));
       car.z = Math.max(bounds.minZ + margin, Math.min(bounds.maxZ - margin, car.z));
     },
-    nav: !freeDrive || encounterBots > 0 ? createStreetNav(city, geometry) : undefined,
+    nav: !freeDrive || encounterBots > 0 || followers > 0 ? createStreetNav(city, geometry) : undefined,
     city: { geometry, bounds },
   };
 }
@@ -311,10 +315,15 @@ export function createCombatMatch(options: CombatOptions): CombatAuthority {
 export function createCityMatch(city: CityData, options: CombatOptions): CityMatchAuthority {
   const { freeDrive } = options;
   const encounterBots = Math.max(0, Math.min(ENCOUNTER_BOTS, Math.floor(freeDrive?.encounter?.bots || 0)));
-  return createMatch(cityPlace(city, freeDrive, encounterBots), options, freeDrive, encounterBots);
+  const { bounds } = city;
+  const room = Math.max(0, MAX_BOTS - encounterBots);
+  const followers = (options.training ? [] : freeDrive?.followers ?? [])
+    .filter((f) => f.x > bounds.minX && f.x < bounds.maxX && f.z > bounds.minZ && f.z < bounds.maxZ)
+    .slice(0, room);
+  return createMatch(cityPlace(city, freeDrive, encounterBots, followers.length), options, freeDrive, encounterBots, followers);
 }
 
-function createMatch(place: Place, options: CombatOptions, freeDrive: CombatOptions["freeDrive"], encounterBots = 0): CityMatchAuthority {
+function createMatch(place: Place, options: CombatOptions, freeDrive: CombatOptions["freeDrive"], encounterBots = 0, followers: Follower[] = []): CityMatchAuthority {
   const { seed } = options;
   const playerKind = options.playerVehicle ?? "switchback";
   const botCount = freeDrive ? encounterBots : Math.max(0, Math.min(MAX_BOTS, Math.floor(options.bots ?? MAX_BOTS)));
@@ -393,6 +402,21 @@ function createMatch(place: Place, options: CombatOptions, freeDrive: CombatOpti
       const kind = VEHICLE_KINDS[Math.floor(rng() * VEHICLE_KINDS.length)]!;
       cars.push(makeCar(`bot-${i}`, kind, true, starts[i]!));
       brains.push(createBotBrain(seed + 7919 * i, rules));
+    }
+    // Followers come last and draw nothing, so the encounter and every rng draw are as without them.
+    for (const f of followers) {
+      const i = cars.length;
+      const car = makeCar(`bot-${i}`, f.kind, true, { x: f.x, z: f.z, heading: f.heading });
+      car.speed = f.speed;
+      car.vx = f.speed * Math.sin(f.heading);
+      car.vz = f.speed * Math.cos(f.heading);
+      car.offRoad = !place.city!.geometry.onRoad(f.x, f.z);
+      const { health, missiles, specialCooldown } = f.condition;
+      if (Number.isFinite(health)) car.health = Math.max(1, Math.min(car.maxHealth, health));
+      if (Number.isFinite(missiles)) car.missiles = Math.max(0, Math.min(MISSILE_MAX_AMMO, Math.round(missiles)));
+      if (Number.isFinite(specialCooldown)) car.specialCooldown = Math.max(0, Math.min(SPECIAL_COOLDOWN_TICKS, Math.round(specialCooldown)));
+      cars.push(car);
+      brains.push(createBotBrain(seed + 7919 * i, rules, { follower: true }));
     }
     pickups = layout.pads.map((pad) => ({ ...pad, ready: true, respawnTicks: 0 }));
     emit({ v: CONTRACT_VERSION, tick: 0, kind: "spawned", playerId: PLAYER_ID });
