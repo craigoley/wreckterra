@@ -5,8 +5,9 @@ import { OPENMAPTILES_ATTRIBUTION } from "../maps/tile-city";
 import {
   carryOver, createCellLattice, handoffFor, HANDOFF_HYSTERESIS_M, MAX_SQUARES_IN_MEMORY, type WorldCell,
 } from "../maps/world-cells";
-import { createCityMatch, PLAYER_ID, type CityMatchAuthority } from "../sim/combat";
+import { createCityMatch, ENCOUNTER_BOTS, PLAYER_ID, type CityMatchAuthority } from "../sim/combat";
 import type { CombatAuthority, CombatSnapshot } from "../sim/contracts";
+import type { Difficulty } from "../sim/difficulty";
 import { pushEvents, startLoop, type EventBus } from "../sim/world";
 import type { Place } from "../ui/place-search";
 import type { DriveCityLoader } from "../ui/StartScreen";
@@ -23,6 +24,7 @@ interface WorldDriveProps {
   place: Place;
   city: CityData;
   loadCity: DriveCityLoader;
+  difficulty?: Difficulty;
   vehicle: Vehicle;
   controls: DrivingControls;
   muted: boolean;
@@ -31,7 +33,7 @@ interface WorldDriveProps {
   onEnterCity(city: CityData): void;
 }
 
-interface Scene { city: CityData; match: CityMatchAuthority; key: string }
+interface Scene { city: CityData; match: CityMatchAuthority; key: number }
 interface Edge { message: string; retry?: WorldCell }
 
 function prefetchDirection(position: { x: number; z: number }, stepMetres: { x: number; z: number }) {
@@ -42,28 +44,38 @@ function prefetchDirection(position: { x: number; z: number }, stepMetres: { x: 
 }
 
 function createDrive(
-  { place, city, loadCity, vehicle }: Pick<WorldDriveProps, "place" | "city" | "loadCity" | "vehicle">,
+  { place, city, loadCity, vehicle, difficulty }: Pick<WorldDriveProps, "place" | "city" | "loadCity" | "vehicle" | "difficulty">,
   showEdge: (edge: Edge | null) => void,
   enter: (scene: Scene, crossed: boolean) => void,
 ) {
   const lattice = createCellLattice(place);
   const first = lattice.neighbourCell(0, 0);
   if (!first.ok) throw new Error(first.reason);
-  const options = { seed: 20261124, playerVehicle: vehicle.id };
+  const options = { seed: 20261124, playerVehicle: vehicle.id, difficulty };
   let match = createCityMatch(city, { ...options, freeDrive: {} });
   let active = first;
   const built = new Map([[active.key, city]]);
+  const met = new Set([active.key]);
   const failures = new Map<string, { message: string; retryable: boolean }>();
   const lifetime = new AbortController();
   let pending = false;
   let target: WorldCell | null = null;
   let shown: Edge | null = null;
-  enter({ city, match, key: first.key }, false);
+  let sceneKey = 0;
+  enter({ city, match, key: sceneKey }, false);
 
   function show(edge: Edge | null) {
     if (edge?.message === shown?.message && edge?.retry?.key === shown?.retry?.key) return;
     shown = edge;
     showEdge(edge);
+  }
+
+  function replaceMatch(square: CityData, nextMatch: CityMatchAuthority, crossed: boolean) {
+    match.dispose();
+    match = nextMatch;
+    target = null;
+    show(null);
+    enter({ city: square, match, key: ++sceneKey }, crossed);
   }
 
   function remember(key: string, square: CityData) {
@@ -134,7 +146,13 @@ function createDrive(
         const start = carryOver(position, active.offset, next.offset);
         let nextMatch: CityMatchAuthority;
         try {
-          nextMatch = createCityMatch(square, { ...options, freeDrive: { start } });
+          nextMatch = met.has(next.key)
+            ? createCityMatch(square, { ...options, freeDrive: { start } })
+            : createCityMatch(square, {
+                ...options,
+                seed: options.seed + next.i * 0x10000 + next.j,
+                freeDrive: { start, encounter: { bots: ENCOUNTER_BOTS } },
+              });
         } catch (error) {
           built.delete(next.key);
           failures.set(next.key, {
@@ -144,13 +162,10 @@ function createDrive(
           showTarget(next);
           return;
         }
-        match.dispose();
-        match = nextMatch;
         active = next;
+        met.add(next.key);
         remember(next.key, square);
-        target = null;
-        show(null);
-        enter({ city: square, match, key: next.key }, true);
+        replaceMatch(square, nextMatch, true);
       } else {
         showTarget(next);
         if (!square && !failures.has(next.key)) void request(next);
@@ -158,6 +173,10 @@ function createDrive(
     },
     retry(next: WorldCell) {
       if (target?.key === next.key && failures.get(next.key)?.retryable) void request(next);
+    },
+    driveOn() {
+      const square = built.get(active.key)!;
+      replaceMatch(square, createCityMatch(square, { ...options, freeDrive: {} }), false);
     },
   };
 }
@@ -171,6 +190,8 @@ export default function WorldDrive(props: WorldDriveProps) {
   const [scene, setScene] = useState<Scene | null>(null);
   const [page, setPage] = useState<LifecycleState>(RUNNING);
   const [edge, setEdge] = useState<Edge | null>(null);
+  const [wrecked, setWrecked] = useState(false);
+  const [wrecks, setWrecks] = useState(0);
   const [failure, setFailure] = useState<string | null>(null);
   const notifyEntered = useEffectEvent((city: CityData) => props.onEnterCity(city));
 
@@ -198,9 +219,17 @@ export default function WorldDrive(props: WorldDriveProps) {
       onFrame: (frame, ticks) => {
         if (ticks > 0) controls.consume();
         const events = authority.drainEvents();
-        runtime.sound.playCues(cuesFor(events, PLAYER_ID, { before: null, after: null }, frame as CombatSnapshot));
+        const snapshot = frame as CombatSnapshot;
+        runtime.sound.playCues(cuesFor(events, PLAYER_ID, { before: null, after: null }, snapshot));
         pushEvents(bus.current, events);
-        drive.stream();
+        let credited = 0;
+        for (const event of events) {
+          if (event.kind !== "wrecked") continue;
+          if (event.playerId === PLAYER_ID) setWrecked(true);
+          else if (event.byId === PLAYER_ID && snapshot.vehicles.some((car) => car.bot && car.playerId === event.playerId)) credited += 1;
+        }
+        if (credited > 0) setWrecks((count) => count + credited);
+        if (snapshot.vehicles[0]!.alive) drive.stream();
       },
     });
     const runtime = bindMatchRuntime({ controls, match: authority, loop, surface: stageRef.current, onChange: setPage, muted });
@@ -221,6 +250,11 @@ export default function WorldDrive(props: WorldDriveProps) {
     runtimeRef.current?.sound.setMuted(!muted);
     onSoundChange(!muted);
   };
+  const driveOn = () => {
+    driveRef.current?.driveOn();
+    controls.clear();
+    setWrecked(false);
+  };
   const retry = edge?.retry;
 
   return <section className="drive world-drive" aria-label="World Drive">
@@ -232,15 +266,20 @@ export default function WorldDrive(props: WorldDriveProps) {
       <button type="button" onClick={onLeave}>Leave</button>
     </div>
     {failure && <p role="alert" className="drive-error">{failure}</p>}
+    <p className="world-drive-tally" aria-live="polite">Wrecked on this drive: {wrecks}</p>
     <div ref={stageRef} className="drive-stage world-drive-stage">
       {scene && <CityBattle key={scene.key} city={scene.city} match={scene.match} bus={bus} vehicle={vehicle} page={page} onRendererFailed={rendererFailed} onRetry={retryRenderer} />}
-      {scene && <TouchControls controls={controls} />}
+      {scene && !wrecked && <TouchControls controls={controls} />}
+      {wrecked && !page.paused && <div className="world-drive-wrecked">
+        <p role="status">Wrecked</p>
+        <button type="button" onClick={driveOn}>Drive on</button>
+      </div>}
       {page.paused && page.graphics === "ok" && <button type="button" className="resume" onClick={() => runtimeRef.current?.resume()}>Paused — tap to resume</button>}
     </div>
-    <div className="world-drive-edge">
+    {!wrecked && <div className="world-drive-edge">
       <p role="status">{edge?.message}</p>
       {retry && <button type="button" onClick={() => driveRef.current?.retry(retry)}>Retry</button>}
-    </div>
+    </div>}
     <p className="world-drive-credit">{OPENMAPTILES_ATTRIBUTION}</p>
   </section>;
 }

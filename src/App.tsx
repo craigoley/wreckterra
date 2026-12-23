@@ -273,7 +273,7 @@ export default function App({ loadCity = loadLiveCityInBrowser, search, createMa
         ? <Suspense fallback={<section className="drive" aria-label="Opening World Drive">
             <p role="status">Opening World Drive…</p><button type="button" onClick={flow.changePlace}>Leave</button>
           </section>}>
-            <WorldDrive place={phase.place} city={phase.city} loadCity={requestDriveCity} vehicle={vehicle} controls={controls}
+            <WorldDrive place={phase.place} city={phase.city} loadCity={requestDriveCity} difficulty={flow.difficulty} vehicle={vehicle} controls={controls}
               muted={muted} onSoundChange={changeSound} onLeave={flow.changePlace} onEnterCity={flow.enterDriveCity} />
           </Suspense>
         : <CombatSurface city={phase.city} place={phase.place} vehicle={vehicle} difficulty={flow.difficulty} training={phase.training} controls={controls} progress={progress} muted={muted} onSoundChange={changeSound} onChangePlace={leaveMatch} onRetryDifficulty={flow.setDifficulty} />

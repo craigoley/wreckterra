@@ -31,6 +31,8 @@ export const MATCH_SECONDS = 300;
 export const MATCH_TICKS = MATCH_SECONDS * TICK_RATE;
 export const PLAYER_ID = "player-1";
 export const MAX_BOTS = 4;
+export const ENCOUNTER_BOTS = 2;
+export const ENCOUNTER_MIN_GAP_M = 80;
 
 export const GUN_DAMAGE = 4;
 export const GUN_COOLDOWN_TICKS = 7;
@@ -80,8 +82,8 @@ export interface CombatOptions {
    * special. Omitted or false is a skirmish, which runs exactly as it always did. Restart keeps it.
    */
   training?: boolean;
-  /** An untimed city drive, optionally continuing from another square. */
-  freeDrive?: { start?: PlayerMotion };
+  /** An untimed city drive, optionally continuing from another square with an encounter. */
+  freeDrive?: { start?: PlayerMotion; encounter?: { bots: number } };
 }
 
 interface PlayerMotion { x: number; z: number; heading: number; vx: number; vz: number }
@@ -201,7 +203,7 @@ function cityPads(city: CityData): PickupPad[] {
   });
 }
 
-function cityPlace(city: CityData, freeDrive: boolean): Place {
+function cityPlace(city: CityData, freeDrive: CombatOptions["freeDrive"], encounterBots: number): Place {
   const geometry = createIndexedGeometry(city);
   const { bounds } = city;
   const layout: CombatArenaLayout = {
@@ -222,18 +224,21 @@ function cityPlace(city: CityData, freeDrive: boolean): Place {
     padRadius: CITY_PAD_RADIUS,
     spawns(rng, botCount) {
       const pool: Spawn[] = city.spawns.length > 0 ? city.spawns : [{ x: 0, z: 0, heading: 0 }];
-      const player = pool[0]!;
-      if (freeDrive) return [player];
+      const player = freeDrive?.start ?? pool[0]!;
+      if (freeDrive && botCount === 0) return [player];
       // Bots start on streets near the player, but not on top of them: a fight within seconds, not at once.
       const gap = (s: Spawn): number => Math.hypot(s.x - player.x, s.z - player.z);
       const all = pool.slice(1).sort((a, b) => gap(a) - gap(b));
-      const apart = all.filter((s) => gap(s) >= CITY_BOT_MIN_GAP);
-      const others = apart.length >= botCount ? apart : all;
+      const apart = freeDrive
+        ? all.filter((s) => gap(s) >= ENCOUNTER_MIN_GAP_M && inside(s.x, s.z))
+        : all.filter((s) => gap(s) >= CITY_BOT_MIN_GAP);
+      const others = freeDrive || apart.length >= botCount ? apart : all;
       const near = others.slice(0, Math.max(botCount, Math.min(CITY_BOT_POOL, others.length)));
       for (let i = near.length - 1; i > 0; i -= 1) {
         const j = Math.floor(rng() * (i + 1));
         [near[i], near[j]] = [near[j]!, near[i]!];
       }
+      if (freeDrive) return [player, ...near.slice(0, botCount)];
       return [player, ...Array.from({ length: botCount }, (_, i) => near[i] ?? pool[(i + 1) % pool.length]!)];
     },
     cover: (ox, oz, dx, dz, limit = Infinity) => geometry.rayCoverWithin(ox, oz, dx, dz, limit),
@@ -247,7 +252,7 @@ function cityPlace(city: CityData, freeDrive: boolean): Place {
       car.x = Math.max(bounds.minX + margin, Math.min(bounds.maxX - margin, car.x));
       car.z = Math.max(bounds.minZ + margin, Math.min(bounds.maxZ - margin, car.z));
     },
-    nav: freeDrive ? undefined : createStreetNav(city, geometry),
+    nav: !freeDrive || encounterBots > 0 ? createStreetNav(city, geometry) : undefined,
     city: { geometry, bounds },
   };
 }
@@ -298,13 +303,15 @@ export function createCombatMatch(options: CombatOptions): CombatAuthority {
  * weapons, ammo, pickups, five-minute limit and win and loss rules are the arena's, unchanged.
  */
 export function createCityMatch(city: CityData, options: CombatOptions): CityMatchAuthority {
-  return createMatch(cityPlace(city, options.freeDrive !== undefined), options, options.freeDrive);
+  const { freeDrive } = options;
+  const encounterBots = Math.max(0, Math.min(ENCOUNTER_BOTS, Math.floor(freeDrive?.encounter?.bots || 0)));
+  return createMatch(cityPlace(city, freeDrive, encounterBots), options, freeDrive, encounterBots);
 }
 
-function createMatch(place: Place, options: CombatOptions, freeDrive: CombatOptions["freeDrive"]): CityMatchAuthority {
+function createMatch(place: Place, options: CombatOptions, freeDrive: CombatOptions["freeDrive"], encounterBots = 0): CityMatchAuthority {
   const { seed } = options;
   const playerKind = options.playerVehicle ?? "switchback";
-  const botCount = freeDrive ? 0 : Math.max(0, Math.min(MAX_BOTS, Math.floor(options.bots ?? MAX_BOTS)));
+  const botCount = freeDrive ? encounterBots : Math.max(0, Math.min(MAX_BOTS, Math.floor(options.bots ?? MAX_BOTS)));
   const layout = place.layout;
   const training = options.training === true;
   // A training run is Easy with a grace that never ends, so the bots' fire gate (`tick >= botGraceTicks`) never opens.
@@ -357,7 +364,7 @@ function createMatch(place: Place, options: CombatOptions, freeDrive: CombatOpti
     input = { v: CONTRACT_VERSION, tick: 0, playerId: PLAYER_ID, steer: 0, throttle: 0, brake: false, fire: false, missile: false, special: false };
     // The seed decides which spawn each bot takes and which vehicle it drives.
     const start = freeDrive?.start;
-    const starts = start ? [start] : place.spawns(rng, botCount);
+    const starts = place.spawns(rng, botCount);
     const player = makeCar(PLAYER_ID, playerKind, false, starts[0]!);
     if (start) {
       player.vx = start.vx;
@@ -367,10 +374,10 @@ function createMatch(place: Place, options: CombatOptions, freeDrive: CombatOpti
     }
     cars = [player];
     brains = [null];
-    for (let i = 0; i < botCount; i += 1) {
+    for (let i = 1; i <= botCount && i < starts.length; i += 1) {
       const kind = VEHICLE_KINDS[Math.floor(rng() * VEHICLE_KINDS.length)]!;
-      cars.push(makeCar(`bot-${i + 1}`, kind, true, starts[i + 1]!));
-      brains.push(createBotBrain(seed + 7919 * (i + 1), rules));
+      cars.push(makeCar(`bot-${i}`, kind, true, starts[i]!));
+      brains.push(createBotBrain(seed + 7919 * i, rules));
     }
     pickups = layout.pads.map((pad) => ({ ...pad, ready: true, respawnTicks: 0 }));
     emit({ v: CONTRACT_VERSION, tick: 0, kind: "spawned", playerId: PLAYER_ID });
