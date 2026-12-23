@@ -3,7 +3,8 @@ import { toCommand } from "../input/intent";
 import type { CityData } from "../maps/city-compiler";
 import { OPENMAPTILES_ATTRIBUTION } from "../maps/tile-city";
 import {
-  carryOver, createCellLattice, handoffFor, HANDOFF_HYSTERESIS_M, MAX_SQUARES_IN_MEMORY, type WorldCell,
+  carryOver, createCellLattice, handoffFor, HANDOFF_HYSTERESIS_M, MAX_SQUARES_IN_MEMORY,
+  reanchorLattice, WORLD_DRIVE_RADIUS_CELLS, type WorldCell,
 } from "../maps/world-cells";
 import { createCityMatch, ENCOUNTER_BOTS, PLAYER_ID, type CityMatchAuthority } from "../sim/combat";
 import type { CombatAuthority, CombatSnapshot } from "../sim/contracts";
@@ -43,12 +44,17 @@ function prefetchDirection(position: { x: number; z: number }, stepMetres: { x: 
   return eastWest <= northSouth ? { di: Math.sign(position.x), dj: 0 } : { di: 0, dj: Math.sign(position.z) };
 }
 
+function encounterSeed(seed: number, key: string): number {
+  for (let i = 0; i < key.length; i += 1) seed = Math.imul(seed, 31) + key.charCodeAt(i);
+  return seed >>> 0;
+}
+
 function createDrive(
   { place, city, loadCity, vehicle, difficulty }: Pick<WorldDriveProps, "place" | "city" | "loadCity" | "vehicle" | "difficulty">,
   showEdge: (edge: Edge | null) => void,
   enter: (scene: Scene, crossed: boolean) => void,
 ) {
-  const lattice = createCellLattice(place);
+  let lattice = createCellLattice(place);
   const first = lattice.neighbourCell(0, 0);
   if (!first.ok) throw new Error(first.reason);
   const options = { seed: 20261124, playerVehicle: vehicle.id, difficulty };
@@ -134,15 +140,27 @@ function createDrive(
     } satisfies CombatAuthority,
     stream() {
       const position = match.playerMotion();
-      const crossing = handoffFor(position, active.stepMetres);
+      let crossing = handoffFor(position, active.stepMetres);
       const direction = crossing ?? prefetchDirection(position, active.stepMetres);
       target = null;
       if (!direction) { show(null); return; }
-      const next = lattice.neighbourCell(active.i + direction.di, active.j + direction.dj);
+      const { di, dj } = direction;
+      const i = active.i + di;
+      const j = active.j + dj;
+      let next = lattice.neighbourCell(i, j);
+      if (!next.ok && (Math.abs(i) > WORLD_DRIVE_RADIUS_CELLS || Math.abs(j) > WORLD_DRIVE_RADIUS_CELLS)) {
+        const anchored = reanchorLattice(active, place.name);
+        if (!anchored.ok) { show({ message: anchored.reason }); return; }
+        lattice = anchored.lattice;
+        active = anchored.cell;
+        next = lattice.neighbourCell(di, dj);
+        // The new longitude step can move the handoff line within the same square.
+        crossing = handoffFor(position, active.stepMetres);
+      }
       if (!next.ok) { show({ message: next.reason }); return; }
       target = next;
       const square = built.get(next.key);
-      if (crossing && square) {
+      if (crossing?.di === di && crossing.dj === dj && square) {
         const start = carryOver(position, active.offset, next.offset);
         let nextMatch: CityMatchAuthority;
         try {
@@ -150,7 +168,7 @@ function createDrive(
             ? createCityMatch(square, { ...options, freeDrive: { start } })
             : createCityMatch(square, {
                 ...options,
-                seed: options.seed + next.i * 0x10000 + next.j,
+                seed: encounterSeed(options.seed, next.key),
                 freeDrive: { start, encounter: { bots: ENCOUNTER_BOTS } },
               });
         } catch (error) {
