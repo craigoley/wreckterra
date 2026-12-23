@@ -101,7 +101,9 @@ it("WRECK-T35: a free drive without followers replays exactly as before", () => 
   // Outside a free drive there is nowhere for a follower to go: a skirmish and a training match replay as without.
   for (const mode of [{ seed: 35 }, { seed: 35, difficulty: "hard" as const }, { seed: 35, training: true }]) {
     const baseline = replay(mode);
-    expect(replay({ ...mode, followers: [follower] } as CombatOptions)).toEqual(baseline);
+    // A stray `followers` key beside the options, not inside a free drive, is never read.
+    const stray: CombatOptions = Object.assign({ ...mode }, { followers: [follower] });
+    expect(replay(stray)).toEqual(baseline);
     expect(replay({ ...mode, freeDrive: undefined })).toEqual(baseline);
   }
   const training = replay({ seed: 35, training: true, freeDrive: { start, encounter } });
