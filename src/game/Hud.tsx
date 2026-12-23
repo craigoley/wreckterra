@@ -66,6 +66,51 @@ function SoundSwitch({ muted, onToggle }: { muted: boolean; onToggle: () => void
   </button>;
 }
 
+type Player = CombatSnapshot["vehicles"][number];
+
+/** The health label, meter and value, shared by the match HUD and the World Drive HUD. */
+function HealthBlock({ player }: { player: Player }) {
+  const fraction = player.health / player.maxHealth;
+  return (
+    <div className="hud-health">
+      <span className="hud-label">Health</span>
+      <div className="meter" role="meter" aria-label="Your health" aria-valuemin={0} aria-valuemax={player.maxHealth} aria-valuenow={Math.round(player.health)}>
+        <div className="meter-fill" style={{ width: `${Math.round(fraction * 100)}%` }} />
+      </div>
+      <span className="hud-value">{Math.round(player.health)} / {player.maxHealth}</span>
+    </div>
+  );
+}
+
+/** Missiles, lock, special, speed and radar; the match slots its "Bots left" between the special and the speed. */
+function CarStats({ snapshot, player, botsLeft }: { snapshot: CombatSnapshot; player: Player; botsLeft?: string }) {
+  const ready = player.specialCooldown === 0;
+  return (
+    <div className="hud-row hud-stats">
+      <span>Missiles {player.missiles}/{player.maxMissiles}</span>
+      <span className={player.lockId ? "lock lock-on" : "lock"} aria-live="polite">{player.lockId ? "LOCKED" : "No lock"}</span>
+      <span>{SPECIAL_NAMES[player.special]}: {ready ? "ready" : `${Math.ceil(player.specialCooldown / TICK_RATE)}s`}</span>
+      {botsLeft !== undefined && <span>{botsLeft}</span>}
+      <span>{Math.round(Math.abs(player.speed) * 3.6)} km/h</span>
+      <Radar snapshot={snapshot} />
+    </div>
+  );
+}
+
+const isCritical = (player: Player) => player.health / player.maxHealth < 0.3 && player.alive;
+
+/** The World Drive HUD: health, missiles, lock, special, speed and radar. A drive has no clock, restart or end banner. */
+export function DriveHud({ snapshot }: { snapshot: CombatSnapshot }) {
+  const player = snapshot.vehicles.find((v) => v.playerId === PLAYER_ID);
+  if (!player) return null;
+  return (
+    <div className={`hud${isCritical(player) ? " hud-critical" : ""}`}>
+      <div className="hud-row"><HealthBlock player={player} /></div>
+      <CarStats snapshot={snapshot} player={player} />
+    </div>
+  );
+}
+
 /** Always-visible health, ammo, special, lock and match state, with a one-tap restart. */
 export function Hud({ snapshot, onRestart, muted, onToggleSound, training }: {
   snapshot: CombatSnapshot;
@@ -79,33 +124,18 @@ export function Hud({ snapshot, onRestart, muted, onToggleSound, training }: {
   if (!player) return null;
   const { match } = snapshot;
   const elapsed = Math.min(snapshot.tick, match.endedTick ?? snapshot.tick);
-  const fraction = player.health / player.maxHealth;
   const bots = snapshot.vehicles.filter((v) => v.bot).length;
-  const ready = player.specialCooldown === 0;
   return (
-    <div className={`hud${fraction < 0.3 && player.alive ? " hud-critical" : ""}`}>
+    <div className={`hud${isCritical(player) ? " hud-critical" : ""}`}>
       <div className="hud-row">
-        <div className="hud-health">
-          <span className="hud-label">Health</span>
-          <div className="meter" role="meter" aria-label="Your health" aria-valuemin={0} aria-valuemax={player.maxHealth} aria-valuenow={Math.round(player.health)}>
-            <div className="meter-fill" style={{ width: `${Math.round(fraction * 100)}%` }} />
-          </div>
-          <span className="hud-value">{Math.round(player.health)} / {player.maxHealth}</span>
-        </div>
+        <HealthBlock player={player} />
         <div className="hud-clock" aria-label="Time left">{clock((match.timeLimitTicks - elapsed) / TICK_RATE)}</div>
         <div className="hud-actions">
           <SoundSwitch muted={muted} onToggle={onToggleSound} />
           <button type="button" className="restart" onClick={onRestart}>Restart</button>
         </div>
       </div>
-      <div className="hud-row hud-stats">
-        <span>Missiles {player.missiles}/{player.maxMissiles}</span>
-        <span className={player.lockId ? "lock lock-on" : "lock"} aria-live="polite">{player.lockId ? "LOCKED" : "No lock"}</span>
-        <span>{SPECIAL_NAMES[player.special]}: {ready ? "ready" : `${Math.ceil(player.specialCooldown / TICK_RATE)}s`}</span>
-        <span>Bots left {match.botsAlive}/{bots}</span>
-        <span>{Math.round(Math.abs(player.speed) * 3.6)} km/h</span>
-        <Radar snapshot={snapshot} />
-      </div>
+      <CarStats snapshot={snapshot} player={player} botsLeft={`Bots left ${match.botsAlive}/${bots}`} />
       {training && <TrainingChecklist done={training} />}
       {match.status !== "running" && (
         <p className={`banner banner-${match.status}`} role="status">

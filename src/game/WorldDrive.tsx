@@ -14,12 +14,15 @@ import type { Place } from "../ui/place-search";
 import type { DriveCityLoader } from "../ui/StartScreen";
 import type { FrameShift } from "./ChaseCamera";
 import type { DrivingControls } from "./input";
+import { DriveHud } from "./Hud";
 import { RUNNING, type LifecycleState } from "./lifecycle";
 import { cuesFor } from "./sound";
 import { TouchControls } from "./TouchControls";
 import { bindMatchRuntime, CityBattle, type MatchRuntimeHandle, type Vehicle } from "./VehicleScene";
 
 const PREFETCH_M = 120;
+/** Ticks between HUD snapshots, the cadence the match HUD uses. */
+const HUD_EVERY_TICKS = 4;
 const LOADING = { message: "Loading the next streets…" };
 
 interface WorldDriveProps {
@@ -210,6 +213,8 @@ export default function WorldDrive(props: WorldDriveProps) {
   const [scene, setScene] = useState<Scene | null>(null);
   const [page, setPage] = useState<LifecycleState>(RUNNING);
   const [edge, setEdge] = useState<Edge | null>(null);
+  const [hud, setHud] = useState<CombatSnapshot | null>(null);
+  const shownHud = useRef({ tick: 0, alive: true });
   const [wrecked, setWrecked] = useState(false);
   const [wrecks, setWrecks] = useState(0);
   const [failure, setFailure] = useState<string | null>(null);
@@ -221,6 +226,9 @@ export default function WorldDrive(props: WorldDriveProps) {
       drive = createDrive(props, setEdge, (next, crossed) => {
         bus.current.events.length = 0;
         setScene(next);
+        const first = next.match.snapshot();
+        shownHud.current = { tick: first.tick, alive: first.vehicles[0]!.alive };
+        setHud(first);
         if (crossed) notifyEntered(next.city);
       });
     } catch (error) {
@@ -250,6 +258,11 @@ export default function WorldDrive(props: WorldDriveProps) {
         }
         if (credited > 0) setWrecks((count) => count + credited);
         const player = snapshot.vehicles[0]!;
+        const shown = shownHud.current;
+        if (snapshot.tick - shown.tick >= HUD_EVERY_TICKS || snapshot.tick < shown.tick || player.alive !== shown.alive) {
+          shownHud.current = { tick: snapshot.tick, alive: player.alive };
+          setHud(snapshot);
+        }
         if (player.alive) drive.stream(player);
       },
     });
@@ -288,6 +301,7 @@ export default function WorldDrive(props: WorldDriveProps) {
     </div>
     {failure && <p role="alert" className="drive-error">{failure}</p>}
     <p className="world-drive-tally" aria-live="polite">Wrecked on this drive: {wrecks}</p>
+    {hud && <DriveHud snapshot={hud} />}
     <div ref={stageRef} className="drive-stage world-drive-stage">
       {scene && <CityBattle city={scene.city} match={scene.match} shift={scene.shift} bus={bus} vehicle={vehicle} page={page} onRendererFailed={rendererFailed} onRetry={retryRenderer} />}
       {scene && !wrecked && <TouchControls controls={controls} />}
