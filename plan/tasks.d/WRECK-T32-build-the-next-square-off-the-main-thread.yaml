@@ -1,0 +1,76 @@
+- id: WRECK-T32
+  title: Build each live city square in a background worker, so a World Drive keeps moving while the next real square is decoded and compiled
+  repo: wreckterra
+  depends_on:
+    - WRECK-T14
+    - WRECK-T26
+  priority: 1
+  type: implement
+  verify: auto
+  principles:
+    tdd: strict
+  budget_usd: 30
+  risk: high
+  band_meaning: span
+  origin: architect
+  files:
+    - src/maps/city-build.worker.ts
+    - src/maps/off-thread-city.ts
+    - src/maps/tile-city.ts
+    - src/App.tsx
+    - tests/unit/off-thread-city-build.test.ts
+  status: queued
+  attempts: 0
+  rationale: |
+    Research: the roadmap (https://github.com/craigoley/wreckterra/blob/HEAD/plan/roadmap.md) puts "Drive on from one real square into the next" first among the Decided goals: World Drive "loads the next square of the real map before the car reaches it". This task is for that goal, Decided goal 1. It also serves Decided goal 2, whose bar (plan/feel-checklist.md line 7) asks for "a steady frame rate in Safari". Vite's guide (https://vite.dev/guide/features#web-workers) gives `new Worker(new URL('./worker.js', import.meta.url))` with `{ type: 'module' }` as "the recommended way to create workers", so this needs no new dependency or service.
+    What the player notices: today, when the car comes within PREFETCH_M (120 m) of a square's edge (src/game/WorldDrive.tsx), the next square loads on the page's only thread, during the drive. In the browser loader in src/App.tsx, three steps run there: decodeTile( decodes up to four z14 tiles (src/maps/live-tiles.ts), sha256Hex( hashes the JSON of every feature in pure JavaScript, and compileCity( builds the city (both in buildTileCity, src/maps/tile-city.ts). The frame loop, the touch controls and the bots cannot run until all three finish. So the car can freeze near an edge, often with bots around it in an encounter square (WRECK-T28). The loading screen after Play freezes in the same way. After this task, those steps run in a background worker. The picture, the controls and the fight keep running while the next real square is built, and the city that arrives is the same one. Nobody has measured how long the freeze lasts on a phone. The PR records a timing from a device or a Safari profile as evidence, kept separate from the unit tests.
+    Settled by lookup: is this already filed or decided? -> no. The roadmap's reserved WRECK-T8 record names `src/maps/chunks.worker.ts`. The notes of WRECK-T26, T28, T29 and T30 all say "a worker for chunk builds stay[s] later work". No shard in plan/tasks.d builds a city off the main thread. The only `Worker` in src/ is MapLibre's map worker (setWorkerUrl in src/ui/StartScreen.tsx). This task re-files only WRECK-T8's chunk-worker part, cut to the existing loader. WRECK-T8 is kept, not deleted.
+    Settled by lookup: which goal comes first, and what is left of it? -> Decided goal 1. Encounters have merged (WRECK-T28). Longer trips are in PR #146 (WRECK-T29), and continuing a drive is queued (WRECK-T30). The other named later work is rewards for encounters, which would reverse WRECK-T26's ruling that "World Drive records nothing", and that needs the owner. The chunk worker is the part that is left and already decided.
+    Settled by lookup: does it collide with open or queued work? -> no. WRECK-T29 (PR #146) edits src/maps/world-cells.ts and src/game/WorldDrive.tsx, and WRECK-T30 edits src/ui/StartScreen.tsx and src/styles.css. This task edits none of them, so all three can be built at the same time. WRECK-T31 (merged) only changed App.tsx's footer text.
+    Settled by lookup: can the worker change the city or the requests? -> it must not. buildTileCity is pure and deterministic, and CityData is already structured-cloned into IndexedDB by writeCachedCity, so it crosses a worker boundary unchanged. The device-cache read and write stay on the main thread in loadLiveCity, so a cached square still needs no worker and no request. The tile requests are the same ones, from the same TILEJSON_URL, and createCityJobs and requestDriveCity in src/App.tsx still allow one square request at a time. "Public map/geocoding endpoints are not an unbounded runtime backend" (AGENTS.md) still holds.
+    Sizing: risk high, band span. The worker and its client (src/maps), the loader hook (src/maps/tile-city.ts) and the browser loader that uses them (src/App.tsx) must change together. Otherwise the worker exists without a caller, or the browser loader builds on the main thread anyway. No README or docs line describes where the city is built, so no docs change is needed.
+  design: |
+    INVARIANT live-city-real-data: a live city holds only tile features, and a failed fetch falls back to the pinned city with no geometry of its own (WRECK-T14).
+    INVARIANT cached-city-no-fetch: a city in the device cache reloads with no tile fetch (WRECK-T14).
+    INVARIANT no-roads-refused: a tile city with no drivable roads is refused with its reason, never padded (WRECK-T14).
+    INVARIANT one-square-at-a-time: World Drive keeps at most one square request in flight and at most MAX_SQUARES_IN_MEMORY squares in memory (WRECK-T26).
+    1. src/maps/tile-city.ts: LiveCityDeps gains an optional `prepare?(request: TileRequest): Promise<{ tileVersion: string; built: TileCityResult }>`. When it is set, loadLiveCity calls it after a cache miss, in place of fetchTiles followed by buildTileCity. A rejection maps to the same retryable "The live map tiles could not be fetched (…)" failure as today. A built result that is not ok maps to fail(built.kind, built.reason). An ok result is written to the cache with tileVersion, exactly as today. Without `prepare`, loadLiveCity behaves exactly as it does now. buildTileCity and every other export are unchanged.
+    2. src/maps/city-build.worker.ts: exports handleCityBuild(message, post, fetchTiles = fetchTileFeatures). For a message { id, request }, it fetches and decodes the tiles, posts { id, kind: "features", count }, runs buildTileCity(tiles, request.center), and posts { id, kind: "done", tileVersion, built }. A thrown error posts { id, kind: "failed", message }. The file adds its message listener only when it runs in a worker scope, so a test can import handleCityBuild without one.
+    3. src/maps/off-thread-city.ts: exports createOffThreadCityBuild(makeWorker?), which returns (request, report) => Promise<{ tileVersion, built }>. The default makeWorker is `new Worker(new URL("./city-build.worker.ts", import.meta.url), { type: "module" })`. The worker is made lazily on the first request and reused, and requests are matched to replies by id. The function reports "Fetching map tiles…" when it posts. On "features" it reports "Building the city from <count> map features…", the line App shows today. "failed" rejects with that message. In three cases the request runs on the main thread instead, by dynamically importing live-tiles and calling buildTileCity: when Worker is undefined or makeWorker throws, and when the worker raises an error or messageerror event before answering. Those fallback results match today's. After a worker error, every waiting request and every later one uses that fallback. This file does not import live-tiles statically, so the decoder stays out of the start bundle.
+    4. src/App.tsx: loadLiveCityInBrowser passes `prepare: (request) => offThreadBuild(request, report)`, where `const offThreadBuild = createOffThreadCityBuild()` is created once at module scope. The report lines and the cache are unchanged, and nothing else in App changes.
+    5. tests/unit/off-thread-city-build.test.ts, with these exact titles (the acceptance proofs name them):
+       - "WRECK-T32: a city built in the worker is the same city the main thread builds": a multi-block feature set with buildings, roads and a park, fed to handleCityBuild through an injected fetchTiles, posts "features" with the feature count and then "done" whose built.city deep-equals buildTileCity(tiles, center).city. A roadless set posts "done" with the same refusal kind and reason as buildTileCity. A fetch that throws posts "failed" with its message.
+       - "WRECK-T32: a live city load builds through the worker, keeps its progress lines and caches the result": createOffThreadCityBuild with a fake worker whose postMessage hands the message to handleCityBuild asynchronously. loadLiveCity with { fetchTiles: spy, prepare, cache: memory store } returns ok from "network", and the main-thread fetchTiles spy is never called. The reports are "Fetching map tiles…" and then "Building the city from N map features…". A second load comes "from cache" with no message posted to the worker. Two concurrent requests for different points each get their own city.
+       - "WRECK-T32: a city still builds on the main thread when no worker starts or the worker fails": with makeWorker returning a constructor error, the build gives a city that deep-equals the in-thread one. A fake worker that raises an error event before answering makes the pending request, and the next one, build on the main thread with the same city, and no message is posted to it after the error. A "failed" reply gives loadLiveCity a retryable "The live map tiles could not be fetched (…)" outcome with the pinned fallback.
+  acceptance:
+    - claim: "invariant:live-city-real-data — a live city holds only tile features and a failed fetch falls back to the pinned city"
+      kind: guard
+      proof: "unit test: WRECK-T14: a live city uses only tile features and a failed fetch falls back to the pinned city"
+    - claim: "invariant:cached-city-no-fetch — a cached city reloads without fetching"
+      kind: guard
+      proof: "unit test: WRECK-T14: a cached city reloads without fetching"
+    - claim: "invariant:no-roads-refused — a tile city with no drivable roads is refused with its reason"
+      kind: guard
+      proof: "unit test: WRECK-T14: a tile city with no roads is refused with a reason"
+    - claim: "invariant:one-square-at-a-time — World Drive keeps one square request in flight and at most four squares in memory"
+      kind: guard
+      proof: "unit test: WRECK-T26: World Drive loads one square at a time and keeps at most four in memory"
+    - claim: "The worker builds the same city, refusal or failure that the main thread would"
+      proof: "unit test: WRECK-T32: a city built in the worker is the same city the main thread builds"
+    - claim: "A live city load decodes and builds through the worker, keeps its progress lines, and still serves the device cache with no worker call"
+      proof: "unit test: WRECK-T32: a live city load builds through the worker, keeps its progress lines and caches the result"
+    - claim: "With no worker, or one that fails, every city still builds on the main thread unchanged"
+      proof: "unit test: WRECK-T32: a city still builds on the main thread when no worker starts or the worker fails"
+    - claim: "The client starts a real module worker for the city build"
+      proof: "grep: new Worker(new URL( in src/maps/off-thread-city.ts"
+    - claim: "The browser city loader uses the off-thread build (call site, not a bare mention)"
+      proof: "grep: createOffThreadCityBuild( in src/App.tsx"
+  falsifier: |
+    Each of these should fail a test:
+    - Call buildTileCity on the main thread after the worker answers: the fetchTiles spy and no-main-thread-build check fail.
+    - Drop the "features" message: the progress-lines check fails.
+    - Move the cache read into the worker: the second load posts a message and the from-cache check fails.
+    - Reject, rather than fall back, when the worker raises an error: the failing-worker test fails.
+    - Change a coordinate or the dedupe in the worker's copy of the build: the same-city deep-equal fails.
+  note: |
+    Filed by the architect (PLAN expand) as the chunk-worker slice of the reserved WRECK-T8 record in plan/roadmap.md and of roadmap Decided goal 1. It shares no file with WRECK-T29 (PR #146) or WRECK-T30. Bounding the GPU upload of a new square's meshes at a handoff, origin shifts inside one match and rewards for encounters stay later work. Encounter rewards need the owner's ruling, because WRECK-T26 decided that World Drive records nothing. WRECK-T8 is kept, not deleted.
