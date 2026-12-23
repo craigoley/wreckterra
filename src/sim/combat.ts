@@ -83,10 +83,16 @@ export interface CombatOptions {
    */
   training?: boolean;
   /** An untimed city drive, optionally continuing from another square with an encounter. */
-  freeDrive?: { start?: PlayerMotion; encounter?: { bots: number } };
+  freeDrive?: { start?: PlayerMotion; condition?: CarriedCondition; encounter?: { bots: number } };
 }
 
 interface PlayerMotion { x: number; z: number; heading: number; vx: number; vz: number }
+
+export type CarriedCondition = { health: number; missiles: number; specialCooldown: number };
+
+export function carriedCondition({ health, missiles, specialCooldown }: CombatVehicleState): CarriedCondition {
+  return { health, missiles, specialCooldown };
+}
 
 /** Local motion for handoffs between city squares, outside the snapshot contract. */
 export interface CityMatchAuthority extends CombatAuthority {
@@ -371,6 +377,15 @@ function createMatch(place: Place, options: CombatOptions, freeDrive: CombatOpti
       player.vz = start.vz;
       player.speed = start.vx * Math.sin(start.heading) + start.vz * Math.cos(start.heading);
       player.offRoad = !place.city!.geometry.onRoad(start.x, start.z);
+    }
+    if (freeDrive?.condition) {
+      const { health, missiles, specialCooldown } = freeDrive.condition;
+      // Bot gun damage can leave fractional health. Ammo and cooldown ticks are whole units.
+      if (Number.isFinite(health)) player.health = Math.max(1, Math.min(player.maxHealth, health));
+      if (Number.isFinite(missiles)) player.missiles = Math.max(0, Math.min(MISSILE_MAX_AMMO, Math.round(missiles)));
+      if (Number.isFinite(specialCooldown)) {
+        player.specialCooldown = Math.max(0, Math.min(SPECIAL_COOLDOWN_TICKS, Math.round(specialCooldown)));
+      }
     }
     cars = [player];
     brains = [null];
