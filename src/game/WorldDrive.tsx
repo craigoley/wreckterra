@@ -12,6 +12,7 @@ import type { Difficulty } from "../sim/difficulty";
 import { pushEvents, startLoop, type EventBus } from "../sim/world";
 import type { Place } from "../ui/place-search";
 import type { DriveCityLoader } from "../ui/StartScreen";
+import type { FrameShift } from "./ChaseCamera";
 import type { DrivingControls } from "./input";
 import { RUNNING, type LifecycleState } from "./lifecycle";
 import { cuesFor } from "./sound";
@@ -34,7 +35,7 @@ interface WorldDriveProps {
   onEnterCity(city: CityData): void;
 }
 
-interface Scene { city: CityData; match: CityMatchAuthority; key: number }
+interface Scene { city: CityData; match: CityMatchAuthority; key: number; shift: FrameShift | null }
 interface Edge { message: string; retry?: WorldCell }
 
 function prefetchDirection(position: { x: number; z: number }, stepMetres: { x: number; z: number }) {
@@ -68,7 +69,7 @@ function createDrive(
   let target: WorldCell | null = null;
   let shown: Edge | null = null;
   let sceneKey = 0;
-  enter({ city, match, key: sceneKey }, false);
+  enter({ city, match, key: sceneKey, shift: null }, false);
 
   function show(edge: Edge | null) {
     if (edge?.message === shown?.message && edge?.retry?.key === shown?.retry?.key) return;
@@ -76,12 +77,12 @@ function createDrive(
     showEdge(edge);
   }
 
-  function replaceMatch(square: CityData, nextMatch: CityMatchAuthority, crossed: boolean) {
+  function replaceMatch(square: CityData, nextMatch: CityMatchAuthority, shift: FrameShift | null) {
     match.dispose();
     match = nextMatch;
     target = null;
     show(null);
-    enter({ city: square, match, key: ++sceneKey }, crossed);
+    enter({ city: square, match, key: ++sceneKey, shift }, shift !== null);
   }
 
   function remember(key: string, square: CityData) {
@@ -184,7 +185,7 @@ function createDrive(
         active = next;
         met.add(next.key);
         remember(next.key, square);
-        replaceMatch(square, nextMatch, true);
+        replaceMatch(square, nextMatch, { x: start.x - position.x, z: start.z - position.z });
       } else {
         showTarget(next);
         if (!square && !failures.has(next.key)) void request(next);
@@ -195,7 +196,7 @@ function createDrive(
     },
     driveOn() {
       const square = built.get(active.key)!;
-      replaceMatch(square, createCityMatch(square, { ...options, freeDrive: {} }), false);
+      replaceMatch(square, createCityMatch(square, { ...options, freeDrive: {} }), null);
     },
   };
 }
@@ -288,7 +289,7 @@ export default function WorldDrive(props: WorldDriveProps) {
     {failure && <p role="alert" className="drive-error">{failure}</p>}
     <p className="world-drive-tally" aria-live="polite">Wrecked on this drive: {wrecks}</p>
     <div ref={stageRef} className="drive-stage world-drive-stage">
-      {scene && <CityBattle key={scene.key} city={scene.city} match={scene.match} bus={bus} vehicle={vehicle} page={page} onRendererFailed={rendererFailed} onRetry={retryRenderer} />}
+      {scene && <CityBattle city={scene.city} match={scene.match} shift={scene.shift} bus={bus} vehicle={vehicle} page={page} onRendererFailed={rendererFailed} onRetry={retryRenderer} />}
       {scene && !wrecked && <TouchControls controls={controls} />}
       {wrecked && !page.paused && <div className="world-drive-wrecked">
         <p role="status">Wrecked</p>

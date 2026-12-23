@@ -6,7 +6,7 @@ import { CITY_PAD_RADIUS } from "../sim/combat";
 import type { CombatAuthority, CombatSnapshot } from "../sim/contracts";
 import type { EventBus } from "../sim/world";
 import { CombatEffects } from "./CombatEffects";
-import { ChaseCamera, type ChaseTarget } from "./ChaseCamera";
+import { ChaseCamera, type CameraRebase, type ChaseTarget, type FrameShift } from "./ChaseCamera";
 import { createCityMaterials, createSkyGeometry, FACADE_PALETTES, facadeVariant, GROUND_FLOOR_M, FLOOR_HEIGHT_M, HAZE, ROAD_TILE_M, TILE_WIDTH_M, type CityMaterials } from "./cityMaterials";
 import { FRAME_WINDOW, nextQuality, QUALITY_LEVELS, renderPixelRatio, sustainedFrameTime, type QualityLevel } from "./quality";
 import type { Held } from "./TouchControls";
@@ -381,13 +381,28 @@ export function readControls(held: Held, pad: { axes: readonly number[]; buttons
 }
 
 /** The newest simulation state, read once per frame so every part of the scene sees the same instant. */
-function Hub({ match, live, pose }: { match: CombatAuthority; live: MutableRefObject<CombatSnapshot>; pose: MutableRefObject<ChaseTarget> }) {
-  useFrame(() => {
+function Hub({ match, live, pose, shift, rebase }: {
+  match: CombatAuthority;
+  live: RefObject<CombatSnapshot>;
+  pose: RefObject<ChaseTarget>;
+  shift?: FrameShift | null;
+  rebase: RefObject<CameraRebase | null>;
+}) {
+  const previousMatch = useRef(match);
+  function readMatch() {
     const snapshot = match.snapshot();
     live.current = snapshot;
     const car = snapshot.vehicles[0]!;
     pose.current = { x: car.x, z: car.z, heading: car.heading, speed: car.speed };
-  }, -3);
+  }
+  // The Canvas commits its own children. Rebase with the new meshes and frame callbacks.
+  useLayoutEffect(() => {
+    if (previousMatch.current === match) return;
+    previousMatch.current = match;
+    readMatch();
+    if (shift !== undefined) rebase.current = { shift, cut: shift === null };
+  }, [match, shift]);
+  useFrame(readMatch, -3);
   return null;
 }
 
@@ -603,6 +618,7 @@ function Attribution({ source }: { source: CityData["source"] }) {
 export interface CitySceneProps {
   city: CityData;
   match: CombatAuthority;
+  shift?: FrameShift | null;
   /** Simulation events on their way to the effects. */
   bus: MutableRefObject<EventBus>;
   /** Body colour by vehicle kind. */
@@ -611,7 +627,7 @@ export interface CitySceneProps {
 }
 
 /** The real-city combat view: merged city meshes, the fighters, pickups, missiles and effects, a chase camera and OpenStreetMap attribution. */
-export function CityScene({ city, match, bus, colors, maxSpeed }: CitySceneProps) {
+export function CityScene({ city, match, shift, bus, colors, maxSpeed }: CitySceneProps) {
   const coarse = typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(pointer: coarse)").matches;
   const [level, setLevel] = useState(coarse ? 1 : 2);
   const [lost, setLost] = useState(false);
@@ -619,8 +635,10 @@ export function CityScene({ city, match, bus, colors, maxSpeed }: CitySceneProps
   // The Canvas re-applies its dpr on every render and resize, so the level's ratio has to be that prop.
   const dpr = renderPixelRatio(level, typeof window !== "undefined" ? window.devicePixelRatio : 1);
   const start = match.snapshot().vehicles[0]!;
+  const [camera] = useState(() => ({ fov: 62, near: 0.5, far: 1100, position: [start.x, 5, start.z - 9] as V3 }));
   const pose = useRef<ChaseTarget>({ x: start.x, z: start.z, heading: start.heading, speed: 0 });
   const live = useRef<CombatSnapshot>(match.snapshot());
+  const rebase = useRef<CameraRebase | null>(null);
   const fleet = useMemo<FleetEntry[]>(() => match.snapshot().vehicles.map((v) => ({ id: v.playerId, kind: v.kind, bot: v.bot })), [match]);
   const materials = useMemo(() => createCityMaterials(), []);
   useEffect(() => () => materials.dispose(), [materials]);
@@ -629,7 +647,7 @@ export function CityScene({ city, match, bus, colors, maxSpeed }: CitySceneProps
       {lost
         ? <p role="status" className="city-lost" style={{ margin: 0, padding: "1rem", color: "#26323d" }}>The graphics context was lost. Recovering the view…</p>
         : (
-          <Canvas key={epoch} dpr={dpr} shadows camera={{ fov: 62, near: 0.5, far: 1100, position: [start.x, 5, start.z - 9] }}
+          <Canvas key={epoch} dpr={dpr} shadows camera={camera}
             gl={{ antialias: false, powerPreference: "high-performance", alpha: false }} style={{ touchAction: "none" }}
             onCreated={({ gl }) => {
               gl.domElement.addEventListener("webglcontextlost", (event) => { event.preventDefault(); setLost(true); });
@@ -641,12 +659,12 @@ export function CityScene({ city, match, bus, colors, maxSpeed }: CitySceneProps
             <Sun pose={pose} shadowSize={QUALITY_LEVELS[level]!.shadow} />
             <SkyDome materials={materials} />
             <CityMeshes city={city} materials={materials} />
-            <Hub match={match} live={live} pose={pose} />
+            <Hub match={match} live={live} pose={pose} shift={shift} rebase={rebase} />
             {fleet.map((entry) => <Fighter key={entry.id} live={live} entry={entry} color={colors[entry.kind] ?? "#cccccc"} />)}
             <Pickups match={match} live={live} />
             <Missiles live={live} />
             <LockReticle live={live} />
-            <ChaseCamera car={pose} maxSpeed={maxSpeed} />
+            <ChaseCamera car={pose} maxSpeed={maxSpeed} rebase={rebase} />
             <CombatEffects live={live} bus={bus} />
             <QualityGovernor level={level} onLevel={setLevel} />
           </Canvas>
