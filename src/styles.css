@@ -127,8 +127,10 @@
 .train, .start-drive { min-height: 3.5rem; text-align: center; font-size: 1.1rem; font-weight: 700; }
 .train { text-transform: uppercase; letter-spacing: .06em; }
 .train:disabled { opacity: .6; cursor: not-allowed; }
-.start-drive-note, .train-note { margin: 0; font-size: .8rem; color: #bcc7b8; }
+.start-drive-note, .train-note, .continue-drive-note { margin: 0; font-size: .8rem; color: #bcc7b8; }
 .start-drive-note { grid-column: 2; }
+.continue-drive, .continue-drive-note, .forget-drive { grid-column: 1 / -1; }
+.continue-drive, .forget-drive { min-height: 2.75rem; }
 .world-drive-stage { max-width: none; }
 .world-drive-actions, .world-drive-edge { display: flex; align-items: center; gap: .5rem; }
 .world-drive-actions { margin-bottom: .5rem; }
