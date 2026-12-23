@@ -1,0 +1,61 @@
+- id: WRECK-T37
+  title: Play the missile-lock tone during a World Drive, once each time the car locks onto a bot, as a city match already does
+  repo: wreckterra
+  depends_on:
+    - WRECK-T23
+    - WRECK-T28
+    - WRECK-T36
+  priority: 1
+  type: implement
+  verify: auto
+  principles:
+    tdd: strict
+  budget_usd: 10
+  risk: medium
+  origin: architect
+  files:
+    - src/game/WorldDrive.tsx
+    - tests/unit/world-drive-lock-cue.test.tsx
+  status: queued
+  attempts: 0
+  rationale: |
+    Research: the roadmap (https://github.com/craigoley/wreckterra/blob/HEAD/plan/roadmap.md) puts "Drive on from one real square into the next" first among the Decided goals ("Then come encounters along the way and longer trips"), and Decided goal 2 says "plan/feel-checklist.md is the bar". This task is for Decided goal 1, the earliest goal with work left, and for line 3 of plan/feel-checklist.md (https://github.com/craigoley/wreckterra/blob/HEAD/plan/feel-checklist.md): "Hits land. Every hit shows feedback (flash, sparks, sound cue or shake); a missile lock is obvious."
+    What the player notices: in a city match, the moment the car locks onto a bot a short two-note tone plays (WRECK-T23, the "lock" voice in src/game/sound.ts). In a World Drive it never plays. src/game/WorldDrive.tsx calls cuesFor( with `{ before: null, after: null }` on every frame, so cuesFor never sees a lock start. Since WRECK-T28 every new square brings two armed bots, so a driver on a phone, eyes on the street and thumbs on the controls, gets no sound telling them a missile is ready to fire at a bot. Shots, hits, wrecks and pickups do play in a drive, so the silence on a lock is the one missing cue. After this task a drive plays the same lock tone once each time the car gains a lock, stays quiet while the lock is held, plays again after a lost lock is regained, and plays again for the first lock in a new square. The Sound switch still silences it.
+    Settled by lookup: is this already filed or decided? -> not filed, and the bar is decided. WRECK-T23 decided that every "missile lock" gets "its own original synthesized sound cue". WRECK-T36's note says: "A missile-lock sound cue in World Drive is not part of this task: WorldDrive passes `{ before: null, after: null }` to cuesFor(, so a drive plays no lock cue. That is a separate, smaller follow-up". No other shard in plan/tasks.d touches the drive's cues. WRECK-T36 adds the LOCKED text to the drive's HUD and CityScene.tsx already draws the red lock ring in the street, but neither is heard.
+    Settled by lookup: which goal comes first, and what is left of it? -> Decided goal 1. WRECK-T26, T28, T29, T30, T32, T33, T34 and T35 have merged, and WRECK-T36 (the drive's HUD) is filed. The other later work named in those shards is rewards for encounters, which would reverse WRECK-T26's ruling that "World Drive records nothing" and needs the owner, so it is not filed. The lock cue is the one decided gap left that a player can notice.
+    Settled by lookup: how does the match do it, so the drive matches it? -> src/App.tsx keeps `previousLock`, reads the player's lockId from each frame's snapshot, passes `{ before: previousLock, after: lock }` to cuesFor( and resets previousLock to null on Restart. The drive does the same, and also resets it when a new square's match is entered and on Drive on, because each square starts a new match with its own bots.
+    Settled by lookup: does it collide with other work? -> it edits the onFrame callback in src/game/WorldDrive.tsx, which WRECK-T36 also edits to feed its HUD. It depends on WRECK-T36 so the two are built one after the other. It shares no other file with any queued task. No README or docs line describes the drive's sounds, so no docs change is needed.
+    Sizing: risk medium. One component (src/game/WorldDrive.tsx) and its new test, one concern: the drive's lock cue.
+  design: |
+    INVARIANT lock-cue-mapping: cuesFor( plays one lock cue when a lock starts and none while it is held, and every combat event keeps its own cue (WRECK-T23).
+    INVARIANT sound-switch-remembered: the Sound switch is remembered and silences every cue (WRECK-T23).
+    INVARIANT handoff-unchanged: a ready square takes the car with no jump, and a square that is not ready holds it at the wall (WRECK-T26).
+    INVARIANT drive-on-earns-nothing: a wrecked car drives on in the same square, the tally counts the player's wrecks, and the drive records nothing (WRECK-T28).
+    1. src/game/WorldDrive.tsx: in startDrive, keep `let previousLock: string | null = null`. In onFrame, read the player's lockId from the frame's snapshot (`snapshot.vehicles.find((car) => car.playerId === PLAYER_ID)?.lockId ?? null`), pass `{ before: previousLock, after: lock }` to cuesFor( in place of `{ before: null, after: null }`, then set previousLock to it. Reset previousLock to null in the enter callback passed to createDrive( (a crossing, a re-anchor's new match and Drive on all go through it), so the first lock in a new match always cues. createDrive(, its crossing branch, replaceMatch, driveOn(), the HUD from WRECK-T36 and every other cue are unchanged. src/game/sound.ts is not edited.
+    2. tests/unit/world-drive-lock-cue.test.tsx, using the mocked CityBattle, manual frames and straight `track` loader of tests/unit/world-drive-carried-condition.test.tsx and the FakeAudio of tests/unit/sound.test.tsx, with this exact title (the acceptance proof names it):
+       - "WRECK-T37: World Drive plays the lock tone once each time the car gains a lock": start a drive, tap to resume, and cross into a square with an encounter. Steer so the match's player gains a lockId: exactly one lock cue plays (the 960 Hz voice, or a spy on cuesFor( seeing `{ before: null, after: <bot id> }`). Hold the lock for more frames: no second lock cue. Lose and regain the lock: one more. Cross into the next square and lock again: one more. With the Sound switch off, a new lock plays nothing.
+  acceptance:
+    - claim: "invariant:lock-cue-mapping — a new lock gets one cue, a held lock none, and every combat event its own cue"
+      kind: guard
+      proof: "unit test: WRECK-T23: every combat event and a new lock get their own capped cue"
+    - claim: "invariant:sound-switch-remembered — the Sound switch is remembered and silences every cue"
+      kind: guard
+      proof: "unit test: WRECK-T23: the sound switch is remembered and silences every cue"
+    - claim: "invariant:handoff-unchanged — a ready square takes the car with no jump, and a square that is not ready holds it at the wall"
+      kind: guard
+      proof: "unit test: WRECK-T26: the car crosses into a ready square without a jump and waits at a square that is not ready"
+    - claim: "invariant:drive-on-earns-nothing — a wrecked car drives on in the same square and the drive still earns nothing"
+      kind: guard
+      proof: "unit test: WRECK-T28: a wrecked car drives on in the same square and the drive still earns nothing"
+    - claim: "A World Drive plays the lock tone once per new lock, not while it is held, again in a new square, and not when the Sound switch is off"
+      proof: "unit test: WRECK-T37: World Drive plays the lock tone once each time the car gains a lock"
+    - claim: "The drive passes the player's previous and current lock to cuesFor (the call site, not a bare mention)"
+      proof: "grep: before: previousLock in src/game/WorldDrive.tsx"
+  falsifier: |
+    Each of these should fail a test:
+    - Keep `{ before: null, after: null }`: no lock cue plays and the WRECK-T37 test fails.
+    - Pass `{ before: null, after: lock }` with no previous lock: the tone repeats every frame while the lock is held, and the WRECK-T37 test fails.
+    - Read the lock from the drive's first match only, not from each frame's snapshot: after the crossing no lock is seen and the new-square check fails.
+    - Ignore the Sound switch: the muted check fails.
+  note: |
+    Filed by the architect (PLAN expand) for roadmap Decided goal 1 and feel-checklist line 3, as the follow-up WRECK-T36's note names. It depends on WRECK-T36 because both edit the onFrame callback in src/game/WorldDrive.tsx. Rewards for encounters still need the owner's ruling.
