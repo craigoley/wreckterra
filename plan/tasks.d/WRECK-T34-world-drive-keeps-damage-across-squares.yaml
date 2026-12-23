@@ -1,0 +1,74 @@
+- id: WRECK-T34
+  title: Keep the car's damage, missiles and special cooldown when a World Drive crosses into the next real square, so a square line is no longer a free repair
+  repo: wreckterra
+  depends_on:
+    - WRECK-T26
+    - WRECK-T28
+  priority: 1
+  type: implement
+  verify: auto
+  principles:
+    tdd: strict
+  budget_usd: 30
+  risk: high
+  band_meaning: span
+  origin: architect
+  files:
+    - src/sim/combat.ts
+    - src/game/WorldDrive.tsx
+    - tests/unit/world-drive-carried-condition.test.tsx
+  status: queued
+  attempts: 0
+  rationale: |
+    Research: the roadmap (https://github.com/craigoley/wreckterra/blob/HEAD/plan/roadmap.md) puts "Drive on from one real square into the next" first among the Decided goals: "World Drive starts with one car and no bots ... Then come encounters along the way and longer trips." This task is for that goal, Decided goal 1. It keeps an encounter's danger in place across the next square line. It also serves Decided goal 2, whose bar (plan/feel-checklist.md, https://github.com/craigoley/wreckterra/blob/HEAD/plan/feel-checklist.md) asks for "Real danger" (line 4) and "Readable damage ... cars smoke when low" (line 5). The reserved WRECK-T8 record in the same roadmap asks for "atomic origin shifts" and "buffered seams".
+    What the player notices: today a damaged car is fully repaired every time it crosses into a new square. At a handoff, WorldDrive's crossing branch (src/game/WorldDrive.tsx) disposes the old match and calls createCityMatch( with `freeDrive: { start }`, or `{ start, encounter: { bots: ENCOUNTER_BOTS } }` for a new square. `start` is a PlayerMotion, which holds only x, z, heading, vx and vz (src/sim/combat.ts). So makeCar gives the car full health, MISSILE_START_AMMO and a ready special again. A car smoking from an encounter's hits (CombatEffects smokes below 45% health) can drive over the line about 300 m away and arrive clean and re-armed, with two new armed bots waiting. Crossing a line becomes the way to heal, and the danger is gone. After this task the car crosses with the same health, the same missiles and the same special cooldown it had. It still smokes if it was hurt. Only "Drive on" after a wreck, or a new drive, gives a fresh car, as today.
+    Settled by lookup: is this already filed or decided? -> no. No shard in plan/tasks.d carries the car's condition across a handoff. WRECK-T26 carries "position, heading and velocity" (carryOver), and its no-jump test checks only those. WRECK-T28's notes leave "origin shifts within one sim" as later work. WRECK-T32 builds squares off the main thread and WRECK-T33 (PR #152) keeps the 3D view, and neither touches match state. The reserved WRECK-T8 record says to re-file against current callers, and this task re-files only the part about the player's state at a seam. WRECK-T8 is kept, not deleted.
+    Settled by lookup: which goal comes first, and what is left of it? -> Decided goal 1. Its first slice (WRECK-T26), encounters (WRECK-T28), longer trips (WRECK-T29), continuing a drive (WRECK-T30) and the off-thread build (WRECK-T32) have merged, and the seamless view is in PR #152 (WRECK-T33). What is left: the match restarts the player's car at every seam (this task); bots that chase the car stay behind at a seam, since replaceMatch builds the new match from the next square alone; and encounter rewards. Rewards would reverse WRECK-T26's ruling that "World Drive records nothing" and need the owner. Bringing bots over would change what the merged guard "WRECK-T28: each square meets its encounter once per drive and the first square stays calm" counts when the car drives back into a square. So it needs its own design and stays later work.
+    Settled by lookup: may this change skirmish or free-drive replays? -> no. AGENTS.md keeps the simulation "fixed-tick, seeded and independent of React/rendering". The WRECK-T26 and WRECK-T28 replay tests pin a skirmish and a free drive with no encounter. The carried condition is a new opt-in field under `freeDrive`. It draws nothing from the rng, and a match without it is created exactly as today.
+    Settled by lookup: does it collide with open work? -> it shares src/game/WorldDrive.tsx with WRECK-T33 (PR #152), so the two are built one after the other. It does not depend on that PR. The change is the options object in the crossing branch's createCityMatch( call, and it uses neither T33's `shift` nor scene.key. It shares no file with any other open or queued task.
+    Sizing: risk high, band span. The opt-in condition (combat.ts) and the crossing that reads the live car and passes it on (WorldDrive.tsx) must change together. Otherwise the option exists with no caller, or the drive has nothing to pass. No README or docs line describes what a handoff keeps, so no docs change is needed.
+  design: |
+    INVARIANT skirmish-unchanged: a match created without `freeDrive` gives identical snapshots and events for the same seed and inputs, on every level and in training (WRECK-T26).
+    INVARIANT free-drive-unchanged: a free drive with no encounter and no carried condition replays exactly as WRECK-T28 pinned it.
+    INVARIANT handoff-unchanged: a ready square takes the car with no jump in lat/lon, heading or velocity, and a square that is not ready holds it at the wall (WRECK-T26).
+    INVARIANT encounter-once: each square a handoff enters meets its encounter once per drive, and the first square stays calm (WRECK-T28).
+    INVARIANT drive-on-earns-nothing: a wrecked car drives on in the same square, the tally counts the player's wrecks, and the drive records nothing (WRECK-T28).
+    1. src/sim/combat.ts: export `type CarriedCondition = { health: number; missiles: number; specialCooldown: number }` and `carriedCondition(vehicle: CombatVehicleState): CarriedCondition`, which copies those three fields from a snapshot vehicle. CombatOptions.freeDrive gains `condition?: CarriedCondition`. When it is set, reset() sets the player's health to the value clamped to [1, maxHealth], missiles clamped to [0, MISSILE_MAX_AMMO] and specialCooldown clamped to [0, SPECIAL_COOLDOWN_TICKS], all rounded to the field's own unit. Non-finite values fall back to the fresh-car value. No rng draw, bot, spawn or other field changes. With `condition` omitted, the match is created exactly as today.
+    2. src/game/WorldDrive.tsx: in the crossing branch that already computes `start` with carryOver(, read the player's vehicle from the current match's snapshot (the same snapshot handoffFor( reads), and pass `condition: carriedCondition(player)` inside freeDrive. This holds for a new square with its encounter and for a met square without one. The first square, driveOn() and a continued drive (WRECK-T30) pass no condition, so each still starts a fresh car. The crossing runs only while the player is alive, so a carried health is never zero.
+    3. tests/unit/world-drive-carried-condition.test.tsx, with these exact titles (the acceptance proofs name them):
+       - "WRECK-T34: a free drive without a carried condition replays exactly as before": on the pinned Midtown city, free-drive matches with and without a start and with and without an encounter, with `condition` omitted and with `condition: undefined`, fed the same inputs, give identical snapshots and events.
+       - "WRECK-T34: a carried condition starts the car with its damage, missiles and special cooldown": a free drive with condition { health: 37, missiles: 1, specialCooldown: 90 } starts the player at exactly those values, while the bots and the rng-derived spawns match the same match without a condition. Out-of-range, zero and non-finite values are clamped or fall back as designed, so the car is never spawned dead and never over its maximum.
+       - "WRECK-T34: crossing into the next square keeps the car's damage and missiles, and Drive on starts a fresh car": with the deferred test loader and straight track of tests/unit/world-drive.test.tsx, damage the player and spend a missile in square (0, 0), then drive east into (1, 0). The new match's player has the same health, missiles and special cooldown as the moment before the handoff, and the encounter bots still appear. Driving back into (0, 0) keeps them too. After a wreck, Drive on gives full health and MISSILE_START_AMMO.
+  acceptance:
+    - claim: "invariant:skirmish-unchanged — a match without free drive replays exactly as before on every level and in training"
+      kind: guard
+      proof: "unit test: WRECK-T26: a match without free drive replays exactly as before"
+    - claim: "invariant:free-drive-unchanged — a free drive without an encounter replays exactly as WRECK-T28 pinned it"
+      kind: guard
+      proof: "unit test: WRECK-T28: a free drive without an encounter replays exactly as before"
+    - claim: "invariant:handoff-unchanged — a ready square takes the car with no jump, and a square that is not ready holds it at the wall"
+      kind: guard
+      proof: "unit test: WRECK-T26: the car crosses into a ready square without a jump and waits at a square that is not ready"
+    - claim: "invariant:encounter-once — each square entered by a handoff meets its encounter once per drive, and the first square stays calm"
+      kind: guard
+      proof: "unit test: WRECK-T28: each square meets its encounter once per drive and the first square stays calm"
+    - claim: "invariant:drive-on-earns-nothing — a wrecked car drives on in the same square and the drive still earns nothing"
+      kind: guard
+      proof: "unit test: WRECK-T28: a wrecked car drives on in the same square and the drive still earns nothing"
+    - claim: "A free drive with the carried condition omitted or undefined replays identically, so the new option draws nothing when unused"
+      proof: "unit test: WRECK-T34: a free drive without a carried condition replays exactly as before"
+    - claim: "A carried condition starts the car with its health, missiles and special cooldown, clamped so it is never dead or over its maximum"
+      proof: "unit test: WRECK-T34: a carried condition starts the car with its damage, missiles and special cooldown"
+    - claim: "Crossing into the next square keeps the car's damage, missiles and special cooldown, and Drive on still gives a fresh car"
+      proof: "unit test: WRECK-T34: crossing into the next square keeps the car's damage and missiles, and Drive on starts a fresh car"
+    - claim: "The running drive hands the live car's condition to the next square's match (call site, not a bare mention)"
+      proof: "grep: condition: carriedCondition( in src/game/WorldDrive.tsx"
+  falsifier: |
+    Each of these should fail a test:
+    - Drop `condition` from the crossing branch: the crossing test fails, because the car arrives at full health.
+    - Pass a condition from driveOn(): the fresh-car-after-Drive-on check fails.
+    - Draw from the rng or reorder spawns when a condition is given: the bots-match check in the carried-condition test fails.
+    - Allow a carried health of 0, or skip the clamp: the clamp check fails.
+    - Apply the condition when it is undefined, so a default is written: the replays-exactly test fails.
+  note: |
+    Filed by the architect (PLAN expand) as the player-state-at-the-seam slice of the reserved WRECK-T8 record in plan/roadmap.md ("atomic origin shifts", "buffered seams") and of roadmap Decided goal 1. It shares src/game/WorldDrive.tsx with WRECK-T33 (PR #152) and does not depend on it. Bots that follow the car across a seam and rewards for encounters stay later work. Encounter rewards need the owner's ruling, because WRECK-T26 decided that World Drive records nothing. WRECK-T8 is kept, not deleted.
