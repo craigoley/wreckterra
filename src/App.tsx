@@ -267,7 +267,7 @@ export default function App({ loadCity = loadLiveCityInBrowser, search, createMa
   useEffect(() => saveOnInterruption(progress), [progress]);
   const leaveMatch = () => { progress.save(); flow.changePlace(); };
   return <main>
-    <header><a className="arcade" href="https://www.oleyarcade.com/">← OleyArcade</a><span className="edition">{phase.name === "playing" ? phase.place.name : "Garage preview"}</span></header>
+    <header><a className="arcade" href="https://www.oleyarcade.com/">← OleyArcade</a><span className="edition">{phase.name === "playing" ? phase.place.name : "Pick a place"}</span></header>
     {phase.name === "playing"
       ? phase.drive
         ? <Suspense fallback={<section className="drive" aria-label="Opening World Drive">
@@ -281,7 +281,7 @@ export default function App({ loadCity = loadLiveCityInBrowser, search, createMa
         <section className="intro" aria-labelledby="title"><p className="eyebrow">The world is your arena</p><h1 id="title">WRECK<span>TERRA</span></h1><p className="lede">Take the scenic route.<br/>Leave a wreck.</p></section>
         <StartScreen flow={flow} search={placeSearch} selected={selected} onSelectVehicle={setSelected} createMap={createMap} />
         {phase.name === "start" && <Garage store={progress} />}
-        <footer><strong>New York is up first.</strong><p>The driving prototype is in development. This garage lets you preview the original starter vehicles.</p></footer>
+        <footer><strong>Every real place is an arena.</strong><p>Pick a spot on the map, choose a car and fight armed bots on its real streets, or take a World Drive through them.</p></footer>
       </>}
   </main>;
 }
