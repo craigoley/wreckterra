@@ -6,8 +6,8 @@ import {
   carryOver, createCellLattice, handoffFor, HANDOFF_HYSTERESIS_M, MAX_SQUARES_IN_MEMORY,
   reanchorLattice, WORLD_DRIVE_RADIUS_CELLS, type WorldCell,
 } from "../maps/world-cells";
-import { createCityMatch, ENCOUNTER_BOTS, PLAYER_ID, type CityMatchAuthority } from "../sim/combat";
-import type { CombatAuthority, CombatSnapshot } from "../sim/contracts";
+import { carriedCondition, createCityMatch, ENCOUNTER_BOTS, PLAYER_ID, type CityMatchAuthority } from "../sim/combat";
+import type { CombatAuthority, CombatSnapshot, CombatVehicleState } from "../sim/contracts";
 import type { Difficulty } from "../sim/difficulty";
 import { pushEvents, startLoop, type EventBus } from "../sim/world";
 import type { Place } from "../ui/place-search";
@@ -139,7 +139,7 @@ function createDrive(
         match.dispose();
       },
     } satisfies CombatAuthority,
-    stream() {
+    stream(player: CombatVehicleState) {
       const position = match.playerMotion();
       let crossing = handoffFor(position, active.stepMetres);
       const direction = crossing ?? prefetchDirection(position, active.stepMetres);
@@ -163,14 +163,15 @@ function createDrive(
       const square = built.get(next.key);
       if (crossing?.di === di && crossing.dj === dj && square) {
         const start = carryOver(position, active.offset, next.offset);
+        const freeDrive = { start, condition: carriedCondition(player) };
         let nextMatch: CityMatchAuthority;
         try {
           nextMatch = met.has(next.key)
-            ? createCityMatch(square, { ...options, freeDrive: { start } })
+            ? createCityMatch(square, { ...options, freeDrive })
             : createCityMatch(square, {
                 ...options,
                 seed: encounterSeed(options.seed, next.key),
-                freeDrive: { start, encounter: { bots: ENCOUNTER_BOTS } },
+                freeDrive: { ...freeDrive, encounter: { bots: ENCOUNTER_BOTS } },
               });
         } catch (error) {
           built.delete(next.key);
@@ -248,7 +249,8 @@ export default function WorldDrive(props: WorldDriveProps) {
           else if (event.byId === PLAYER_ID && snapshot.vehicles.some((car) => car.bot && car.playerId === event.playerId)) credited += 1;
         }
         if (credited > 0) setWrecks((count) => count + credited);
-        if (snapshot.vehicles[0]!.alive) drive.stream();
+        const player = snapshot.vehicles[0]!;
+        if (player.alive) drive.stream(player);
       },
     });
     const runtime = bindMatchRuntime({ controls, match: authority, loop, surface: stageRef.current, onChange: setPage, muted });
