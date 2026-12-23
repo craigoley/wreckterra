@@ -13,6 +13,7 @@ import { createIndexedDbStore, type LatLon } from "./maps/city-cache";
 import type { CityData } from "./maps/city-compiler";
 import { createCityJobs } from "./maps/city-jobs";
 import { parseCity } from "./maps/midtown";
+import { createOffThreadCityBuild } from "./maps/off-thread-city";
 import { findPinnedCity, loadPinnedCity } from "./maps/pinned-cities";
 import { loadLiveCity, type LiveCityOutcome } from "./maps/tile-city";
 import { createProgressStore, saveOnInterruption, type ProgressStore } from "./progress/profile";
@@ -28,6 +29,7 @@ const MATCH_SEED = 20261124;
 /** Redraw the HUD this often (in ticks); the 3D view reads the match every frame regardless. */
 const HUD_EVERY_TICKS = 4;
 const WorldDrive = lazy(() => import("./game/WorldDrive"));
+const offThreadBuild = createOffThreadCityBuild();
 
 /** The compiled Midtown district ships inside the app; it is what a refused place falls back to, offline too. */
 const PINNED_CITY: CityData | null = (() => {
@@ -40,14 +42,7 @@ async function loadLiveCityInBrowser(point: LatLon, report: (message: string) =>
   report("Preparing the map tile loader…");
   return loadLiveCity(point, {
     cache: createIndexedDbStore(),
-    fetchTiles: async (request) => {
-      // Load the decoder only when the city needs tiles.
-      const { fetchTileFeatures } = await import("./maps/live-tiles");
-      report("Fetching map tiles…");
-      const tiles = await fetchTileFeatures(request);
-      report(`Building the city from ${tiles.features.length} map features…`);
-      return tiles;
-    },
+    prepare: (request) => offThreadBuild(request, report),
   });
 }
 

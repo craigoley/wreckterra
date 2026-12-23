@@ -309,12 +309,17 @@ export function buildTileCity(tiles: TileSet, center: LatLon, options: { halfSiz
 
 /* ---------------------------------------------------------------- loading */
 
-export interface LiveCityDeps {
-  /** Fetch and decode the tiles for a request. Rejects when the network or the tiles fail. */
-  fetchTiles(request: TileRequest): Promise<TileSet>;
+export interface PreparedTileCity { tileVersion: string; built: TileCityResult }
+
+type FetchTiles = (request: TileRequest) => Promise<TileSet>;
+
+export type LiveCityDeps = {
   /** Where built cities are kept; omit for no caching. */
   cache?: CityStore;
-}
+} & (
+  | { prepare(request: TileRequest): Promise<PreparedTileCity>; fetchTiles?: FetchTiles }
+  | { prepare?: undefined; fetchTiles: FetchTiles }
+);
 
 type LiveCitySuccess = { ok: true; city: CityData; from: "cache" | "network"; stats: TileCityStats | null; notes: string[] };
 type LiveCityFailure = { ok: false; kind: LiveCityFailureKind; reason: string; fallback: typeof PINNED_FALLBACK; notes: string[] };
@@ -344,19 +349,20 @@ export async function loadLiveCity(point: LatLon, deps: LiveCityDeps): Promise<L
     }
   }
 
-  let tiles: TileSet;
+  const request = { center, halfSizeM: LIVE_HALF_SIZE_M };
+  let input: PreparedTileCity | TileSet;
   try {
-    tiles = await deps.fetchTiles({ center, halfSizeM: LIVE_HALF_SIZE_M });
+    input = deps.prepare ? await deps.prepare(request) : await deps.fetchTiles(request);
   } catch (error) {
     if (error instanceof UnsupportedTileCoverage) return fail("unsupported", error.message);
     return fail("retryable", `The live map tiles could not be fetched (${error instanceof Error ? error.message : String(error)}).`);
   }
-  const built = buildTileCity(tiles, center);
+  const built = "built" in input ? input.built : buildTileCity(input, center);
   if (!built.ok) return fail(built.kind, built.reason);
 
   if (deps.cache) {
     try {
-      await writeCachedCity(deps.cache, pointKey, tiles.tileVersion, built.city);
+      await writeCachedCity(deps.cache, pointKey, input.tileVersion, built.city);
     } catch (error) {
       notes.push(`The city could not be saved to the device cache: ${error instanceof Error ? error.message : String(error)}`);
     }
