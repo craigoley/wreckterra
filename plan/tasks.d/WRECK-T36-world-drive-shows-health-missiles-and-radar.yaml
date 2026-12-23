@@ -1,0 +1,79 @@
+- id: WRECK-T36
+  title: Show the car's health, missiles, lock, special and a radar of the bots during a World Drive, so a player hit by an encounter can see how hurt they are and where the bots are
+  repo: wreckterra
+  depends_on:
+    - WRECK-T28
+    - WRECK-T34
+  priority: 1
+  type: implement
+  verify: auto
+  principles:
+    tdd: strict
+  budget_usd: 30
+  risk: high
+  band_meaning: span
+  origin: architect
+  files:
+    - src/game/Hud.tsx
+    - src/game/WorldDrive.tsx
+    - tests/unit/world-drive-hud.test.tsx
+  status: queued
+  attempts: 0
+  rationale: |
+    Research: the roadmap (https://github.com/craigoley/wreckterra/blob/HEAD/plan/roadmap.md) puts "Drive on from one real square into the next" first among the Decided goals: "Then come encounters along the way and longer trips." This task is for that goal, Decided goal 1, and for Decided goal 2, "Every match feels good on a phone. plan/feel-checklist.md is the bar ... A line that a real device misses is the next task." The checklist (https://github.com/craigoley/wreckterra/blob/HEAD/plan/feel-checklist.md) says in line 5 "Readable damage. Health is always visible" and in line 3 "a missile lock is obvious". World Drive misses both lines on every device, not just a real phone.
+    What the player notices: today World Drive shows no HUD at all. src/game/WorldDrive.tsx renders the actions bar (title, Sound, Leave), the "Wrecked on this drive" tally, the 3D view, the touch controls and the edge status. It never renders src/game/Hud.tsx, which is mounted only by CombatSurface in src/App.tsx. Since WRECK-T28, each new square brings two armed bots that shoot. Since WRECK-T34, damage, missiles and the special cooldown carry over every square line. So a player takes hits and carries the damage for squares on end, but sees no health meter, no missile count, no lock and no special cooldown. The first sign of danger is the "Wrecked" screen. Encounter bots also start "on its streets away from the entry" (WRECK-T28), and with no radar the player has to hunt for them blind. After this task a World Drive shows the same health meter (red below 30%), the missile count, LOCKED or No lock, the special's cooldown, the speed and the radar that a match shows. It leaves out what a drive does not have: the match clock (a free drive has timeLimitTicks 0, so the clock would read 0:00), Restart, Bots left and the end banner. It adds no second Sound switch, because the drive's actions bar already has one.
+    Settled by lookup: is this already filed or decided? -> not filed, and the bar is decided. No shard in plan/tasks.d puts a HUD in World Drive. Hud.tsx appears only in WRECK-T10, T12, T23 and T24, all for the match. WRECK-T26 through T35 change the drive's squares, bots, view and condition, never what the player reads. A grep for Hud in src/game/WorldDrive.tsx finds nothing. Feel-checklist lines 3 and 5 are the decided bar (roadmap Decided goal 2).
+    Settled by lookup: which goal comes first, and what is left of it? -> Decided goal 1. Its first slice (WRECK-T26), encounters (T28), longer trips (T29), continuing a drive (T30), the off-thread build (T32), the one 3D view (T33) and the carried condition (T34) have merged. Bots following the car over a line are in PR #156 (WRECK-T35). Rewards for encounters would reverse WRECK-T26's ruling that "World Drive records nothing" and need the owner, so they are not filed. Encounters are only playable if the player can read the fight, and that is what this task adds. Goal 2 has no other line known to fail: the device receipts are held in WRECK-T6, and the match already meets lines 3 and 5 through Hud.tsx and CombatEffects.tsx.
+    Settled by lookup: can the match HUD be reused as it is? -> not as it is. Hud draws the clock from match.timeLimitTicks, which src/sim/combat.ts sets to 0 in free drive. It always draws Restart and its own SoundSwitch, and WorldDrive already has a switch named "Sound", so the tests' getByRole("switch", { name: "Sound" }) would find two. It also shows "Bots left" and the won/lost banner, and a drive never ends. So Hud.tsx gains a DriveHud that shares the health meter, the stats and Radar with Hud. Hud's own output does not change.
+    Settled by lookup: does it collide with open work? -> it shares src/game/WorldDrive.tsx with PR #156 (WRECK-T35). That PR edits the crossing branch inside createDrive(. This task edits the frame loop's onFrame and the JSX, so the two are built one after the other with no shared hunk. This task does not depend on that PR. It shares no file with any other open or queued task. The README says only that a player can "take a World Drive", and no docs line describes what a drive shows, so no docs change is needed.
+    Sizing: risk high, band span. The drive HUD component (Hud.tsx) and the drive's frame loop that feeds it a snapshot and renders it (WorldDrive.tsx) must change together. Otherwise the component has no caller, or the drive has nothing to show.
+  design: |
+    INVARIANT match-hud-unchanged: a city match still shows its health meter, missiles, Bots left and Restart exactly as before (WRECK-T12).
+    INVARIANT sound-switch-remembered: the Sound switch is remembered and silences every cue (WRECK-T23).
+    INVARIANT training-checklist: a training run still shows its checklist, uses no tile request and earns nothing (WRECK-T24).
+    INVARIANT one-3d-view: a World Drive keeps one 3D view across square handoffs and Drive on (WRECK-T33).
+    INVARIANT handoff-unchanged: a ready square takes the car with no jump, and a square that is not ready holds it at the wall (WRECK-T26).
+    INVARIANT carried-condition: crossing keeps the car's damage, missiles and special cooldown, and Drive on starts a fresh car (WRECK-T34).
+    INVARIANT drive-on-earns-nothing: a wrecked car drives on in the same square, the tally counts the player's wrecks, and the drive records nothing (WRECK-T28).
+    1. src/game/Hud.tsx: move the health block (label, the meter role="meter" named "Your health", the value) and the stats row pieces (missiles, lock, special, speed, Radar) into small shared components. Hud keeps rendering exactly what it renders today, in the same order and with the same classes. Export `DriveHud({ snapshot })`. It renders a `.hud` with `.hud-critical` below 30% health while the car is alive, the same health block, and a stats row with "Missiles n/max", LOCKED or No lock (aria-live="polite"), the special's name with ready or its seconds, km/h and the Radar. It renders no clock, no Restart, no SoundSwitch, no "Bots left" and no banner. With no player vehicle in the snapshot it renders nothing.
+    2. src/game/WorldDrive.tsx: keep a HUD snapshot in state. Set it from the scene's match when a scene is entered. In onFrame, update it when at least HUD_EVERY_TICKS = 4 ticks have passed since the last shown snapshot, or when the tick went backwards (a new square's match starts at tick 0), or when the player's alive flag changed. This is the cadence CombatSurface in src/App.tsx uses. Render `<DriveHud snapshot={…} />` above the drive stage, below the actions bar and the tally, so it never covers the touch controls. The 3D view still reads the match every frame, and CityBattle keeps its props and is never re-keyed by the HUD. createDrive(, its crossing branch, replaceMatch, driveOn() and the sound cues are unchanged.
+    3. tests/unit/world-drive-hud.test.tsx, using the mocked CityBattle, manual frames and straight `track` loader of tests/unit/world-drive-carried-condition.test.tsx, with these exact titles (the acceptance proofs name them):
+       - "WRECK-T36: World Drive shows health and missiles but no match clock": render WorldDrive on a track square. The meter "Your health" reads the car's maxHealth, the text shows `Missiles ${MISSILE_START_AMMO}/${MISSILE_MAX_AMMO}`, "No lock", the special as ready, and an img named "Radar". Nothing is labelled "Time left", no button is named Restart, no text matches "Bots left", and exactly one switch is named "Sound".
+       - "WRECK-T36: the World Drive HUD follows hits and carries over a square line": cross into a square with an encounter. The radar draws ENCOUNTER_BOTS bot markers. Under fire the meter's aria-valuenow drops below maxHealth within HUD_EVERY_TICKS ticks of the snapshot, and the HUD turns `.hud-critical` below 30%. While the match's player has a lockId the HUD reads LOCKED. Firing a missile lowers the shown count. After crossing back, the meter and the missile count equal the carried condition. After a wreck and Drive on, the meter reads maxHealth and missiles read MISSILE_START_AMMO.
+  acceptance:
+    - claim: "invariant:match-hud-unchanged — a city match still shows its health meter, missiles, Bots left and Restart"
+      kind: guard
+      proof: "unit test: WRECK-T12: the app runs the city match with a HUD"
+    - claim: "invariant:sound-switch-remembered — the Sound switch is remembered and silences every cue"
+      kind: guard
+      proof: "unit test: WRECK-T23: the sound switch is remembered and silences every cue"
+    - claim: "invariant:training-checklist — a training run still shows its checklist and earns nothing"
+      kind: guard
+      proof: "unit test: WRECK-T24: training starts in pinned Midtown without a tile request and earns nothing"
+    - claim: "invariant:one-3d-view — a World Drive keeps one 3D view across square handoffs and Drive on"
+      kind: guard
+      proof: "unit test: WRECK-T33: a World Drive keeps one 3D view across square handoffs and Drive on"
+    - claim: "invariant:handoff-unchanged — a ready square takes the car with no jump, and a square that is not ready holds it at the wall"
+      kind: guard
+      proof: "unit test: WRECK-T26: the car crosses into a ready square without a jump and waits at a square that is not ready"
+    - claim: "invariant:carried-condition — crossing keeps the car's damage and missiles, and Drive on starts a fresh car"
+      kind: guard
+      proof: "unit test: WRECK-T34: crossing into the next square keeps the car's damage and missiles, and Drive on starts a fresh car"
+    - claim: "invariant:drive-on-earns-nothing — a wrecked car drives on in the same square and the drive still earns nothing"
+      kind: guard
+      proof: "unit test: WRECK-T28: a wrecked car drives on in the same square and the drive still earns nothing"
+    - claim: "A World Drive shows the car's health, missiles, lock, special and radar, without a match clock, Restart, Bots left or a second Sound switch"
+      proof: "unit test: WRECK-T36: World Drive shows health and missiles but no match clock"
+    - claim: "The World Drive HUD follows hits, the lock, missiles and the encounter bots, shows the carried condition after a square line, and resets with Drive on"
+      proof: "unit test: WRECK-T36: the World Drive HUD follows hits and carries over a square line"
+    - claim: "The running drive renders the drive HUD (JSX render site, not a bare mention)"
+      proof: "grep: <DriveHud in src/game/WorldDrive.tsx"
+  falsifier: |
+    Each of these should fail a test:
+    - Leave DriveHud out of WorldDrive: the shows-health test fails, because no meter named "Your health" is found.
+    - Render the match Hud in the drive in place of DriveHud: the no-clock, no-Restart and one-Sound-switch checks fail.
+    - Set the HUD snapshot only once, when a scene is entered: the meter never drops under fire, and the follows-hits check fails.
+    - Skip the tick-went-backwards update: after a crossing, the HUD keeps the old square's snapshot until 4 ticks pass the old tick, and the carried-condition reading fails.
+    - Change Hud's own output while sharing the pieces: the WRECK-T12 match HUD guard fails.
+  note: |
+    Filed by the architect (PLAN expand) for roadmap Decided goal 1 (encounters along the way) and Decided goal 2 (feel-checklist lines 3 and 5), after WRECK-T28 and WRECK-T34 merged. It shares src/game/WorldDrive.tsx with PR #156 (WRECK-T35) in a different hunk and does not depend on it. A missile-lock sound cue in World Drive is not part of this task: WorldDrive passes `{ before: null, after: null }` to cuesFor(, so a drive plays no lock cue. That is a separate, smaller follow-up if the HUD's LOCKED reading is not enough on a phone. Rewards for encounters still need the owner's ruling.
