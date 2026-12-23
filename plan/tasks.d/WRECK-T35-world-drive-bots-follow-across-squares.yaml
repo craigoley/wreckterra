@@ -1,0 +1,95 @@
+- id: WRECK-T35
+  title: Let the bots on a World Drive car's tail follow it over a square line with their damage and missiles, so crossing a line no longer shakes off a chase
+  repo: wreckterra
+  depends_on:
+    - WRECK-T28
+    - WRECK-T33
+    - WRECK-T34
+  priority: 1
+  type: implement
+  verify: auto
+  principles:
+    tdd: strict
+  budget_usd: 30
+  risk: high
+  band_meaning: span
+  origin: architect
+  files:
+    - src/sim/combat.ts
+    - src/sim/bots.ts
+    - src/game/WorldDrive.tsx
+    - tests/unit/world-drive-followers.test.tsx
+  status: queued
+  attempts: 0
+  rationale: |
+    Research: the roadmap (https://github.com/craigoley/wreckterra/blob/HEAD/plan/roadmap.md) puts "Drive on from one real square into the next" first among the Decided goals: "Then come encounters along the way and longer trips." This task is for that goal, Decided goal 1. The reserved WRECK-T8 record in the same roadmap asks for "origin shifts within one sim" and "buffered seams/shared portal identities". The task also serves Decided goal 2, whose bar (plan/feel-checklist.md, https://github.com/craigoley/wreckterra/blob/HEAD/plan/feel-checklist.md) asks for "Real danger: bots chase ... so standing still gets you wrecked".
+    What the player notices: today, an encounter's bot chasing the car disappears as soon as the car crosses into the next square. At a handoff, WorldDrive's crossing branch (src/game/WorldDrive.tsx) disposes the old match and calls createCityMatch( with `freeDrive: { start }`, or `{ start, encounter: { bots: ENCOUNTER_BOTS } }` for a new square. So only the player's car moves over, and every bot stays in the disposed match. Since WRECK-T33 merged, the view carries on through the seam, so the player sees a bot right behind them vanish at an invisible line. Crossing back into a square that was already met (no new encounter) ends the chase and leaves the car alone. Also, every new match starts its tick at 0, so a bot met in the new square holds fire for the level's grace (botGraceTicks, 150 to 420 ticks). After this task, a living bot within 60 m of the car that is still inside the next square's bounds follows it over the line. It keeps its car, health, missiles and special cooldown, and it keeps firing with no new grace. A bot further back stays behind, as today. Drive on after a wreck still starts calm, with no followers.
+    Settled by lookup: is this already filed or decided? -> decided, not filed. Every World Drive task lists "origin shifts inside one match (bots following the car across a seam)" as later work: WRECK-T28, WRECK-T29 and WRECK-T30 in their notes, WRECK-T33 in its notes, and WRECK-T34's rationale ("bots that chase the car stay behind at a seam, since replaceMatch builds the new match from the next square alone"). No shard in plan/tasks.d carries bots across a handoff. The reserved WRECK-T8 record says to re-file against the current callers, and this task re-files only the part about bots at a seam. WRECK-T8 is kept, not deleted.
+    Settled by lookup: which goal comes first, and what is left of it? -> Decided goal 1. Its first slice (WRECK-T26), encounters (WRECK-T28), longer trips (WRECK-T29), continuing a drive (WRECK-T30), the off-thread build (WRECK-T32) and the one 3D view (WRECK-T33) have merged. The player's own condition at a seam is queued (WRECK-T34). What is left: bots at a seam (this task), and rewards for encounters. Rewards would reverse WRECK-T26's ruling that "World Drive records nothing" and need the owner, so they are not filed here. Decided goal 2 has no line that a real device is known to miss, because the device receipts are held in WRECK-T6 for the operator. Goal 3 (mastery WRECK-T5, passport WRECK-T20, favourites WRECK-T22, drive checkpoint WRECK-T30) has merged.
+    Settled by lookup: why did WRECK-T34 leave this for later, and how is that settled here? -> WRECK-T34 said that bringing bots over "would change what the merged guard 'WRECK-T28: each square meets its encounter once per drive and the first square stays calm' counts". Here followers are added after the new square's own encounter. The encounter is drawn exactly as today, and the met set is unchanged, so that guard keeps counting the same thing. Followers never mark a square as met.
+    Settled by lookup: how far can a follower be from the car and still be inside the new square? -> about 50 m along the crossing axis. Squares are 700 m wide (LIVE_HALF_SIZE_M in src/maps/tile-city.ts) and overlap by 2 * OVERLAP_M = 80 m. A handoff happens HANDOFF_HYSTERESIS_M = 10 m past the half step (src/maps/world-cells.ts), so the car enters the next square about 50 m inside its edge. FOLLOW_RADIUS_M = 60 with the bounds check keeps only the bots on the car's tail, on the real roads the two squares share. No bot is placed on invented ground.
+    Settled by lookup: may this change skirmish, training or free-drive replays? -> no. AGENTS.md keeps the simulation "fixed-tick, seeded and independent of React/rendering". Bot kinds and spawns draw from the match rng in reset() (src/sim/combat.ts). Followers bring their own kind and state and draw nothing, and they are appended after every existing draw. A match without followers is created exactly as today. The grace gate in src/sim/bots.ts changes only for a brain marked as a follower.
+    Settled by lookup: does it collide with open work? -> it shares src/game/WorldDrive.tsx with PR #152 (the WRECK-T33 fix), and src/sim/combat.ts and src/game/WorldDrive.tsx with WRECK-T34. It depends on WRECK-T34 because it reuses WRECK-T34's CarriedCondition and carriedCondition( and edits the same crossing call. It does not depend on PR #152 merging. It shares no file with any other open or queued task.
+    Sizing: risk high, band span. The follower option (combat.ts), the bot brain that skips its grace (bots.ts) and the crossing that picks the followers and passes them (WorldDrive.tsx) must change together. Otherwise the option has no caller, or followers arrive and hold fire for several seconds. No README or docs line describes what a handoff keeps, so no docs change is needed.
+  design: |
+    INVARIANT skirmish-unchanged: a match created without `freeDrive` gives identical snapshots and events for the same seed and inputs, on every level (WRECK-T26).
+    INVARIANT free-drive-unchanged: a free drive with no encounter, no carried condition and no followers replays exactly as WRECK-T28 pinned it.
+    INVARIANT handoff-unchanged: a ready square takes the car with no jump in lat/lon, heading or velocity, and a square that is not ready holds it at the wall (WRECK-T26).
+    INVARIANT encounter-once: each square a handoff enters meets its encounter once per drive, and the first square stays calm (WRECK-T28).
+    INVARIANT encounter-away-from-entry: a new square's encounter bots start on its streets away from the entry, and the drive never ends (WRECK-T28).
+    INVARIANT drive-on-earns-nothing: a wrecked car drives on in the same square, the tally counts the player's wrecks, and the drive records nothing (WRECK-T28).
+    INVARIANT carried-condition: crossing keeps the player's damage, missiles and special cooldown, and Drive on starts a fresh car (WRECK-T34).
+    INVARIANT training-holds-fire: training bots chase but never fire (WRECK-T24).
+    INVARIANT easier-levels-wait-longer: a still player survives longer on easier levels, so the per-level grace still applies to every bot that is not a follower (WRECK-T18).
+    1. src/sim/combat.ts: export FOLLOW_RADIUS_M = 60 and `type Follower = { kind: VehicleKind; x: number; z: number; heading: number; speed: number; condition: CarriedCondition }`. CombatOptions.freeDrive gains `followers?: Follower[]`. In reset(), after the player, the encounter bots and every rng draw are done exactly as today, each follower is appended as the next bot (ids continue from the encounter bots, so bot-3 and bot-4 after a two-bot encounter, or bot-1 in a met square). It takes the given kind and position, a velocity of `speed` along `heading` with the same heading convention the player's start uses, and its condition clamped as WRECK-T34 clamps the player's (health in [1, maxHealth]). Its brain is createBotBrain(seed + 7919 * i, rules, { follower: true }). Followers are capped so the bot total never passes MAX_BOTS. A follower whose position is not inside() the city's bounds is dropped. With `followers` omitted or empty, nothing changes, including rng draw order. Followers are ignored outside free drive and in training.
+    2. src/sim/bots.ts: createBotBrain accepts an optional third argument `{ follower?: boolean }`. A follower brain fires, launches missiles and uses its special without waiting for rules.botGraceTicks, because it was already in the fight. Aim cone, missile chance, driving and routing are unchanged. Every brain created without the flag behaves exactly as today.
+    3. src/game/WorldDrive.tsx: in the crossing branch that already computes `start` with carryOver( and passes WRECK-T34's `condition`, read the current snapshot's living bots. Keep those within FOLLOW_RADIUS_M of the player, nearest first. Carry each one's position with the same carryOver( offset as the car, and drop it unless its carried position is inside the next square's bounds. Pass them as `followers: followersFor(` … `)` inside freeDrive, for a new square with its encounter and for a met square alike, with at most MAX_BOTS minus the square's encounter bots. The met set and encounterSeed( are unchanged. The first square, driveOn() and a continued drive (WRECK-T30) pass no followers. Wrecking a follower in the new square adds to "Wrecked on this drive" through the existing tally.
+    4. tests/unit/world-drive-followers.test.tsx, with these exact titles (the acceptance proofs name them):
+       - "WRECK-T35: a free drive without followers replays exactly as before": on the pinned Midtown city, free drives with and without a start, encounter and condition, with `followers` omitted, `undefined` and `[]`, fed the same inputs, give identical snapshots and events. A skirmish and a training match given followers outside free drive also replay as without them.
+       - "WRECK-T35: followers start where they were, keep their condition and fire with no grace": a free drive with an encounter and two followers on Easy starts the encounter bots exactly as without followers, then the followers at their given positions, kinds, health, missiles and cooldown. With the player in range and still, a follower fires before botGraceTicks while the encounter bots do not. A follower outside the bounds is dropped, and the bot total stays at most MAX_BOTS.
+       - "WRECK-T35: a bot on the car's tail follows it into the next square, and Drive on starts calm": with the deferred test loader and straight track of tests/unit/world-drive.test.tsx, put an encounter bot 30 m behind the car and one 200 m away in square (1, 0), then drive east into (2, 0). The near bot is in the new match with its health and missiles, at its real position to within 1 m. The far bot is not. Driving back west into the met square (1, 0) brings the near bot again and adds no encounter. After a wreck, Drive on has no followers.
+  acceptance:
+    - claim: "invariant:skirmish-unchanged — a match without free drive replays exactly as before on every level"
+      kind: guard
+      proof: "unit test: WRECK-T26: a match without free drive replays exactly as before"
+    - claim: "invariant:free-drive-unchanged — a free drive without an encounter replays exactly as WRECK-T28 pinned it"
+      kind: guard
+      proof: "unit test: WRECK-T28: a free drive without an encounter replays exactly as before"
+    - claim: "invariant:handoff-unchanged — a ready square takes the car with no jump, and a square that is not ready holds it at the wall"
+      kind: guard
+      proof: "unit test: WRECK-T26: the car crosses into a ready square without a jump and waits at a square that is not ready"
+    - claim: "invariant:encounter-once — each square entered by a handoff meets its encounter once per drive, and the first square stays calm"
+      kind: guard
+      proof: "unit test: WRECK-T28: each square meets its encounter once per drive and the first square stays calm"
+    - claim: "invariant:encounter-away-from-entry — a new square's encounter bots start away from the entry and the drive never ends"
+      kind: guard
+      proof: "unit test: WRECK-T28: an encounter puts armed bots on the streets away from the entry and never ends the drive"
+    - claim: "invariant:drive-on-earns-nothing — a wrecked car drives on in the same square and the drive still earns nothing"
+      kind: guard
+      proof: "unit test: WRECK-T28: a wrecked car drives on in the same square and the drive still earns nothing"
+    - claim: "invariant:carried-condition — crossing keeps the player's damage and missiles, and Drive on starts a fresh car"
+      kind: guard
+      proof: "unit test: WRECK-T34: crossing into the next square keeps the car's damage and missiles, and Drive on starts a fresh car"
+    - claim: "invariant:training-holds-fire — training bots chase but never fire"
+      kind: guard
+      proof: "unit test: WRECK-T24: training bots chase but never fire"
+    - claim: "invariant:easier-levels-wait-longer — a still player survives longer on easier levels, so the grace still holds for bots that are not followers"
+      kind: guard
+      proof: "unit test: WRECK-T18: a still player survives longer on easier levels"
+    - claim: "A free drive with followers omitted, undefined or empty replays identically, and followers outside free drive change nothing"
+      proof: "unit test: WRECK-T35: a free drive without followers replays exactly as before"
+    - claim: "Followers start at their given place with their own condition, after an unchanged encounter, capped and inside the bounds, and fire with no new grace"
+      proof: "unit test: WRECK-T35: followers start where they were, keep their condition and fire with no grace"
+    - claim: "A bot on the car's tail follows it into the next square, a far bot stays behind, and Drive on starts with no followers"
+      proof: "unit test: WRECK-T35: a bot on the car's tail follows it into the next square, and Drive on starts calm"
+    - claim: "The running drive hands the chasing bots to the next square's match (call site, not a bare mention)"
+      proof: "grep: followers: followersFor( in src/game/WorldDrive.tsx"
+  falsifier: |
+    Each of these should fail a test:
+    - Drop `followers` from the crossing branch: the tail test fails, because the near bot is gone in the new square.
+    - Skip the radius or bounds check: the far bot appears, or a bot is placed outside the square, and the tail and bounds checks fail.
+    - Draw a follower's kind from the rng, or append followers before the encounter: the unchanged-encounter check fails.
+    - Ignore the follower flag in bots.ts: the fire-before-grace check fails. Drop the grace for every bot: the WRECK-T18 still-player guard fails.
+    - Pass followers from driveOn(): the Drive-on-starts-calm check fails.
+  note: |
+    Filed by the architect (PLAN expand) as the bots-at-the-seam slice of the reserved WRECK-T8 record in plan/roadmap.md ("origin shifts within one sim", "shared portal identities") and of roadmap Decided goal 1. It builds on WRECK-T34's carried condition and edits the same crossing call, so it depends on WRECK-T34. It shares src/game/WorldDrive.tsx with PR #152 and does not depend on that PR merging. Rewards for encounters stay later work and need the owner's ruling, because WRECK-T26 decided that World Drive records nothing. WRECK-T8 is kept, not deleted.
