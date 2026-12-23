@@ -1,0 +1,86 @@
+- id: WRECK-T28
+  title: Meet two armed bots on the real streets of each new square World Drive enters, once per square per drive, and drive on after a wreck, still earning nothing
+  repo: wreckterra
+  depends_on:
+    - WRECK-T26
+    - WRECK-T18
+    - WRECK-T12
+  priority: 1
+  type: implement
+  verify: auto
+  principles:
+    tdd: strict
+  budget_usd: 30
+  risk: high
+  band_meaning: span
+  origin: architect
+  files:
+    - src/sim/combat.ts
+    - src/game/WorldDrive.tsx
+    - src/App.tsx
+    - src/styles.css
+    - tests/unit/world-drive-encounters.test.tsx
+  status: queued
+  attempts: 0
+  rationale: |
+    Research: the product README (https://github.com/craigoley/wreckterra/blob/HEAD/README.md) gives the roadmap order "Central Park solo combat, progression, curated and searched arenas, bounded World Drive streaming, then online authority", and says to "File implementation tasks against actual runtime callers as the frontier becomes ready". Solo combat, progression and arenas have merged, and the first World Drive slice (WRECK-T26) has merged too: src/game/WorldDrive.tsx, src/maps/world-cells.ts and the `freeDrive` option in src/sim/combat.ts exist, and tests/unit/world-drive.test.tsx holds its five tests. Online authority comes "then", after World Drive, so World Drive's own next step comes first.
+    Settled by lookup: what is World Drive's next step? -> encounters. plan/roadmap.md Decided goal 1 says "World Drive starts with one car and no bots ... Then come encounters along the way and longer trips." WRECK-T26's note says "Bot encounters in World Drive, origin shifts within one sim and a worker for chunk builds stay later work." Encounters come first in both lists, and they also serve Decided goal 2's feel line "Danger is real" (plan/feel-checklist.md line 4), which a drive with no bots does not meet.
+    Settled by lookup: is this already filed or decided? -> no. No shard in plan/tasks.d mentions encounters except the reserved WRECK-T8 record in plan/roadmap.md, which is outside the dispatch plan and which the roadmap says to "re-file ... against the current callers ... rather than dispatching". plan/tasks.yaml is empty. In src/, `encounter` appears nowhere, and `freeDrive` makes createCityMatch( add no bots, no pickups and no street nav (src/sim/combat.ts, cityPlace and createMatch). This task re-files WRECK-T8's encounter part, cut to one bounded slice. WRECK-T8 is kept.
+    Settled by lookup: does a drive with encounters earn rewards? -> no, not in this slice. WRECK-T26 ruled that "World Drive records nothing" (its one-reward-per-skirmish invariant), and its test "WRECK-T26: World Drive starts only from its button and earns nothing" checks that the progress profile is unchanged. WRECK-T8's acceptance asks that "repeated encounters cannot duplicate progress". Paying for encounters needs its own reward rule, so it stays later work. This task only keeps a running tally on screen.
+    Settled by lookup: which level do encounter bots fight at? -> the start screen's level. App already holds `flow.difficulty` (WRECK-T18) and passes it to CombatSurface. It does not pass it to <WorldDrive yet, so this task adds that prop.
+    Settled by lookup: can the encounter change the merged WRECK-T26 tests? -> no, they must stay green unchanged. Those tests drive on a test track (`track()` in tests/unit/world-drive.test.tsx) with a single spawn, and they assert that the first square has no bots. Two rules keep them green: the first square stays calm, and bots spawn only on the city's other road spawns (`city.spawns.slice(1)`), so a square with one spawn has no encounter.
+    Settled by lookup: may this change skirmish replays? -> no. AGENTS.md keeps the simulation "fixed-tick, seeded and independent of React/rendering", and the WRECK-T26 replay test pins a skirmish trace hash. An encounter is a new opt-in field under `freeDrive`, so a match without it draws nothing new from the rng.
+    Sizing: risk high, band span. The opt-in encounter (combat.ts), the per-square once-only rule, tally and drive-on (WorldDrive.tsx) and the difficulty prop (App.tsx) must change together. Otherwise a revisited square could respawn bots to farm, a wrecked car could leave the drive stuck, or the bots could ignore the picked level.
+  design: |
+    INVARIANT skirmish-unchanged: a match created without `freeDrive` gives the same snapshots and events for the same seed and inputs, on every level and in training. The WRECK-T26 trace hash still matches. CONTRACT_VERSION, MatchState and the snapshot shape are unchanged.
+    INVARIANT handoff-unchanged: a square without an encounter hands the car over with no jump and holds it at a square that is not ready, exactly as WRECK-T26 does.
+    INVARIANT one-square-at-a-time: World Drive still has at most one square request in flight and at most MAX_SQUARES_IN_MEMORY squares in memory (WRECK-T26).
+    INVARIANT drive-earns-nothing: World Drive starts only from its own button, the first square has no bots, and leaving a drive leaves the progress profile unchanged (WRECK-T26).
+    INVARIANT one-reward-per-skirmish: a finished skirmish is still rewarded once, and again only for a new match (WRECK-T5).
+    1. src/sim/combat.ts: export ENCOUNTER_BOTS = 2 and ENCOUNTER_MIN_GAP_M = 80. CombatOptions.freeDrive gains `encounter?: { bots: number }`, clamped to 0..ENCOUNTER_BOTS. When it is set and above 0, the city place takes encounter spawns from `city.spawns.slice(1)`. It keeps the spawns inside the play bounds that are at least ENCOUNTER_MIN_GAP_M from the player's start (the carried-over start, or else the first spawn). It sorts them nearest first, shuffles the nearest CITY_BOT_POOL with the match rng, and takes up to `bots`. With no such spawn the square is quiet and has no bots. Encounter bots drive a seeded VEHICLE_KINDS draw, think with createBotBrain( using difficultyRules(options.difficulty) (grace included), and navigate with createStreetNav(. They are spawned, fire, lock and get wrecked exactly as skirmish bots do. Free drive still has no pickups, no time limit and no end check, so the status stays "running" even when every bot or the player is wrecked, and no match-ended event is emitted. With `encounter` omitted, free drive is exactly what WRECK-T26 built, with the same rng draws.
+    2. src/game/WorldDrive.tsx: it takes a `difficulty` prop. The first square is created as today, with no encounter. The first time the drive enters a square by a handoff, that square's match gets `encounter: { bots: ENCOUNTER_BOTS }`, a seed derived only from the drive seed and the cell's (i, j), and the picked difficulty. A Set of met cell keys makes a later entry into the same square, whether from memory or reloaded after eviction, a quiet one, so leaving and re-entering never respawns the bots. Every `wrecked` event with byId PLAYER_ID whose target is a bot adds one to a tally shown as "Wrecked on this drive: N". When the player's car is wrecked, the drive holds handoffs and shows "Wrecked" with a "Drive on" button. The button creates a new free-drive match on the active square at its first spawn with no encounter, through the same loop, lifecycle pause, input, sound switch and attribution, and keeps the tally. Leave still returns to the start screen.
+    3. src/App.tsx: it passes the picked level to <WorldDrive, written right after the loader prop as `loadCity={requestDriveCity} difficulty={flow.difficulty}` (the acceptance grep names that exact text, which the tree does not hold today because only CombatSurface gets the level). It still never calls awardMatch for a drive.
+    4. src/styles.css: styles for the tally and the wrecked panel, sized for a phone. No other styles change.
+    5. tests/unit/world-drive-encounters.test.tsx, with these exact titles (the acceptance proofs name them):
+       - "WRECK-T28: a free drive without an encounter replays exactly as before": free-drive matches on the pinned Midtown city, with and without a carried-over start, with `encounter` omitted and with `encounter: undefined`, fed the same inputs, give identical snapshots and events with no bots;
+       - "WRECK-T28: an encounter puts armed bots on the streets away from the entry and never ends the drive": on the pinned Midtown city with `encounter: { bots: ENCOUNTER_BOTS }` on each level, the first snapshot has ENCOUNTER_BOTS live bots, each standing on a city spawn at least ENCOUNTER_MIN_GAP_M from the player. There are no pickups and the time limit is 0. The same seed gives identical snapshots. After the grace, a bot's hit lands on the player. Running past MATCH_TICKS, or until the player is wrecked, keeps the status "running" with no match-ended event. A city with one spawn gives no bots;
+       - "WRECK-T28: each square meets its encounter once per drive and the first square stays calm": with a test loader whose squares have extra road spawns, the first square has no bots, entering square (1, 0) puts ENCOUNTER_BOTS bots there, and driving back to (0, 0) and then into (1, 0) again, once from memory and once after eviction, has none;
+       - "WRECK-T28: a wrecked car drives on in the same square and the drive still earns nothing": after the player's car is wrecked in an encounter, "Wrecked" and "Drive on" show, and no handoff happens while wrecked. Drive on starts a live car in the same square with no bots. The tally counts each bot the player wrecked once. Leaving keeps the progress store's profile unchanged. App passes the picked level, so an encounter started from App reports that difficulty.
+  acceptance:
+    - claim: "invariant:skirmish-unchanged — a match without free drive replays with the pinned WRECK-T26 trace on every level and in training"
+      kind: guard
+      proof: "unit test: WRECK-T26: a match without free drive replays exactly as before"
+    - claim: "invariant:handoff-unchanged — a quiet square hands the car over with no jump and holds it at a square that is not ready"
+      kind: guard
+      proof: "unit test: WRECK-T26: the car crosses into a ready square without a jump and waits at a square that is not ready"
+    - claim: "invariant:one-square-at-a-time — one square request in flight and at most four squares in memory"
+      kind: guard
+      proof: "unit test: WRECK-T26: World Drive loads one square at a time and keeps at most four in memory"
+    - claim: "invariant:drive-earns-nothing — World Drive starts only from its button, its first square has no bots, and leaving it records nothing"
+      kind: guard
+      proof: "unit test: WRECK-T26: World Drive starts only from its button and earns nothing"
+    - claim: "invariant:one-reward-per-skirmish — a finished skirmish is still rewarded once, and again only for a new match"
+      kind: guard
+      proof: "unit test: WRECK-T5: the running app awards a finished match once, and again only for a new match"
+    - claim: "A free drive with encounter omitted or undefined gives identical snapshots and events, so the new option draws nothing when unused"
+      proof: "unit test: WRECK-T28: a free drive without an encounter replays exactly as before"
+    - claim: "An encounter puts up to two seeded, armed bots on road spawns at least 80 m from the entry, at the picked level, and the drive never ends"
+      proof: "unit test: WRECK-T28: an encounter puts armed bots on the streets away from the entry and never ends the drive"
+    - claim: "Each square entered by a handoff meets its encounter once per drive, and the first square stays calm"
+      proof: "unit test: WRECK-T28: each square meets its encounter once per drive and the first square stays calm"
+    - claim: "A wrecked car drives on in the same square with no bots, the tally counts the player's wrecks, and the drive earns nothing"
+      proof: "unit test: WRECK-T28: a wrecked car drives on in the same square and the drive still earns nothing"
+    - claim: "The running drive asks for an encounter when it enters a new square (option at the call site)"
+      proof: "grep: encounter: { bots: ENCOUNTER_BOTS } in src/game/WorldDrive.tsx"
+    - claim: "App hands the picked level to the World Drive surface"
+      proof: "grep: loadCity={requestDriveCity} difficulty={flow.difficulty} in src/App.tsx"
+  falsifier: |
+    Each of these should fail a test:
+    - Draw a bot vehicle kind from the rng when `encounter` is omitted: the replays-exactly test fails.
+    - Spawn encounter bots on the player's own spawn or within 80 m of the entry: the encounter test fails.
+    - Run checkEnd in an encounter, so wrecking both bots ends the drive: the never-ends check fails.
+    - Forget the met-square Set, so returning to a square respawns its bots: the once-per-square test fails.
+    - Give the first square an encounter: the WRECK-T26 earns-nothing test and the calm-first-square check fail.
+    - Call awardMatch when a drive with encounters is left, or leave the car dead with no Drive on: the drive-on test fails.
+  note: |
+    Filed by the architect (PLAN expand) as the encounters slice of the reserved WRECK-T8 record in plan/roadmap.md and of roadmap Decided goal 1, after WRECK-T26 merged. Rewards for encounters, longer trips (origin shifts within one sim, a radius past WORLD_DRIVE_RADIUS_CELLS) and a worker for chunk builds stay later work. WRECK-T8 is kept, not deleted.
