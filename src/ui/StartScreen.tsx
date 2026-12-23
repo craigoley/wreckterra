@@ -2,7 +2,7 @@
  * Start screen: the first thing the player sees. Pick a real place on a world map (or from the
  * suggestions, favourites, recent places, or a name search), choose a car, and start a run.
  *
- * INVARIANT menus-start-play: starting a run requires an explicit Play, retry, Training, Restart or World Drive action.
+ * INVARIANT menus-start-play: starting a run requires an explicit Play, retry, Training, Restart, World Drive or Continue World Drive action.
  * Picking a place only changes the selection.
  *
  * `useStartFlow` owns the flow (start -> loading -> playing, or refused) so `App` can drive it; the
@@ -12,7 +12,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { VehicleScene, VEHICLES, type Vehicle } from "../game/VehicleScene";
 import type { LatLon } from "../maps/city-cache";
 import type { CityData } from "../maps/city-compiler";
-import { LIVE_HALF_SIZE_M, OPENMAPTILES_ATTRIBUTION, type LiveCityFailureKind, type LiveCityOutcome } from "../maps/tile-city";
+import { LIVE_HALF_SIZE_M, OPENMAPTILES_ATTRIBUTION, liveCityPointProblem, type LiveCityFailureKind, type LiveCityOutcome } from "../maps/tile-city";
 import { DEFAULT_MENU_DIFFICULTY, DIFFICULTIES, isDifficulty, type Difficulty } from "../sim/difficulty";
 import type { Place, PlaceSearch } from "./place-search";
 
@@ -29,6 +29,7 @@ export const SUGGESTED_PLACES: readonly Place[] = [
 export const MIDTOWN_OFFER = "Midtown";
 export const RECENT_KEY = "wreckterra.recent-places.v1";
 export const MAX_RECENT = 5;
+export const WORLD_DRIVE_CHECKPOINT_KEY = "wreckterra.world-drive-checkpoint.v1";
 const FAVOURITE_KEY = "wreckterra.favourite-places.v1";
 const MAX_FAVOURITES = 12;
 export const MAP_STYLE_URL = "https://tiles.openfreemap.org/styles/liberty";
@@ -36,6 +37,7 @@ export const MAP_STYLE_URL = "https://tiles.openfreemap.org/styles/liberty";
 export const DIFFICULTY_KEY = "wreckterra.difficulty.v1";
 
 type PlaceStorage = Pick<Storage, "getItem" | "setItem">;
+type StartStorage = PlaceStorage & Pick<Storage, "removeItem">;
 
 /** The saved difficulty. A missing, unknown or unreadable value is Easy. */
 export function readDifficulty(storage: PlaceStorage | null): Difficulty {
@@ -51,6 +53,18 @@ function isPlace(value: unknown): value is Place {
   if (typeof value !== "object" || value === null) return false;
   const v = value as Record<string, unknown>;
   return typeof v.name === "string" && typeof v.lat === "number" && typeof v.lon === "number" && Number.isFinite(v.lat) && Number.isFinite(v.lon);
+}
+
+export function readDriveCheckpoint(storage: Pick<Storage, "getItem"> | null): Place | null {
+  try {
+    const saved: unknown = JSON.parse(storage?.getItem(WORLD_DRIVE_CHECKPOINT_KEY) ?? "null");
+    if (!isPlace(saved) || liveCityPointProblem(saved)) return null;
+    const { name, lat, lon } = saved;
+    return { name, lat, lon };
+  } catch (error) {
+    // Malformed JSON and blocked storage both leave the start screen without a checkpoint.
+    return null;
+  }
 }
 
 function readPlaces(storage: PlaceStorage | null, key: string, limit: number): Place[] {
@@ -109,14 +123,16 @@ export interface StartFlowDeps {
   pinned: CityData | null;
   /** Loads a tour city's own pinned copy; null for a place that has none, which is offered Midtown. */
   pinnedCopy?(place: Place): (() => Promise<CityData>) | null;
-  storage?: PlaceStorage | null;
+  storage?: StartStorage | null;
 }
+
+type StartMode = "match" | "drive" | "continue";
 
 export type FlowPhase =
   | { name: "start" }
   | { name: "loading"; place: Place; message: string }
   /** `offer` names the pinned city the screen may play instead, or is null when there is none. */
-  | { name: "refused"; place: Place; kind: LiveCityFailureKind; reason: string; offer: string | null; drive: boolean }
+  | { name: "refused"; place: Place; kind: LiveCityFailureKind; reason: string; offer: string | null; mode: StartMode }
   | { name: "playing"; place: Place; city: CityData; live: boolean; training: boolean; drive: boolean };
 
 export interface PickedPlace { place: Place; /** True when the map should fly to it (a list or search pick, not a tap on the map). */ fly: boolean }
@@ -127,6 +143,7 @@ export interface StartFlow {
   mapPicked: PickedPlace;
   recent: Place[];
   favourites: Place[];
+  checkpoint: Place | null;
   /** The bot difficulty the next match runs on; Easy until the player picks another. */
   difficulty: Difficulty;
   /** Choose a difficulty and remember it. Never starts a match. */
@@ -135,11 +152,14 @@ export interface StartFlow {
   pick(place: Place, fly: boolean): void;
   pickFavourite(place: Place): void;
   toggleFavourite(place: Place): void;
-  /** Request a live match from Play or Try again. */
+  /** Request a live match from Play. */
   play(place: Place): void;
   /** Start a World Drive from a live square. */
   drive(place: Place): void;
-  /** Follow the active square so the launch city can be evicted like any other. */
+  continueDrive(): void;
+  forgetDrive(): void;
+  retry(): void;
+  /** Follow the active square for eviction and save the crossing. */
   enterDriveCity(city: CityData): void;
   /** Play the pinned city a refusal offers: the place's own copy, or Midtown when it has none. */
   playPinned(): void;
@@ -149,14 +169,14 @@ export interface StartFlow {
   changePlace(): void;
 }
 
-function defaultStorage(): PlaceStorage | null {
+function defaultStorage(): StartStorage | null {
   try { return typeof localStorage === "undefined" ? null : localStorage; } catch { return null; }
 }
 
 export function useStartFlow(deps: StartFlowDeps): StartFlow {
   const depsRef = useRef(deps);
   depsRef.current = deps;
-  const storage = useRef<PlaceStorage | null | undefined>(undefined);
+  const storage = useRef<StartStorage | null | undefined>(undefined);
   if (storage.current === undefined) storage.current = deps.storage === undefined ? defaultStorage() : deps.storage;
   const token = useRef(0);
   const driveLoad = useRef<AbortController | null>(null);
@@ -169,18 +189,20 @@ export function useStartFlow(deps: StartFlowDeps): StartFlow {
   const [mapPicked, setMapPicked] = useState(picked);
   const [recent, setRecent] = useState<Place[]>(() => readRecentPlaces(storage.current ?? null));
   const [favourites, setFavourites] = useState<Place[]>(() => readPlaces(storage.current ?? null, FAVOURITE_KEY, MAX_FAVOURITES));
+  const [checkpoint, setCheckpoint] = useState(() => readDriveCheckpoint(storage.current ?? null));
   const [difficulty, setDifficultyState] = useState<Difficulty>(() => readDifficulty(storage.current ?? null));
 
-  const refuse = (place: Place, kind: LiveCityFailureKind, reason: string, drive = false) => {
-    if (drive) {
-      setPhase({ name: "refused", place, kind, reason, offer: null, drive });
+  const refuse = (place: Place, kind: LiveCityFailureKind, reason: string, mode: StartMode = "match") => {
+    if (mode !== "match") {
+      setPhase({ name: "refused", place, kind, reason, offer: null, mode });
       return;
     }
     const own = depsRef.current.pinnedCopy?.(place);
-    setPhase({ name: "refused", place, kind, reason, offer: own ? place.name : depsRef.current.pinned ? MIDTOWN_OFFER : null, drive });
+    setPhase({ name: "refused", place, kind, reason, offer: own ? place.name : depsRef.current.pinned ? MIDTOWN_OFFER : null, mode });
   };
 
-  const startLive = (place: Place, drive: boolean) => {
+  const startLive = (place: Place, mode: StartMode) => {
+    const drive = mode !== "match";
     const mine = (token.current += 1);
     const live = () => token.current === mine;
     driveLoad.current?.abort();
@@ -194,22 +216,24 @@ export function useStartFlow(deps: StartFlowDeps): StartFlow {
     loading.then((outcome) => {
       if (!live()) return;
       if (outcome.ok) {
-        setRecent(rememberPlace(storage.current ?? null, place));
+        if (mode !== "continue") setRecent(rememberPlace(storage.current ?? null, place));
         setPhase({ name: "playing", place, city: outcome.city, live: true, training: false, drive });
       } else {
-        refuse(place, outcome.kind ?? "unsupported", outcome.reason, drive);
+        refuse(place, outcome.kind ?? "unsupported", outcome.reason, mode);
       }
     }, (error: unknown) => {
-      if (live()) refuse(place, "retryable", `The city could not be built (${error instanceof Error ? error.message : String(error)}).`, drive);
+      if (live()) refuse(place, "retryable", `The city could not be built (${error instanceof Error ? error.message : String(error)}).`, mode);
     });
   };
 
+  const launchToken = token.current;
   return {
     phase,
     picked,
     mapPicked,
     recent,
     favourites,
+    checkpoint,
     difficulty,
     pinnedAvailable: deps.pinned !== null,
     setDifficulty: (level) => {
@@ -229,10 +253,34 @@ export function useStartFlow(deps: StartFlowDeps): StartFlow {
       setFavourites(next);
       try { storage.current?.setItem(FAVOURITE_KEY, JSON.stringify(next)); } catch { /* session list is already updated */ }
     },
-    play: (place) => startLive(place, false),
-    drive: (place) => startLive(place, true),
-    enterDriveCity: (city) => setPhase((current) =>
-      current.name === "playing" && current.drive ? { ...current, city } : current),
+    play: (place) => startLive(place, "match"),
+    drive: (place) => startLive(place, "drive"),
+    continueDrive: () => {
+      if (checkpoint) startLive(checkpoint, "continue");
+    },
+    forgetDrive: () => {
+      setCheckpoint(null);
+      try {
+        storage.current?.removeItem(WORLD_DRIVE_CHECKPOINT_KEY);
+      } catch (error) {
+        // The session still forgets the checkpoint if the browser denies removal.
+      }
+    },
+    retry: () => {
+      if (phase.name === "refused" && phase.kind === "retryable") startLive(phase.place, phase.mode);
+    },
+    enterDriveCity: (city) => {
+      if (phase.name !== "playing" || !phase.drive || token.current !== launchToken) return;
+      const { lat, lon } = city.origin;
+      const reached = { name: phase.place.name, lat, lon };
+      setPhase({ ...phase, city });
+      setCheckpoint(reached);
+      try {
+        storage.current?.setItem(WORLD_DRIVE_CHECKPOINT_KEY, JSON.stringify(reached));
+      } catch (error) {
+        // The session checkpoint is still available if the browser denies the write.
+      }
+    },
     playPinned: () => {
       if (phase.name !== "refused" || phase.offer === null) return;
       const mine = (token.current += 1);
@@ -443,7 +491,7 @@ export function StartScreen({ flow, search, selected, onSelectVehicle, createMap
   const vehicle: Vehicle = VEHICLES[selected]!;
   const [mode] = useState(controlsMode);
   const [factory] = useState<MapFactory | null>(() => createMap ?? (webglAvailable() ? createMapLibreMap : null));
-  const { phase, picked } = flow;
+  const { phase, picked, checkpoint } = flow;
 
   if (phase.name === "loading") {
     return <section className="start-loading" aria-label="Loading the city">
@@ -458,9 +506,9 @@ export function StartScreen({ flow, search, selected, onSelectVehicle, createMap
       <h2>{retryable ? `Could not load ${phase.place.name}` : `${phase.place.name} cannot be played`}</h2>
       <p role="alert">{phase.reason}</p>
       <div className="start-actions">
-        {retryable && <button type="button" onClick={() => (phase.drive ? flow.drive : flow.play)(phase.place)}>Try again</button>}
+        {retryable && <button type="button" onClick={flow.retry}>Try again</button>}
         <button type="button" onClick={flow.changePlace}>Choose another place</button>
-        {!phase.drive && (phase.offer ? <button type="button" onClick={flow.playPinned}>Play pinned {phase.offer}</button> : <p>The pinned Midtown city could not be read either.</p>)}
+        {phase.mode === "match" && (phase.offer ? <button type="button" onClick={flow.playPinned}>Play pinned {phase.offer}</button> : <p>The pinned Midtown city could not be read either.</p>)}
       </div>
     </section>;
   }
@@ -494,6 +542,11 @@ export function StartScreen({ flow, search, selected, onSelectVehicle, createMap
       <p id="world-drive-note" className="start-drive-note">Drive on past the edge into the real streets around it</p>
       <button type="button" className="train" disabled={!flow.pinnedAvailable} aria-describedby="train-note" onClick={flow.train}>Training</button>
       <p id="train-note" className="train-note">{flow.pinnedAvailable ? "Learn the controls against targets that never shoot back" : "Training needs the pinned Midtown city, which could not be read."}</p>
+      {checkpoint && <>
+        <button type="button" className="start-continue" aria-describedby="continue-drive-note" onClick={() => flow.continueDrive()}>Continue World Drive</button>
+        <p id="continue-drive-note" className="start-continue-note">Back to the last square your drive from {checkpoint.name} reached</p>
+        <button type="button" className="start-forget-drive" onClick={flow.forgetDrive}>Forget last drive</button>
+      </>}
     </div>
   </section>;
 }
