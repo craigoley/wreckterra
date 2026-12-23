@@ -1,0 +1,81 @@
+- id: WRECK-T33
+  title: Keep one 3D view through every World Drive square handoff, so the picture, the camera and the graphics level carry straight on into the next real square
+  repo: wreckterra
+  depends_on:
+    - WRECK-T26
+    - WRECK-T28
+    - WRECK-T29
+  priority: 1
+  type: implement
+  verify: auto
+  principles:
+    tdd: strict
+  budget_usd: 30
+  risk: high
+  band_meaning: span
+  origin: architect
+  files:
+    - src/game/WorldDrive.tsx
+    - src/game/VehicleScene.tsx
+    - src/game/CityScene.tsx
+    - src/game/ChaseCamera.tsx
+    - tests/unit/world-drive-seamless-handoff.test.tsx
+  status: queued
+  attempts: 0
+  rationale: |
+    Research: the roadmap (https://github.com/craigoley/wreckterra/blob/HEAD/plan/roadmap.md) puts "Drive on from one real square into the next" first among the Decided goals: World Drive "loads the next square of the real map before the car reaches it". This task is for that goal, Decided goal 1. It also serves Decided goal 2, whose bar (plan/feel-checklist.md line 7) asks for "a steady frame rate in Safari". The reserved WRECK-T8 record in the same roadmap asks for "GPU uploads bounded" at a seam. A WebKit developer thread (https://developer.apple.com/forums/thread/741327, "Leaking WebGLRenderer when rerendering on iOS") reports that on iOS a re-render that makes a new canvas did not release the previous WebGL context. That is the pattern World Drive uses today.
+    What the player notices: today, every time the car crosses into a new square, the whole 3D view is thrown away and built again. WorldDrive draws `<CityBattle key={scene.key} …>` (src/game/WorldDrive.tsx), and replaceMatch bumps scene.key on every handoff and on Drive on. So CityBattle and CityScene unmount and mount again. That gives a new `<Canvas>`, so the browser makes a new WebGL context (and a throwaway probe context in webglAvailable, src/game/VehicleScene.tsx). The textures are painted again (createCityMaterials), every shader is compiled again, and every mesh is uploaded again. QualityGovernor in src/game/CityScene.tsx skips the first 90 frames because "shaders compile on the first frames". The graphics level a slow phone stepped down to goes back to the starting level and has to step down again. ChaseCamera starts unplaced, so the camera's smoothed heading and roll snap to the car. The player sees the picture blank or stall and the camera jump right at the seam. That is also the moment an encounter's bots arrive (WRECK-T28). After this task the same canvas, materials and graphics level stay for the whole drive. Only the new square's city meshes and cars are swapped in. The camera moves with the car's change of local frame, so the view carries on through the seam with no blank and no jump. Nobody has measured how long the stall lasts on a phone. The PR records a before/after timing of one handoff from a device or a Safari profile as evidence, kept separate from the unit tests.
+    Settled by lookup: is this already filed or decided? -> it is decided but not filed. The notes of WRECK-T32 (plan/tasks.d/WRECK-T32-build-the-next-square-off-the-main-thread.yaml) say "Bounding the GPU upload of a new square's meshes at a handoff ... stay[s] later work", and the reserved WRECK-T8 record in plan/roadmap.md lists "GPU uploads bounded". No shard in plan/tasks.d keeps the 3D view across a handoff. The `key={scene.key}` remount is still in src/game/WorldDrive.tsx. This task re-files only that part of WRECK-T8, cut to the current callers. WRECK-T8 is kept, not deleted.
+    Settled by lookup: which goal comes first, and what is left of it? -> Decided goal 1. Its first slice (WRECK-T26), encounters (WRECK-T28) and longer trips (WRECK-T29) have merged. Continuing a drive (WRECK-T30, PR #150) and the off-thread square build (WRECK-T32, PR #149) are open. The other later items are origin shifts inside one match (bots following the car across a seam), which changes how a crossing plays and is a separate concern, and rewards for encounters, which would reverse WRECK-T26's ruling that "World Drive records nothing" and needs the owner. The upload at the seam is the part that is left, already decided and unfiled.
+    Settled by lookup: does it collide with open work? -> no. WRECK-T30 (PR #150) edits src/ui/StartScreen.tsx and src/styles.css. WRECK-T32 (PR #149) edits src/maps/tile-city.ts, src/App.tsx and two new src/maps files. This task edits only src/game files and its own test, so all three can be built at the same time. It does not depend on either open PR. WRECK-T32 removes the decode freeze before the seam, and this task removes the GPU stall at it. Each helps without the other.
+    Settled by lookup: is a seamless view safe for the simulation and the car? -> yes. The match is already replaced at each handoff, and the car keeps its lat/lon, heading and velocity through carryOver (src/maps/world-cells.ts), which the WRECK-T26 no-jump test checks. Only the local frame moves, by carryOver(position, …) minus position. The view needs that same shift so the camera does not lerp across a whole square. CityScene already keys its fleet on `match` (useMemo) and its meshes on `city` (CityMeshes, whose effect disposes the old square's geometry), and Hub and Pickups read the `match` prop on every frame. So the scene can take a new city and match without remounting. Context loss and "Retry the 3D view" keep their own remount (the Canvas `key={epoch}` and SceneBoundary `key={renderer}`), which this task does not touch.
+    Sizing: risk high, band span. The drive that decides between a handoff and a Drive on (WorldDrive.tsx), the battle wrapper that forwards the shift (VehicleScene.tsx), the scene that keeps its canvas (CityScene.tsx) and the camera that applies the shift (ChaseCamera.tsx) must change together. Otherwise the view stays mounted and the camera swings across 600 m at every seam, or the shift never reaches the camera. No README or docs line describes the seam, so no docs change is needed.
+  design: |
+    INVARIANT handoff-unchanged: a ready square takes the car with no jump in lat/lon, heading or velocity, and a square that is not ready holds the car at the wall (WRECK-T26).
+    INVARIANT one-square-at-a-time: one square request in flight and at most MAX_SQUARES_IN_MEMORY squares in memory (WRECK-T26).
+    INVARIANT encounter-once: each square a handoff enters meets its encounter once per drive, and the first square stays calm (WRECK-T28).
+    INVARIANT render-quality-bounded: render resolution stays bounded on every screen, and the level moves only on sustained frame times (WRECK-T2).
+    INVARIANT context-loss-recovers: a lost graphics context, and "Retry the 3D view" after one, still build a fresh canvas over the same match (WRECK-T2).
+    1. src/game/WorldDrive.tsx: Scene gains `shift: { x: number; z: number } | null`. On a handoff, replaceMatch receives shift = { x: start.x - position.x, z: start.z - position.z }, where start is the carryOver( result it already computes. The first square and driveOn() pass null. The view is drawn as `<CityBattle city={scene.city} match={scene.match} shift={scene.shift} …>` with no `key`, so a handoff or a Drive on never remounts it. scene.key stays as the scene's identity, so a new Scene object with the same shift still counts as a new handoff. Nothing else in the drive changes: loader calls, the memory cap, met squares, encounter seeds and the wreck tally stay as they are.
+    2. src/game/VehicleScene.tsx: CityBattleProps gains an optional `shift?: { x: number; z: number } | null`, forwarded to CityScene. Nothing else changes, and every caller that omits it draws exactly as today.
+    3. src/game/CityScene.tsx: CitySceneProps gains the same optional `shift`. CityScene keeps a `rebase` ref ({ shift: { x, z } | null; cut: boolean }). In a layout effect on `match`, skipped on the first mount, it sets live.current to match.snapshot() and pose.current to the new player car. Then it sets rebase.current to { shift, cut: false } when shift is given, or { shift: null, cut: true } when it is not. The Canvas, its `key={epoch}`, the materials, the sky and the quality `level` state are kept. CityMeshes still rebuilds geometry from the new `city` and disposes the old square's geometry. The scene renders `<ChaseCamera car={pose} maxSpeed={maxSpeed} rebase={rebase} />`.
+    4. src/game/ChaseCamera.tsx: ChaseCamera takes an optional `rebase` ref. At the start of its frame, a pending shift is added to camera.position and to the look point, and the smoothed heading and roll are kept. A pending cut re-places the camera at the shot exactly as on first mount. The ref is then cleared. Without a pending rebase the camera behaves exactly as today. chaseShot, chaseRoll and angleDelta are unchanged.
+    5. tests/unit/world-drive-seamless-handoff.test.tsx, with these exact titles (the acceptance proofs name them):
+       - "WRECK-T33: a World Drive keeps one 3D view across square handoffs and Drive on": using the deferred test loader and straight track of tests/unit/world-drive.test.tsx, with CityBattle mocked by a component that counts its mounts and unmounts in an effect. Drive east through two handoffs. CityBattle mounts once and never unmounts. Its `city` is each new square in turn. Its `shift` equals the carried car's local position minus its position just before the handoff (to within 1e-6), and its `match` is the new one. After a wreck and Drive on, it is still the same mount, with shift null.
+       - "WRECK-T33: a city scene given a new square keeps its canvas, materials and graphics level": with @react-three/fiber stood in as in tests/unit/render-quality.test.ts (a Canvas that counts mounts in an effect and records its dpr) and createCityMaterials counted, render CityScene on a touch screen. Step the level down with sustained slow frames, then rerender with a second city and a new match with a shift. The Canvas has mounted once, createCityMaterials ran once, and the dpr is still the stepped-down one.
+       - "WRECK-T33: the chase camera carries across a handoff and re-places after a cut": with useFrame and useThree stood in and a real PerspectiveCamera, settle ChaseCamera behind a car moving east at speed. Move the pose by (-620, 0) and set a rebase shift of (-620, 0). After one frame, the camera position and its look direction match those of a second camera that followed the same car with no shift and no move, to within 1e-6 after subtracting the shift. Then set a cut with the car at a new spot facing north. After one frame, the camera sits exactly at chaseShot( of that pose.
+  acceptance:
+    - claim: "invariant:handoff-unchanged — a ready square takes the car with no jump, and a square that is not ready holds it at the wall"
+      kind: guard
+      proof: "unit test: WRECK-T26: the car crosses into a ready square without a jump and waits at a square that is not ready"
+    - claim: "invariant:one-square-at-a-time — one square request in flight and at most four squares in memory"
+      kind: guard
+      proof: "unit test: WRECK-T26: World Drive loads one square at a time and keeps at most four in memory"
+    - claim: "invariant:encounter-once — each square entered by a handoff meets its encounter once per drive, and the first square stays calm"
+      kind: guard
+      proof: "unit test: WRECK-T28: each square meets its encounter once per drive and the first square stays calm"
+    - claim: "invariant:render-quality-bounded — render resolution stays bounded and the level moves only on sustained frame times"
+      kind: guard
+      proof: "unit test: WRECK-T2: render resolution stays bounded and quality adapts from sustained frame times"
+    - claim: "invariant:context-loss-recovers — a lost context and Retry the 3D view still rebuild the view over the same match"
+      kind: guard
+      proof: "unit test: WRECK-T2: the running app holds the match through hiding, context loss and a retry"
+    - claim: "A World Drive keeps one mounted 3D view through square handoffs and Drive on, and hands it each new square, match and frame shift"
+      proof: "unit test: WRECK-T33: a World Drive keeps one 3D view across square handoffs and Drive on"
+    - claim: "A city scene given a new square and match keeps its one canvas, its materials and its stepped-down graphics level"
+      proof: "unit test: WRECK-T33: a city scene given a new square keeps its canvas, materials and graphics level"
+    - claim: "The chase camera moves with the frame shift at a handoff with no swing or snap, and re-places itself after a cut"
+      proof: "unit test: WRECK-T33: the chase camera carries across a handoff and re-places after a cut"
+    - claim: "The drive hands the handoff's frame shift to the 3D view (call site, not a bare mention)"
+      proof: "grep: shift={scene.shift} in src/game/WorldDrive.tsx"
+    - claim: "The scene passes the rebase to its chase camera (call site, not a bare mention)"
+      proof: "grep: rebase={rebase} in src/game/CityScene.tsx"
+  falsifier: |
+    Each of these should fail a test:
+    - Keep `key={scene.key}` on CityBattle: the one-mount check fails.
+    - Create the materials inside a memo keyed on `city` or `match`: the materials-once check fails.
+    - Reset the quality level when the match changes: the stepped-down dpr check fails.
+    - Skip the shift in ChaseCamera, or apply it as a cut: the carry-across check fails, because the camera lerps toward a point 620 m away or snaps its heading.
+    - Pass a shift for Drive on: the shift-null check fails.
+  note: |
+    Filed by the architect (PLAN expand) as the seam-upload slice of the reserved WRECK-T8 record in plan/roadmap.md and of roadmap Decided goal 1. It shares no file with WRECK-T30 (PR #150) or WRECK-T32 (PR #149). Origin shifts inside one match (bots following the car across a seam) and rewards for encounters stay later work. Encounter rewards need the owner's ruling, because WRECK-T26 decided that World Drive records nothing. WRECK-T8 is kept, not deleted.
