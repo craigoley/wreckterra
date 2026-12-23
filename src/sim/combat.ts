@@ -80,6 +80,15 @@ export interface CombatOptions {
    * special. Omitted or false is a skirmish, which runs exactly as it always did. Restart keeps it.
    */
   training?: boolean;
+  /** An untimed city drive, optionally continuing from another square. */
+  freeDrive?: { start?: PlayerMotion };
+}
+
+interface PlayerMotion { x: number; z: number; heading: number; vx: number; vz: number }
+
+/** Local motion for handoffs between city squares, outside the snapshot contract. */
+export interface CityMatchAuthority extends CombatAuthority {
+  playerMotion(): PlayerMotion;
 }
 
 interface Rocket extends MissileState {
@@ -192,7 +201,7 @@ function cityPads(city: CityData): PickupPad[] {
   });
 }
 
-function cityPlace(city: CityData): Place {
+function cityPlace(city: CityData, freeDrive: boolean): Place {
   const geometry = createIndexedGeometry(city);
   const { bounds } = city;
   const layout: CombatArenaLayout = {
@@ -204,7 +213,7 @@ function cityPlace(city: CityData): Place {
       return { x: (minX + maxX) / 2, z: (minZ + maxZ) / 2, halfX: (maxX - minX) / 2, halfZ: (maxZ - minZ) / 2 };
     }),
     ramps: [],
-    pads: cityPads(city),
+    pads: freeDrive ? [] : cityPads(city),
   };
   const margin = HIT_OFFSET + CAR_HIT_RADIUS;
   const inside = (x: number, z: number): boolean => x > bounds.minX && x < bounds.maxX && z > bounds.minZ && z < bounds.maxZ;
@@ -214,6 +223,7 @@ function cityPlace(city: CityData): Place {
     spawns(rng, botCount) {
       const pool: Spawn[] = city.spawns.length > 0 ? city.spawns : [{ x: 0, z: 0, heading: 0 }];
       const player = pool[0]!;
+      if (freeDrive) return [player];
       // Bots start on streets near the player, but not on top of them: a fight within seconds, not at once.
       const gap = (s: Spawn): number => Math.hypot(s.x - player.x, s.z - player.z);
       const all = pool.slice(1).sort((a, b) => gap(a) - gap(b));
@@ -237,7 +247,7 @@ function cityPlace(city: CityData): Place {
       car.x = Math.max(bounds.minX + margin, Math.min(bounds.maxX - margin, car.x));
       car.z = Math.max(bounds.minZ + margin, Math.min(bounds.maxZ - margin, car.z));
     },
-    nav: createStreetNav(city, geometry),
+    nav: freeDrive ? undefined : createStreetNav(city, geometry),
     city: { geometry, bounds },
   };
 }
@@ -279,7 +289,7 @@ function validate(raw: unknown): { ok: true; input: InputCommand } | { ok: false
  * React, DOM or timers, so a test, a render loop or a later server tick produce identical results.
  */
 export function createCombatMatch(options: CombatOptions): CombatAuthority {
-  return createMatch(arenaPlace(), options);
+  return createMatch(arenaPlace(), options, undefined);
 }
 
 /**
@@ -287,14 +297,14 @@ export function createCombatMatch(options: CombatOptions): CombatAuthority {
  * road spawns, drive with footprint collision, and buildings block shots, locks and missiles. The
  * weapons, ammo, pickups, five-minute limit and win and loss rules are the arena's, unchanged.
  */
-export function createCityMatch(city: CityData, options: CombatOptions): CombatAuthority {
-  return createMatch(cityPlace(city), options);
+export function createCityMatch(city: CityData, options: CombatOptions): CityMatchAuthority {
+  return createMatch(cityPlace(city, options.freeDrive !== undefined), options, options.freeDrive);
 }
 
-function createMatch(place: Place, options: CombatOptions): CombatAuthority {
+function createMatch(place: Place, options: CombatOptions, freeDrive: CombatOptions["freeDrive"]): CityMatchAuthority {
   const { seed } = options;
   const playerKind = options.playerVehicle ?? "switchback";
-  const botCount = Math.max(0, Math.min(MAX_BOTS, Math.floor(options.bots ?? MAX_BOTS)));
+  const botCount = freeDrive ? 0 : Math.max(0, Math.min(MAX_BOTS, Math.floor(options.bots ?? MAX_BOTS)));
   const layout = place.layout;
   const training = options.training === true;
   // A training run is Easy with a grace that never ends, so the bots' fire gate (`tick >= botGraceTicks`) never opens.
@@ -346,8 +356,16 @@ function createMatch(place: Place, options: CombatOptions): CombatAuthority {
     events = [];
     input = { v: CONTRACT_VERSION, tick: 0, playerId: PLAYER_ID, steer: 0, throttle: 0, brake: false, fire: false, missile: false, special: false };
     // The seed decides which spawn each bot takes and which vehicle it drives.
-    const starts = place.spawns(rng, botCount);
-    cars = [makeCar(PLAYER_ID, playerKind, false, starts[0]!)];
+    const start = freeDrive?.start;
+    const starts = start ? [start] : place.spawns(rng, botCount);
+    const player = makeCar(PLAYER_ID, playerKind, false, starts[0]!);
+    if (start) {
+      player.vx = start.vx;
+      player.vz = start.vz;
+      player.speed = start.vx * Math.sin(start.heading) + start.vz * Math.cos(start.heading);
+      player.offRoad = !place.city!.geometry.onRoad(start.x, start.z);
+    }
+    cars = [player];
     brains = [null];
     for (let i = 0; i < botCount; i += 1) {
       const kind = VEHICLE_KINDS[Math.floor(rng() * VEHICLE_KINDS.length)]!;
@@ -724,7 +742,7 @@ function createMatch(place: Place, options: CombatOptions): CombatAuthority {
     });
     stepMissiles();
     stepPickups();
-    checkEnd();
+    if (!freeDrive) checkEnd();
   }
 
   reset();
@@ -764,8 +782,12 @@ function createMatch(place: Place, options: CombatOptions): CombatAuthority {
         })),
         missiles: missiles.map((m) => ({ id: m.id, ownerId: m.ownerId, x: m.x, z: m.z, heading: m.heading, targetId: m.targetId })),
         pickups: pickups.map((p) => ({ ...p })),
-        match: { status, reason, endedTick, timeLimitTicks: MATCH_TICKS, difficulty, botsAlive: cars.filter((c) => c.bot && c.alive).length },
+        match: { status, reason, endedTick, timeLimitTicks: freeDrive ? 0 : MATCH_TICKS, difficulty, botsAlive: cars.filter((c) => c.bot && c.alive).length },
       };
+    },
+    playerMotion() {
+      const { x, z, heading, vx, vz } = cars[0]!;
+      return { x, z, heading, vx, vz };
     },
     drainEvents() {
       const drained = events;
