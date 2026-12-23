@@ -1,0 +1,76 @@
+- id: WRECK-T29
+  title: Let a World Drive carry on past eight squares from its start by re-anchoring the square grid on the square the car is in, so a trip goes as far as the real map does
+  repo: wreckterra
+  depends_on:
+    - WRECK-T26
+    - WRECK-T28
+  priority: 1
+  type: implement
+  verify: auto
+  principles:
+    tdd: strict
+  budget_usd: 30
+  risk: high
+  band_meaning: span
+  origin: architect
+  files:
+    - src/maps/world-cells.ts
+    - src/game/WorldDrive.tsx
+    - tests/unit/world-drive-longer-trips.test.tsx
+  status: queued
+  attempts: 0
+  rationale: |
+    Research: the roadmap (https://github.com/craigoley/wreckterra/blob/HEAD/plan/roadmap.md) puts "Drive on from one real square into the next" first among the Decided goals: "World Drive starts with one car and no bots ... Then come encounters along the way and longer trips. Missing map data stops the car safely and is never replaced by invented streets." This task is for that goal, Decided goal 1. Its first slice (WRECK-T26) has merged, and its encounters slice is filed as WRECK-T28. Longer trips are the part left with no task.
+    What the player notices: today a drive ends at a wall about eight squares out from where it started. WORLD_DRIVE_RADIUS_CELLS = 8 in src/maps/world-cells.ts, and each step is about 620 m, so that is about 5 km. There the line "This is as far as World Drive reaches from <place>" holds the car, even though the real streets go on. For example, a drive from Times Square cannot reach the Battery, about 7 km south. After this task the car keeps driving into the next real square. It stops only where the real map stops: data that is missing or cannot be built, the polar limit or the antimeridian.
+    Settled by lookup: is this already filed or decided? -> no. WRECK-T26's note says "origin shifts within one sim and a worker for chunk builds stay later work". WRECK-T28's note says "longer trips (origin shifts within one sim, a radius past WORLD_DRIVE_RADIUS_CELLS) ... stay later work". No shard in plan/tasks.d raises the radius or re-anchors the grid, and src/ has no re-anchor code (the only lattice is createCellLattice( in src/maps/world-cells.ts, created once in createDrive in src/game/WorldDrive.tsx). The reserved WRECK-T8 record in plan/roadmap.md stays reserved. This task re-files only its "origin shifts" part, cut to the grid. The match already gets a new local frame for each square, so the simulation needs no change.
+    Settled by lookup: which goal comes first? -> Decided goal 1. Its encounters are filed (WRECK-T28) and its longer trips are not. Goals 2 and 3 have no line known to be missing: bots use pickups (src/sim/bots.ts), hits flash, spark and shake (src/game/CombatEffects.tsx), and mastery, the passport and favourites have merged (WRECK-T5, T20, T22). Goal 4 comes last by its own wording, and Proposed goals 5 and 6 come after every Decided goal.
+    Settled by lookup: why does the radius exist, and can re-anchoring keep what it protects? -> createCellLattice sizes lonStep for the row closest to the equator within the radius ("Budget for the widest row in this drive"). The radius is what keeps every square of one lattice overlapping its neighbours. Each lattice cell centre is already a rounded point (WRECK-T26's lattice test checks roundPoint), so a new lattice created at the active square's centre has that square as its (0, 0). That cell has the same cityCacheKey, offset 0 and eastScale 1, and its own lonStep budget covers the next eight squares. The car's coordinates in the running match do not change, and every lattice keeps the radius that guarantees overlap.
+    Settled by lookup: does a trip with no distance limit break "Public map/geocoding endpoints are not an unbounded runtime backend" (AGENTS.md) or "bounded World Drive streaming" (README.md)? -> no. The bounds the tile source cares about stay the same: one square request in flight, at most MAX_SQUARES_IN_MEMORY squares in memory, at most four z14 tiles per square, and squares from the device cache served without a request. WRECK-T26 quotes OpenFreeMap (https://openfreemap.org/): "there are no limits on the number of map views or requests", with "4 parallel requests" at most for heavier use. Requests still go out one square at a time, at the speed a car drives.
+    Settled by lookup: can the merged WRECK-T26 and WRECK-T28 tests stay unchanged? -> yes. The lattice itself still refuses a cell past WORLD_DRIVE_RADIUS_CELLS with the place's name, which the WRECK-T26 lattice test asserts. Only the drive reacts to that refusal by re-anchoring. The WRECK-T26 drive tests cross at most five squares, so they never reach a re-anchor.
+    Settled by lookup: does a re-anchor respawn an encounter? -> it must not. WRECK-T28 derives an encounter's seed from the cell's (i, j) and keeps a set of met squares. A re-anchor restarts (i, j) at (0, 0). So the met set and the encounter seed must use the square's cityCacheKey, which a re-anchor does not change, and the square the car is in stays met.
+    Sizing: risk high, band span. The grid helper (src/maps/world-cells.ts) and the drive that switches grids (src/game/WorldDrive.tsx) must change together. Otherwise the car could jump at a re-anchor, a neighbour could leave a gap, or an encounter could respawn. No README or docs line misleads a player today. The start-screen line "Drive on past the edge into the real streets around it" stays true.
+  design: |
+    INVARIANT lattice-bounded: createCellLattice( still puts every cell on the rounded-point lattice, still overlaps adjacent cells by at least 2 * OVERLAP_M, and still refuses a cell past WORLD_DRIVE_RADIUS_CELLS (with the place's name), past the polar limit or across the antimeridian (WRECK-T26).
+    INVARIANT handoff-unchanged: inside one lattice, a ready square takes the car with no jump, and a square that is not ready holds the car at the wall (WRECK-T26).
+    INVARIANT one-square-at-a-time: one square request in flight and at most MAX_SQUARES_IN_MEMORY squares in memory, across re-anchors too (WRECK-T26).
+    INVARIANT drive-earns-nothing: World Drive starts only from its own button, and leaving it leaves the progress profile unchanged (WRECK-T26).
+    INVARIANT encounter-once: each square a handoff enters meets its encounter once per drive, and the first square stays calm (WRECK-T28).
+    1. src/maps/world-cells.ts: export reanchorLattice(cell: WorldCell, name?: string). It returns createCellLattice({ ...cell.center, name }) together with that lattice's (0, 0) cell. Because cell.center is already a rounded point, the returned cell has the same center and key as `cell`, offset { x: 0, z: 0, eastScale: 1 }, and its own stepMetres. When the new lattice refuses (0, 0) (polar limit or antimeridian), it returns that refusal unchanged. createCellLattice, neighbourCell, handoffFor, carryOver and every constant are unchanged.
+    2. src/game/WorldDrive.tsx: `lattice` in createDrive becomes reassignable. In stream(), when lattice.neighbourCell( refuses the next cell only because it is past WORLD_DRIVE_RADIUS_CELLS, the drive calls reanchorLattice(active, place.name). Then `lattice` and `active` take the result, and it asks the new lattice for the same direction again, (0 + di, 0 + dj). The test is on the radius alone: |active.i + di| or |active.j + dj| is over WORLD_DRIVE_RADIUS_CELLS. A polar, antimeridian or data refusal still shows its reason and holds the car exactly as today. A re-anchor creates no match, calls no loader, keeps the running match, its rng and the car's position, keeps `built` (keys are cityCacheKeys, so the active square stays in memory) and keeps any pending request. The met-square set and the encounter seed from WRECK-T28 are keyed by the cell's key, not (i, j), so the active square stays met after a re-anchor. The radius line therefore never shows during a drive.
+    3. tests/unit/world-drive-longer-trips.test.tsx, with these exact titles (the acceptance proofs name them):
+       - "WRECK-T29: a re-anchored grid keeps the car's square and overlaps its neighbours": for origins at latitudes 0, 40.758, -33.9 and 69.0, for the cells (WORLD_DRIVE_RADIUS_CELLS, j) and (i, WORLD_DRIVE_RADIUS_CELLS) of the first lattice that it does not refuse, reanchorLattice( returns a cell with the same center and key, offset { x: 0, z: 0, eastScale: 1 }. Every neighbour of the new lattice within one step is a rounded point and overlaps the anchor square by at least 2 * OVERLAP_M on both axes. A re-anchor next to latitude 70 or the antimeridian still refuses the cell beyond with a reason.
+       - "WRECK-T29: a drive carries on past eight squares and stops only where the real map stops": the deferred test loader and straight track used by tests/unit/world-drive.test.tsx (from latitude 0). With full throttle east, the drive enters WORLD_DRIVE_RADIUS_CELLS + 3 squares in order. There is never more than one unresolved loader call, never more than MAX_SQUARES_IN_MEMORY squares in memory, and no loader call for a square still in memory. The text "This is as far as World Drive reaches" never appears. Across the re-anchor handoff, the car's lat/lon stays within 1 m with the same heading and velocity. When the loader then refuses a square as unsupported, the car is held at the wall with that reason, and Leave leaves the progress profile unchanged.
+       - "WRECK-T29: a re-anchor does not respawn the encounter of the square the car is in": with a loader whose squares carry extra road spawns, the square entered at the radius meets its encounter once. Re-anchoring while the car is in it adds no bot, and driving back out of it and in again from memory adds none.
+  acceptance:
+    - claim: "invariant:lattice-bounded — lattice cells are rounded points that overlap, and a cell past the radius, the polar limit or the antimeridian is refused with a reason"
+      kind: guard
+      proof: "unit test: WRECK-T26: neighbour squares sit on the rounded-point lattice and overlap"
+    - claim: "invariant:handoff-unchanged — a ready square takes the car with no jump, and a square that is not ready holds it at the wall"
+      kind: guard
+      proof: "unit test: WRECK-T26: the car crosses into a ready square without a jump and waits at a square that is not ready"
+    - claim: "invariant:one-square-at-a-time — one square request in flight and at most four squares in memory"
+      kind: guard
+      proof: "unit test: WRECK-T26: World Drive loads one square at a time and keeps at most four in memory"
+    - claim: "invariant:drive-earns-nothing — World Drive starts only from its button and leaving it records nothing"
+      kind: guard
+      proof: "unit test: WRECK-T26: World Drive starts only from its button and earns nothing"
+    - claim: "invariant:encounter-once — each square entered by a handoff meets its encounter once per drive, and the first square stays calm"
+      kind: guard
+      proof: "unit test: WRECK-T28: each square meets its encounter once per drive and the first square stays calm"
+    - claim: "A grid re-anchored on the car's square keeps that square's centre and key with a zero offset, and its new neighbours overlap it with no gap"
+      proof: "unit test: WRECK-T29: a re-anchored grid keeps the car's square and overlaps its neighbours"
+    - claim: "A drive enters squares past the eight-square radius without a jump, keeps one request in flight and four squares in memory, and stops only at real-map refusals"
+      proof: "unit test: WRECK-T29: a drive carries on past eight squares and stops only where the real map stops"
+    - claim: "Re-anchoring keeps the active square met, so no encounter respawns there"
+      proof: "unit test: WRECK-T29: a re-anchor does not respawn the encounter of the square the car is in"
+    - claim: "The running drive re-anchors its grid at the radius (call site, not a bare mention)"
+      proof: "grep: reanchorLattice( in src/game/WorldDrive.tsx"
+  falsifier: |
+    Each of these should fail a test:
+    - Raise WORLD_DRIVE_RADIUS_CELLS in place of re-anchoring: the WRECK-T26 lattice test or the overlap check at latitude 69.0 fails.
+    - Re-anchor on the next square in place of the active one, or reset the car to (0, 0): the no-jump check fails.
+    - Re-anchor on a polar or antimeridian refusal: the stops-where-the-map-stops check fails.
+    - Clear `built` on a re-anchor: the no-loader-call-for-a-square-in-memory check fails.
+    - Key the met set by (i, j): the no-respawn test fails.
+  note: |
+    Filed by the architect (PLAN expand) as the longer-trips slice of roadmap Decided goal 1, after WRECK-T26 merged and WRECK-T28 was filed. It depends on WRECK-T28 because both edit src/game/WorldDrive.tsx and this task keys WRECK-T28's met set by cell key. Origin shifts inside one match and a worker for chunk builds stay later work. WRECK-T8 is kept, not deleted.
