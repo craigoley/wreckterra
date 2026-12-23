@@ -6,7 +6,10 @@ import {
   carryOver, createCellLattice, handoffFor, HANDOFF_HYSTERESIS_M, MAX_SQUARES_IN_MEMORY,
   reanchorLattice, WORLD_DRIVE_RADIUS_CELLS, type WorldCell,
 } from "../maps/world-cells";
-import { carriedCondition, createCityMatch, ENCOUNTER_BOTS, PLAYER_ID, type CityMatchAuthority } from "../sim/combat";
+import {
+  carriedCondition, createCityMatch, ENCOUNTER_BOTS, FOLLOW_RADIUS_M, MAX_BOTS, PLAYER_ID,
+  type CityMatchAuthority, type Follower,
+} from "../sim/combat";
 import type { CombatAuthority, CombatSnapshot, CombatVehicleState } from "../sim/contracts";
 import type { Difficulty } from "../sim/difficulty";
 import { pushEvents, startLoop, type EventBus } from "../sim/world";
@@ -48,6 +51,32 @@ function prefetchDirection(position: { x: number; z: number }, stepMetres: { x: 
 function encounterSeed(seed: number, key: string): number {
   for (let i = 0; i < key.length; i += 1) seed = Math.imul(seed, 31) + key.charCodeAt(i);
   return seed >>> 0;
+}
+
+/**
+ * The living bots on the car's tail, nearest first, carried over the same square line as the car.
+ * One whose carried place is outside the next square's bounds stays behind; at most `room` follow.
+ */
+function followersFor(
+  bots: readonly CombatVehicleState[],
+  car: { x: number; z: number },
+  from: WorldCell["offset"],
+  to: WorldCell["offset"],
+  next: CityData,
+  room: number,
+): Follower[] {
+  const { minX, maxX, minZ, maxZ } = next.bounds;
+  return bots
+    .filter((bot) => bot.bot && bot.alive)
+    .map((bot) => ({ bot, gap: Math.hypot(bot.x - car.x, bot.z - car.z) }))
+    .filter(({ gap }) => gap <= FOLLOW_RADIUS_M)
+    .sort((a, b) => a.gap - b.gap)
+    .map(({ bot }) => ({ bot, at: carryOver(bot, from, to) }))
+    .filter(({ at }) => at.x > minX && at.x < maxX && at.z > minZ && at.z < maxZ)
+    .slice(0, Math.max(0, room))
+    .map(({ bot, at }) => ({
+      kind: bot.kind, x: at.x, z: at.z, heading: bot.heading, speed: bot.speed, condition: carriedCondition(bot),
+    }));
 }
 
 function createDrive(
@@ -164,14 +193,22 @@ function createDrive(
       if (crossing?.di === di && crossing.dj === dj && square) {
         const start = carryOver(position, active.offset, next.offset);
         const freeDrive = { start, condition: carriedCondition(player) };
+        const tail = match.snapshot().vehicles;
         let nextMatch: CityMatchAuthority;
         try {
           nextMatch = met.has(next.key)
-            ? createCityMatch(square, { ...options, freeDrive })
+            ? createCityMatch(square, {
+                ...options,
+                freeDrive: { ...freeDrive, followers: followersFor(tail, position, active.offset, next.offset, square, MAX_BOTS) },
+              })
             : createCityMatch(square, {
                 ...options,
                 seed: encounterSeed(options.seed, next.key),
-                freeDrive: { ...freeDrive, encounter: { bots: ENCOUNTER_BOTS } },
+                freeDrive: {
+                  ...freeDrive,
+                  encounter: { bots: ENCOUNTER_BOTS },
+                  followers: followersFor(tail, position, active.offset, next.offset, square, MAX_BOTS - ENCOUNTER_BOTS),
+                },
               });
         } catch (error) {
           built.delete(next.key);
