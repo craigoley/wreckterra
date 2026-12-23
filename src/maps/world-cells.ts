@@ -58,6 +58,12 @@ export function createCellLattice(origin: LatLon & { name?: string }) {
   };
 }
 
+export function reanchorLattice(cell: WorldCell, name?: string) {
+  const lattice = createCellLattice({ ...cell.center, name });
+  const anchor = lattice.neighbourCell(0, 0);
+  return anchor.ok ? { ok: true as const, lattice, cell: anchor } : anchor;
+}
+
 export function handoffFor(position: Position, stepMetres: Position): { di: number; dj: number } | null {
   const di = Math.abs(position.x) > stepMetres.x / 2 + HANDOFF_HYSTERESIS_M ? Math.sign(position.x) : 0;
   const dj = Math.abs(position.z) > stepMetres.z / 2 + HANDOFF_HYSTERESIS_M ? Math.sign(position.z) : 0;
