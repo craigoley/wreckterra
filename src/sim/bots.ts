@@ -255,7 +255,7 @@ function cornerSpeed(angle: number): number {
  * All randomness comes from the seed it was built with, so a seeded match replays exactly. The rules
  * (a difficulty level) set how soon it fires, how true it aims and how often it launches a missile.
  */
-export function createBotBrain(seed: number, rules: BotRules = difficultyRules()): BotBrain {
+export function createBotBrain(seed: number, rules: BotRules = difficultyRules(), { follower = false }: { follower?: boolean } = {}): BotBrain {
   const rng = createRng(seed);
   let weaveUntil = 0;
   let weaveDir = 1;
@@ -394,7 +394,8 @@ export function createBotBrain(seed: number, rules: BotRules = difficultyRules()
       if (command.throttle > 0.2 && Math.abs(self.speed) < 1.5) stuck += 1;
       else stuck = Math.max(0, stuck - 2);
 
-      if (target && tick >= rules.botGraceTicks) {
+      // A follower crossed a square line already in the fight, so a new match gives it no grace.
+      if (target && (follower || tick >= rules.botGraceTicks)) {
         const aim = wrap(Math.atan2(target.x - self.x, target.z - self.z) - self.heading);
         const clear = lineOk(self.x, self.z, target.x, target.z);
         command.fire = distance < GUN_RANGE && Math.abs(aim) < rules.botGunAlignment && clear;
