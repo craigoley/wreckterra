@@ -5,6 +5,8 @@ import { CAMERA } from "../input/tuning";
 
 export interface ChaseTarget { x: number; z: number; heading: number; speed: number }
 export interface ChaseShot { position: [number, number, number]; look: [number, number, number]; fov: number }
+export interface FrameShift { x: number; z: number }
+export interface CameraRebase { shift: FrameShift | null; cut: boolean }
 
 /** Shortest signed turn from one angle to another, in radians. */
 export function angleDelta(from: number, to: number): number {
@@ -44,8 +46,14 @@ export function chaseRoll(car: ChaseTarget, smoothedHeading: number): number {
  * a sharp turn swings the view round instead of snapping it. It reads the car's pose from a ref
  * the driver updates every frame, and runs after the driver so the shot is never a frame late.
  */
-export function ChaseCamera({ car, maxSpeed }: { car: RefObject<ChaseTarget>; maxSpeed: number }) {
+export function ChaseCamera({ car, maxSpeed, rebase }: {
+  car: RefObject<ChaseTarget>;
+  maxSpeed: number;
+  rebase?: RefObject<CameraRebase | null>;
+}) {
   const camera = useThree((s) => s.camera);
+  const perspective = camera as PerspectiveCamera;
+  const initialFov = useRef(perspective.fov);
   const heading = useRef<number | null>(null);
   const placed = useRef(false);
   const look = useRef(new Vector3());
@@ -53,6 +61,24 @@ export function ChaseCamera({ car, maxSpeed }: { car: RefObject<ChaseTarget>; ma
   useFrame((_, delta) => {
     const pose = car.current;
     if (!pose) return;
+    if (rebase?.current) {
+      const { shift, cut } = rebase.current;
+      if (cut) {
+        placed.current = false;
+        heading.current = null;
+        roll.current = 0;
+        if (perspective.isPerspectiveCamera) {
+          perspective.fov = initialFov.current;
+          perspective.updateProjectionMatrix();
+        }
+      } else if (shift && placed.current) {
+        camera.position.x += shift.x;
+        camera.position.z += shift.z;
+        look.current.x += shift.x;
+        look.current.z += shift.z;
+      }
+      rebase.current = null;
+    }
     const dt = Math.min(delta, CAMERA.maxFrameSeconds);
     heading.current = heading.current === null ? pose.heading : heading.current + angleDelta(heading.current, pose.heading) * ease(CAMERA.headingFollow, dt);
     const shot = chaseShot(pose, heading.current, maxSpeed);
@@ -67,7 +93,6 @@ export function ChaseCamera({ car, maxSpeed }: { car: RefObject<ChaseTarget>; ma
     // Lean into the slide: the roll is smoothed too, so a flick of the wheel tilts the view gently.
     roll.current += (chaseRoll(pose, heading.current) - roll.current) * ease(CAMERA.rollFollow, dt);
     camera.rotateZ(roll.current);
-    const perspective = camera as PerspectiveCamera;
     if (perspective.isPerspectiveCamera && Math.abs(perspective.fov - shot.fov) > 0.05) {
       perspective.fov += (shot.fov - perspective.fov) * ease(CAMERA.fovFollow, dt);
       perspective.updateProjectionMatrix();
