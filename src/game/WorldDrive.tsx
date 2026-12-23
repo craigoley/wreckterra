@@ -17,12 +17,15 @@ import type { Place } from "../ui/place-search";
 import type { DriveCityLoader } from "../ui/StartScreen";
 import type { FrameShift } from "./ChaseCamera";
 import type { DrivingControls } from "./input";
+import { DriveHud, driveHudReading } from "./Hud";
 import { RUNNING, type LifecycleState } from "./lifecycle";
 import { cuesFor } from "./sound";
 import { TouchControls } from "./TouchControls";
 import { bindMatchRuntime, CityBattle, type MatchRuntimeHandle, type Vehicle } from "./VehicleScene";
 
 const PREFETCH_M = 120;
+/** How many sim ticks pass between HUD updates, as in a match (src/App.tsx). */
+const HUD_EVERY_TICKS = 4;
 const LOADING = { message: "Loading the next streets…" };
 
 interface WorldDriveProps {
@@ -238,6 +241,23 @@ function createDrive(
   };
 }
 
+/** The drive's HUD, which holds its own snapshot so a HUD update redraws only the HUD and not the 3D view's owner. */
+function DriveHudFeed({ feed }: { feed: { current: ((snapshot: CombatSnapshot) => void) | null } }) {
+  const [snapshot, setSnapshot] = useState<CombatSnapshot | null>(null);
+  useEffect(() => {
+    let shown = "";
+    feed.current = (next) => {
+      // A snapshot that would draw the same HUD is not worth a redraw.
+      const reading = driveHudReading(next);
+      if (reading === shown) return;
+      shown = reading;
+      setSnapshot(next);
+    };
+    return () => { feed.current = null; };
+  }, [feed]);
+  return snapshot && <DriveHud snapshot={snapshot} />;
+}
+
 export default function WorldDrive(props: WorldDriveProps) {
   const { controls, vehicle, muted, onSoundChange, onLeave } = props;
   const stageRef = useRef<HTMLDivElement>(null);
@@ -245,6 +265,7 @@ export default function WorldDrive(props: WorldDriveProps) {
   const driveRef = useRef<ReturnType<typeof createDrive> | null>(null);
   const bus = useRef<EventBus>({ events: [] });
   const [scene, setScene] = useState<Scene | null>(null);
+  const hudFeed = useRef<((snapshot: CombatSnapshot) => void) | null>(null);
   const [page, setPage] = useState<LifecycleState>(RUNNING);
   const [edge, setEdge] = useState<Edge | null>(null);
   const [wrecked, setWrecked] = useState(false);
@@ -253,11 +274,17 @@ export default function WorldDrive(props: WorldDriveProps) {
   const notifyEntered = useEffectEvent((city: CityData) => props.onEnterCity(city));
 
   const startDrive = useEffectEvent(() => {
+    let shownTick = 0;
+    let shownAlive = true;
     let drive: ReturnType<typeof createDrive>;
     try {
       drive = createDrive(props, setEdge, (next, crossed) => {
         bus.current.events.length = 0;
         setScene(next);
+        const entered = next.match.snapshot();
+        shownTick = entered.tick;
+        shownAlive = entered.vehicles[0]?.alive ?? true;
+        hudFeed.current?.(entered);
         if (crossed) notifyEntered(next.city);
       });
     } catch (error) {
@@ -287,6 +314,11 @@ export default function WorldDrive(props: WorldDriveProps) {
         }
         if (credited > 0) setWrecks((count) => count + credited);
         const player = snapshot.vehicles[0]!;
+        if (snapshot.tick - shownTick >= HUD_EVERY_TICKS || snapshot.tick < shownTick || player.alive !== shownAlive) {
+          shownTick = snapshot.tick;
+          shownAlive = player.alive;
+          hudFeed.current?.(snapshot);
+        }
         if (player.alive) drive.stream(player);
       },
     });
@@ -325,6 +357,7 @@ export default function WorldDrive(props: WorldDriveProps) {
     </div>
     {failure && <p role="alert" className="drive-error">{failure}</p>}
     <p className="world-drive-tally" aria-live="polite">Wrecked on this drive: {wrecks}</p>
+    <DriveHudFeed feed={hudFeed} />
     <div ref={stageRef} className="drive-stage world-drive-stage">
       {scene && <CityBattle city={scene.city} match={scene.match} shift={scene.shift} bus={bus} vehicle={vehicle} page={page} onRendererFailed={rendererFailed} onRetry={retryRenderer} />}
       {scene && !wrecked && <TouchControls controls={controls} />}
