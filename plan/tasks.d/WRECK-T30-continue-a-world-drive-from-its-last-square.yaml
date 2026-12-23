@@ -1,0 +1,71 @@
+- id: WRECK-T30
+  title: Continue a World Drive from the last real square it reached, after Leave or a closed tab, with a private on-device checkpoint the player can forget
+  repo: wreckterra
+  depends_on:
+    - WRECK-T26
+    - WRECK-T22
+  priority: 1
+  type: implement
+  verify: auto
+  principles:
+    tdd: strict
+  budget_usd: 30
+  risk: high
+  band_meaning: span
+  origin: architect
+  files:
+    - src/ui/StartScreen.tsx
+    - src/styles.css
+    - tests/unit/world-drive-continue.test.tsx
+  status: queued
+  attempts: 0
+  rationale: |
+    Research: the roadmap (https://github.com/craigoley/wreckterra/blob/HEAD/plan/roadmap.md) puts "Drive on from one real square into the next" first among the Decided goals: "World Drive starts with one car and no bots ... Then come encounters along the way and longer trips. Missing map data stops the car safely". This task is for that goal, Decided goal 1. Its first slice (WRECK-T26) and its encounters (WRECK-T28) have merged, and longer trips are filed as WRECK-T29. A longer trip is only worth taking if it can be kept, and that part has no task yet.
+    What the player notices: today a World Drive lives only in the open tab. Tap Leave, lock the phone long enough for Safari to drop the tab, or close it, and the trip is gone. The next World Drive starts again at the picked place, squares behind where the car was. After this task, once a drive has crossed into a new square, the start screen shows "Continue World Drive" with the line "Back to the last square your drive from <place> reached". One tap starts a new drive on that real square, served from the device's city cache when it is still there. "Forget last drive" removes it.
+    Settled by lookup: is this already filed or decided? -> no. No shard in plan/tasks.d saves or resumes a drive. WRECK-T26, T28 and T29 keep the drive in memory only (src/game/WorldDrive.tsx `createDrive`), and the only "checkpoint" lines in plan/ are the reserved WRECK-T8 record in plan/roadmap.md ("safe cell frontiers and checkpoints", "checkpoint resume ... cannot duplicate progress") and WRECK-T5's rule to "Save before leaving/checkpoint". The roadmap says to re-file WRECK-T8 against current callers, not dispatch it. This task re-files only its checkpoint-resume part, cut to the start screen. WRECK-T8 is kept, not deleted.
+    Settled by lookup: does it duplicate or collide with WRECK-T29? -> no. WRECK-T29 edits src/maps/world-cells.ts, src/game/WorldDrive.tsx and its own test file. This task edits none of them, so both can be built at the same time. The checkpoint is written from flow.enterDriveCity in src/ui/StartScreen.tsx, which WorldDrive already calls on every crossing (`if (crossed) notifyEntered(next.city)`) and which receives the square's CityData.
+    Settled by lookup: does the saved point bring back the same square? -> yes. A live city's origin is roundPoint of its centre (src/maps/tile-city.ts, `origin: { lat: center.lat, lon: center.lon }` after `roundPoint(point)`), and the WRECK-T26 test checks `drawn.current!.city.origin` equals the lattice cell's center. createCellLattice(roundPoint(origin)) therefore makes the saved square the new drive's (0, 0), with the same cityCacheKey, so createCityJobs and the IndexedDB city cache serve it without a tile request when it is still stored.
+    Settled by lookup: can resuming earn or duplicate anything? -> no. WRECK-T26 ruled that World Drive records nothing, and WRECK-T28 keeps a drive's first square calm, so a resumed drive starts with no bots and no reward. The checkpoint is its own localStorage key, outside the progress profile, which the WRECK-T26 earns-nothing test compares.
+    Settled by lookup: is a saved location private? -> it stays on the device, like favourites (WRECK-T22: "favourites stay on the device"). The flow already keeps "saved coordinates out of the network-backed map" (pickFavourite in src/ui/StartScreen.tsx), and this task does the same: Continue never moves the map pin, the picked place or the recent places. The only request it makes is the drive's own square load.
+    Settled by lookup: does the merged "World Drive" button change? -> no. The WRECK-T26 test clicks the button named exactly "World Drive" after Leave and expects the picked place (Chicago at 41.882, -87.628). Continue is a separate button with a different name.
+    Sizing: risk high, band span. The flow and checkpoint (StartScreen.tsx) and the phone layout of the new buttons in the two-column start grid (styles.css .start-buttons) must change together, or the button lands in a broken row on a phone.
+  design: |
+    INVARIANT drive-from-button-earns-nothing: the button named "World Drive" still starts a drive from the picked place and only on a tap, and leaving a drive leaves the progress profile unchanged (WRECK-T26).
+    INVARIANT favourites-private: favourites stay on the device and never start a match (WRECK-T22).
+    INVARIANT only-play-starts: no pick, favourite or start-screen load starts a match without an explicit button tap (WRECK-T15).
+    1. src/ui/StartScreen.tsx: export WORLD_DRIVE_CHECKPOINT_KEY = "wreckterra.world-drive-checkpoint.v1" and readDriveCheckpoint(storage). A checkpoint is { name, lat, lon }: the name of the place the drive started from and the rounded centre (city.origin) of the last square it entered. Anything missing, unreadable, non-finite or failing liveCityPointProblem reads as no checkpoint, and denied storage never throws. StartFlow gains `checkpoint: Place | null`, `continueDrive()` and `forgetDrive()`. enterDriveCity, when the phase is a playing drive, also saves { name: phase.place.name, ...city.origin } (a write failure keeps the session copy). The first square of a drive is never saved, because enterDriveCity runs only on a crossing. continueDrive() starts a drive at the checkpoint through the same startLive path as World Drive, with the same loader, abort and refusal screen, but it does not call rememberPlace and does not change `picked`, `mapPicked` or the map. Its loading and playing phases carry the checkpoint as place, so Try again on a refusal retries that square. forgetDrive() removes the key and clears `checkpoint`. In the start buttons, when a checkpoint exists, a button "Continue World Drive" whose onClick calls flow.continueDrive(), a note "Back to the last square your drive from <name> reached", and a button "Forget last drive".
+    2. src/styles.css: give the Continue button, its note and the Forget button their own rows in .start-buttons, sized for a thumb (at least 2.75rem high) on a phone. No other styles change.
+    3. tests/unit/world-drive-continue.test.tsx, with these four exact titles (the acceptance proofs name them):
+       - "WRECK-T30: a drive that entered a new square can be continued there after Leave and after a reload": render App with a test loader. Start World Drive from "The Loop, Chicago", cross into cell (1, 0) of createCellLattice of that place, and Leave. "Continue World Drive" shows with a note naming The Loop, Chicago. Unmount and render App again (a closed tab) and it still shows. Tapping it calls the loader once, with the (1, 0) cell centre. The drive opens with one car and no bots, and Leave leaves the progress profile unchanged.
+       - "WRECK-T30: continuing never moves the picked place, the map or the recent places": after Continue and Leave, the recent places still hold The Loop, Chicago at 41.8819, -87.6278. The map factory's show() never receives the checkpoint point. The button named "World Drive" still loads the picked place.
+       - "WRECK-T30: no Continue without a crossing or after Forget or a bad save": a drive left in its first square offers no Continue. Forget last drive removes the button and the key. Corrupt JSON, a non-finite point, a polar point and storage whose getItem throws all show no Continue and no error.
+       - "WRECK-T30: a refused checkpoint square shows its reason and Try again": a checkpoint the loader refuses as retryable shows its reason and Try again, which asks for the same square.
+  acceptance:
+    - claim: "invariant:drive-from-button-earns-nothing — the World Drive button still starts from the picked place, and leaving a drive records nothing"
+      kind: guard
+      proof: "unit test: WRECK-T26: World Drive starts only from its button and earns nothing"
+    - claim: "invariant:favourites-private — favourites stay on the device and never start a match"
+      kind: guard
+      proof: "unit test: WRECK-T22: favourites stay on the device and never start a match"
+    - claim: "invariant:only-play-starts — nothing on the start screen starts a match without its button"
+      kind: guard
+      proof: "unit test: WRECK-T15: only the Play button starts a match"
+    - claim: "A drive that entered a new square can be continued from that square after Leave and after the app is opened again, with no bots and no reward"
+      proof: "unit test: WRECK-T30: a drive that entered a new square can be continued there after Leave and after a reload"
+    - claim: "Continuing a drive leaves the picked place, the map and the recent places unchanged"
+      proof: "unit test: WRECK-T30: continuing never moves the picked place, the map or the recent places"
+    - claim: "There is no Continue without a crossing, after Forget or from a bad save"
+      proof: "unit test: WRECK-T30: no Continue without a crossing or after Forget or a bad save"
+    - claim: "A checkpoint square the loader refuses shows its reason with Try again for the same square"
+      proof: "unit test: WRECK-T30: a refused checkpoint square shows its reason and Try again"
+    - claim: "The start screen's Continue button starts the saved drive (call site, not a bare mention)"
+      proof: "grep: flow.continueDrive( in src/ui/StartScreen.tsx"
+  falsifier: |
+    Each of these should fail a test:
+    - Save the checkpoint on the first square too: the no-crossing check fails.
+    - Call rememberPlace for a continued drive: the recent-places check fails.
+    - Save the car's raw position in place of the square's rounded origin: the loader point check fails.
+    - Store the checkpoint inside the progress profile: the WRECK-T26 earns-nothing guard fails.
+    - Let a throwing getItem escape readDriveCheckpoint: the bad-save test fails.
+  note: |
+    Filed by the architect (PLAN expand) as the checkpoint-resume slice of roadmap Decided goal 1, beside WRECK-T29 (longer trips), with which it shares no file. Resuming the car's exact position inside a square, chunk workers and origin shifts inside one match stay later work. WRECK-T8 is kept, not deleted.
