@@ -176,4 +176,16 @@ it("WRECK-T44: a bump shakes the camera only when the player's car is in it", ()
   expect(hard).toBeGreaterThan(0);
   expect(shakeFromEvents(pair("bot-1", PLAYER_ID, 20), PLAYER_ID)).toBe(hard);
   expect(shakeFromEvents(pair("bot-1", "bot-2", 20), PLAYER_ID)).toBe(0);
+
+  // The same in a match: on the tick the player drives into a bot, the match's own events shake the camera.
+  const match = createCityMatch(street(), { seed: 3, training: true });
+  for (let t = 0; t < 400; t += 1) {
+    const events = step(match, 1);
+    const { vehicles } = match.snapshot();
+    const me = find(vehicles, PLAYER_ID);
+    if (!vehicles.some((v) => v.bot && gap(v, me) <= CONTACT + 1e-6)) continue;
+    expect(shakeFromEvents(events, PLAYER_ID)).toBeGreaterThan(0);
+    return;
+  }
+  throw new Error("the player never met a bot");
 });
