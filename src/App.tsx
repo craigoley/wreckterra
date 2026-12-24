@@ -18,11 +18,12 @@ import { findPinnedCity, loadPinnedCity } from "./maps/pinned-cities";
 import { loadLiveCity, type LiveCityOutcome } from "./maps/tile-city";
 import { createProgressStore, saveOnInterruption, type ProgressStore } from "./progress/profile";
 import { awardMatch, newMatchId, type Award } from "./progress/rewards";
-import { createCityMatch, PLAYER_ID } from "./sim/combat";
+import { createCityMatch, MATCH_TICKS, PLAYER_ID } from "./sim/combat";
 import { CONTRACT_VERSION, type CombatAuthority, type CombatSnapshot } from "./sim/contracts";
 import { pushEvents, startLoop, type EventBus } from "./sim/world";
 import { createPlaceSearch, type Place, type PlaceSearch } from "./ui/place-search";
 import { DIFFICULTIES, stepDifficulty, type Difficulty } from "./sim/difficulty";
+import { challengeUrl, compareTimes, formatRaceTime, readChallenge, shareChallenge, type Challenge, type ShareOutcome } from "./ui/challenge";
 import { StartScreen, SUGGESTED_PLACES, useStartFlow, type DriveCityLoader, type MapFactory } from "./ui/StartScreen";
 
 const MATCH_SEED = 20261124;
@@ -82,13 +83,21 @@ function useMatchReward(progress: ProgressStore, snapshot: CombatSnapshot | null
   return training ? null : award;
 }
 
-function CombatSurface({ city, place, vehicle, difficulty, training, controls, progress, muted, onSoundChange, onChangePlace, onRetryDifficulty }: {
+const VERDICT_LABEL = { beaten: "Beaten", "not-beaten": "Not beaten", tied: "Tied" } as const;
+
+function levelLabel(level: Difficulty): string {
+  return DIFFICULTIES.find(({ id }) => id === level)?.label ?? level;
+}
+
+function CombatSurface({ city, place, vehicle, difficulty, training, challenge, controls, progress, muted, onSoundChange, onChangePlace, onRetryDifficulty }: {
   city: CityData;
   place: Place;
   vehicle: Vehicle;
   difficulty: Difficulty;
   /** A training run: targets that never fire, a checklist, and no reward. */
   training: boolean;
+  /** The accepted challenge for exactly this place, car and level; absent when there is none to compare. */
+  challenge?: Challenge;
   controls: DrivingControls;
   progress: ProgressStore;
   muted: boolean;
@@ -109,6 +118,10 @@ function CombatSurface({ city, place, vehicle, difficulty, training, controls, p
   const [failure, setFailure] = useState<string | null>(null);
   const award = useMatchReward(progress, snapshot, vehicle, place, training);
   const [trained, setTrained] = useState<TrainingDone>(NO_TRAINING_DONE);
+  const [shared, setShared] = useState<{ outcome: ShareOutcome; url: string } | null>(null);
+  const status = snapshot?.match.status;
+  // A new play (a restart or a retry) has no link shared yet.
+  useEffect(() => setShared(null), [status]);
 
   useEffect(() => {
     let current: CombatAuthority;
@@ -192,6 +205,15 @@ function CombatSurface({ city, place, vehicle, difficulty, training, controls, p
   const won = result?.status === "won";
   const retryLevel = result && !training && stepDifficulty(result.difficulty, won ? "harder" : "easier");
   const retry = DIFFICULTIES.find(({ id }) => id === retryLevel);
+  const endedTick = won && !training ? result.endedTick : null;
+  const myTicks = endedTick !== null && endedTick >= 1 && endedTick <= MATCH_TICKS ? endedTick : null;
+  const shareLink = () => {
+    if (myTicks === null || !result) return;
+    const time = formatRaceTime(myTicks);
+    const url = challengeUrl(window.location.href, { place, vehicle: vehicle.id, difficulty: result.difficulty, ticks: myTicks });
+    const text = `Beat my ${time} at ${place.name} in ${vehicle.name} on ${levelLabel(result.difficulty)} in Wreckterra.`;
+    void shareChallenge(url, text).then((outcome) => setShared({ outcome, url }));
+  };
   const toggleSound = () => {
     runtimeRef.current?.sound.setMuted(!muted);
     onSoundChange(!muted);
@@ -204,8 +226,16 @@ function CombatSurface({ city, place, vehicle, difficulty, training, controls, p
       <TouchControls controls={controls} />
       {result && <div className="results" role="dialog" aria-label="Match results">
         <p>{training ? (trainingComplete(trained) ? "Training complete" : "Training over") : won ? "Victory" : "Wrecked"}</p>
-        {!training && <p className="results-level">Difficulty: {DIFFICULTIES.find((d) => d.id === result.difficulty)?.label ?? result.difficulty}</p>}
+        {!training && <p className="results-level">Difficulty: {levelLabel(result.difficulty)}</p>}
+        {challenge && !training && <p className="results-challenge">{`Challenge time ${formatRaceTime(challenge.ticks)}`}</p>}
+        {myTicks !== null && <p className="results-challenge">{challenge ? `Your time ${formatRaceTime(myTicks)} · ${VERDICT_LABEL[compareTimes(myTicks, challenge.ticks)]}` : `Your time ${formatRaceTime(myTicks)}`}</p>}
         {award && <RewardSummary store={progress} award={award} />}
+        {myTicks !== null && <div className="results-share">
+          <button type="button" onClick={shareLink}>Challenge a friend</button>
+          <small className="share-hint">The link shows {place.name} on the map.</small>
+          {shared?.outcome === "copied" && <p role="status" className="share-status">Link copied</p>}
+          {shared?.outcome === "manual" && <input type="text" readOnly aria-label="Challenge link" className="share-link" value={shared.url} onFocus={(event) => event.currentTarget.select()} />}
+        </div>}
         <div className="results-actions">
           <button type="button" onClick={() => restartRef.current()}>Restart</button>
           {retry && !training && <button type="button" onClick={() => onRetryDifficulty(retry.id)}>{won ? "Try" : "Retry on"} {retry.label}</button>}
@@ -216,6 +246,13 @@ function CombatSurface({ city, place, vehicle, difficulty, training, controls, p
     </div>
     <p className="drive-hint">Tap the arena to activate sound. On a phone, drag the left side to steer (drag down to reverse) and use the buttons on the right to brake and fire; Auto gas keeps you driving. On a keyboard, WASD or arrows drive, Space fires, Q fires a missile, E uses your special, Shift is the handbrake and R restarts. A gamepad works too.</p>
   </section>;
+}
+
+/** The accepted challenge, only while the match playing is exactly its place, car and level (and not a training run). */
+function sameMatch(challenge: Challenge | null, phase: { name: string; place?: Place; training?: boolean }, vehicle: Vehicle, level: Difficulty): Challenge | undefined {
+  if (!challenge || phase.name !== "playing" || phase.training || !phase.place) return undefined;
+  const same = phase.place.lat === challenge.place.lat && phase.place.lon === challenge.place.lon && vehicle.id === challenge.vehicle && level === challenge.difficulty;
+  return same ? challenge : undefined;
 }
 
 export interface AppProps {
@@ -261,6 +298,19 @@ export default function App({ loadCity = loadLiveCityInBrowser, search, createMa
   const changeSound = (next: boolean) => { setMuted(next); saveSoundMuted(next); };
   useEffect(() => saveOnInterruption(progress), [progress]);
   const leaveMatch = () => { progress.save(); flow.changePlace(); };
+  // A challenge link is read once, on mount. Reading it starts nothing: only Accept does.
+  const [offer] = useState(() => typeof window === "undefined" ? null : readChallenge(window.location.search));
+  const [offerOpen, setOfferOpen] = useState(true);
+  const [accepted, setAccepted] = useState<Challenge | null>(null);
+  const acceptChallenge = (challenge: Challenge) => {
+    setSelected(Math.max(0, VEHICLES.findIndex((item) => item.id === challenge.vehicle)));
+    flow.setDifficulty(challenge.difficulty);
+    flow.pick(challenge.place, true);
+    flow.play(challenge.place);
+    setAccepted(challenge);
+    setOfferOpen(false);
+  };
+  const challengeCar = offer && offer !== "invalid" ? VEHICLES.find((item) => item.id === offer.vehicle) : undefined;
   return <main>
     <header><a className="arcade" href="https://www.oleyarcade.com/">← OleyArcade</a><span className="edition">{phase.name === "playing" ? phase.place.name : "Pick a place"}</span></header>
     {phase.name === "playing"
@@ -271,9 +321,20 @@ export default function App({ loadCity = loadLiveCityInBrowser, search, createMa
             <WorldDrive place={phase.place} city={phase.city} loadCity={requestDriveCity} difficulty={flow.difficulty} vehicle={vehicle} controls={controls}
               muted={muted} onSoundChange={changeSound} onLeave={flow.changePlace} onEnterCity={flow.enterDriveCity} />
           </Suspense>
-        : <CombatSurface city={phase.city} place={phase.place} vehicle={vehicle} difficulty={flow.difficulty} training={phase.training} controls={controls} progress={progress} muted={muted} onSoundChange={changeSound} onChangePlace={leaveMatch} onRetryDifficulty={flow.setDifficulty} />
+        : <CombatSurface city={phase.city} place={phase.place} vehicle={vehicle} difficulty={flow.difficulty} training={phase.training} challenge={sameMatch(accepted, phase, vehicle, flow.difficulty)} controls={controls} progress={progress} muted={muted} onSoundChange={changeSound} onChangePlace={leaveMatch} onRetryDifficulty={flow.setDifficulty} />
       : <>
         <section className="intro" aria-labelledby="title"><p className="eyebrow">The world is your arena</p><h1 id="title">WRECK<span>TERRA</span></h1><p className="lede">Take the scenic route.<br/>Leave a wreck.</p></section>
+        {phase.name === "start" && offerOpen && offer === "invalid" && <section className="challenge" aria-label="Challenge">
+          <p role="alert">This challenge link could not be read.</p>
+          <div className="challenge-actions"><button type="button" onClick={() => setOfferOpen(false)}>Dismiss</button></div>
+        </section>}
+        {phase.name === "start" && offerOpen && offer && offer !== "invalid" && <section className="challenge" aria-label="Challenge">
+          <p>{`Challenge: beat ${formatRaceTime(offer.ticks)} at ${offer.place.name} in ${challengeCar?.name ?? offer.vehicle} on ${levelLabel(offer.difficulty)}`}</p>
+          <div className="challenge-actions">
+            <button type="button" onClick={() => acceptChallenge(offer)}>Accept</button>
+            <button type="button" onClick={() => setOfferOpen(false)}>Not now</button>
+          </div>
+        </section>}
         <StartScreen flow={flow} search={placeSearch} selected={selected} onSelectVehicle={setSelected} createMap={createMap} />
         {phase.name === "start" && <Garage store={progress} />}
         <footer><strong>Every real place is an arena.</strong><p>Pick a spot on the map, choose a car and fight armed bots on its real streets, or take a World Drive through them.</p></footer>
