@@ -353,6 +353,24 @@ describe("WRECK-T40: the Mine button and the HUD", () => {
     render(createElement(DriveHud, { snapshot: drive.snapshot() }));
     expect(screen.getByText("Mine: ready")).toBeTruthy();
   });
+
+  it("the controls help on the start page and under the match says R lays a mine, not a restart", async () => {
+    vi.stubGlobal("WebGL2RenderingContext", class {});
+    const context = vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({ getExtension: () => null } as never);
+    const refuse = async (): Promise<LiveCityOutcome> => ({ ok: false, reason: "offline", fallback: "pinned-midtown", notes: [] });
+    const { container } = render(createElement(App, { loadCity: refuse }));
+    const card = screen.getByRole("region", { name: "Controls" }).textContent;
+    expect(card).toContain("R for a mine");
+    expect(card).not.toMatch(/restart/i);
+    fireEvent.click(screen.getByRole("button", { name: "Play" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Play pinned Midtown" }));
+    await vi.dynamicImportSettled();
+    await screen.findByTestId("city-canvas");
+    const hint = container.querySelector(".drive-hint")?.textContent;
+    expect(hint).toContain("R drops a mine");
+    expect(hint).not.toMatch(/restart/i);
+    context.mockRestore();
+  });
 });
 
 interface CssRule { media: string; selector: string; decls: Record<string, string> }
