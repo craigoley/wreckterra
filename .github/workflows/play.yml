@@ -24,9 +24,10 @@ on:
 
 permissions:
   contents: read
+  actions: read # the plays of main, to compare with
 
 concurrency:
-  group: play-${{ github.ref }}
+  group: play-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -43,6 +44,19 @@ jobs:
       - run: npm ci
       - run: npx playwright install --with-deps chromium
       - run: npm run play
+      # Advice only: says what this play did that the last plays of main did not. It never fails the job.
+      - name: Compare with the last plays of main
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/plays"
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=play-report&per_page=100" --jq '
+            [.artifacts[] | select(.expired | not) | .workflow_run
+              | select(.head_branch == "main" and .head_repository_id == .repository_id) | .id] | .[:10][]' |
+            while read -r run; do gh run download "$run" --name play-report --dir "$RUNNER_TEMP/plays/$run"; done
+          node e2e/play/compare.ts "$RUNNER_TEMP/plays" play-report/report.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         if: ${{ !cancelled() }}
         with:
