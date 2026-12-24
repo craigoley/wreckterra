@@ -510,7 +510,11 @@ export function StartScreen({ flow, search, selected, onSelectVehicle, createMap
   const level = DIFFICULTIES.find(({ id }) => id === flow.difficulty)?.label;
   return <section className="start" aria-label="Start screen">
     <div className="play-bar">
-      <p className="play-choice">{`${picked.place.name} · ${vehicle.name} · ${level}`}</p>
+      <p className="play-choice">
+        <span className="play-place">{picked.place.name}</span>
+        <span className="visually-hidden"> · </span>
+        <span className="play-setup">{`${vehicle.name} · ${level}`}</span>
+      </p>
       <button type="button" className="play" onClick={() => flow.play(picked.place)}>Play</button>
     </div>
     <section className="place-picker" aria-label="Choose a place">

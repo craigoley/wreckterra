@@ -6,7 +6,8 @@ import App from "../../src/App";
 import cityFile from "../../public/maps/midtown/city.json";
 import { createDrivingControls } from "../../src/game/input";
 import { RUNNING } from "../../src/game/lifecycle";
-import { TouchControls } from "../../src/game/TouchControls";
+import { DriveHud } from "../../src/game/Hud";
+import { minesOut, TouchControls } from "../../src/game/TouchControls";
 import WorldDrive from "../../src/game/WorldDrive";
 import { bindMatchRuntime, VEHICLES } from "../../src/game/VehicleScene";
 import { parseCity } from "../../src/maps/midtown";
@@ -51,6 +52,17 @@ async function startMatch() {
   frames(30);
 }
 
+const css = readFileSync("src/styles.css", "utf8");
+/** The declarations a selector has outside any media rule. */
+const plain = (selector: string): string => {
+  const sheet = document.createElement("style");
+  sheet.textContent = css;
+  document.head.append(sheet);
+  const found = [...sheet.sheet!.cssRules].filter((rule) => (rule as CSSStyleRule).selectorText === selector).map((rule) => (rule as CSSStyleRule).style.cssText).join(" ");
+  sheet.remove();
+  return found;
+};
+
 describe("the start screen", () => {
   it("Play is the first control of the start screen and says what it starts", () => {
     render(createElement(App, { createMap: async () => ({ show() {}, destroy() {} }) }));
@@ -62,6 +74,18 @@ describe("the start screen", () => {
     fireEvent.click(screen.getByRole("button", { name: /Rivet/ }));
     fireEvent.click(screen.getByRole("radio", { name: /Hard/ }));
     expect(bar.textContent).toContain("Shibuya, Tokyo · Rivet · Hard");
+  });
+
+  it("a long address is cut short in the play bar, and the car and level never are", () => {
+    render(createElement(App, { createMap: async () => ({ show() {}, destroy() {} }) }));
+    const [place, setup] = [".play-place", ".play-setup"].map((name) => document.querySelector(`.play-choice ${name}`)!);
+    expect(place!.textContent).toBe("Midtown Manhattan, New York");
+    expect(setup!.textContent).toBe("Switchback · Easy");
+    // Each has a line of its own, and only the place's line hides what does not fit.
+    expect(plain(".play-choice")).toMatch(/display: grid/);
+    expect(plain(".play-choice")).not.toMatch(/overflow|max-height/);
+    expect(plain(".play-place")).toMatch(/overflow: hidden; text-overflow: ellipsis; white-space: nowrap/);
+    expect(plain(".play-setup")).not.toMatch(/overflow|nowrap/);
   });
 
   it("the play bar is gone once a match loads", async () => {
@@ -183,17 +207,6 @@ describe("the player's own pause", () => {
 });
 
 describe("the match on the screen", () => {
-  const css = readFileSync("src/styles.css", "utf8");
-  /** The declarations a selector has outside any media rule. */
-  const plain = (selector: string): string => {
-    const sheet = document.createElement("style");
-    sheet.textContent = css;
-    document.head.append(sheet);
-    const found = [...sheet.sheet!.cssRules].filter((rule) => (rule as CSSStyleRule).selectorText === selector).map((rule) => (rule as CSSStyleRule).style.cssText).join(" ");
-    sheet.remove();
-    return found;
-  };
-
   it("a match fills the screen, and Play stays at the bottom of the start screen", () => {
     expect(plain(".drive")).toMatch(/position: fixed; inset: 0/);
     expect(plain(".drive-stage")).toMatch(/position: absolute; inset: 0/);
@@ -207,6 +220,9 @@ describe("the match on the screen", () => {
     expect(credit).toMatch(/z-index: 3/);
     expect(plain(".touch-layer")).toMatch(/z-index: 2/);
     expect(plain(".steer-hint")).toMatch(/bottom: 1\.9rem/);
+    // A World Drive has a second line of credit, up to 1.25rem and a line higher; its steering text stands above both.
+    expect(plain(".world-drive-credit")).toMatch(/bottom: calc\(.*1\.25rem\)/);
+    expect(plain(".world-drive .steer-hint")).toMatch(/bottom: calc\(.*3rem\)/);
   });
 
   it("each weapon button shows its own count or wait", () => {
@@ -225,5 +241,28 @@ describe("the match on the screen", () => {
     expect(button("Missile").className).toContain("action-waiting");
     expect(button("Special").className).not.toContain("action-waiting");
     expect(badge("Mine")).toBe("4");
+  });
+
+  it("the Mine button and the panel say when every mine is still out", () => {
+    const match = createCityMatch(city, { seed: 1, freeDrive: {} });
+    let laid = 0;
+    for (let i = 0; i < 3 * MINE_COOLDOWN_TICKS + 3; i += 1) {
+      match.submitInput({ v: 1, tick: i, playerId: "player-1", steer: 0, throttle: 0, brake: true, mine: true });
+      match.advance(1 / 60);
+      laid += match.drainEvents().filter((event) => event.kind === "mine-laid").length;
+    }
+    const snapshot = match.snapshot();
+    const car = snapshot.vehicles[0]!;
+    // The wait is over, the button is held, and the match still refuses a fourth.
+    expect([laid, minesOut(snapshot), car.mineCooldown]).toEqual([3, 3, 0]);
+    const controls = createDrivingControls({ storage: null, getGamepads: () => [] });
+    const view = render(createElement(TouchControls, { controls, car, mines: 3 }));
+    const button = screen.getByRole("button", { name: "Mine" });
+    expect(button.querySelector(".action-badge")?.textContent).toBe("3/3");
+    expect(button.className).toContain("action-waiting");
+    view.rerender(createElement(TouchControls, { controls, car, mines: 2 }));
+    expect(button.className).not.toContain("action-waiting");
+    render(createElement(DriveHud, { snapshot }));
+    expect(screen.getByText("Mine: 3 out")).toBeTruthy();
   });
 });

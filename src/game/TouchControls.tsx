@@ -1,8 +1,8 @@
 import { memo, useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 import type { TouchButton } from "../input/controls";
 import { CONTROLS } from "../input/tuning";
-import { MINE_COOLDOWN_TICKS, SPECIAL_COOLDOWN_TICKS } from "../sim/combat";
-import { TICK_RATE, type CombatVehicleState } from "../sim/contracts";
+import { MINE_COOLDOWN_TICKS, MINE_MAX_LIVE, PLAYER_ID, SPECIAL_COOLDOWN_TICKS } from "../sim/combat";
+import { TICK_RATE, type CombatSnapshot, type CombatVehicleState } from "../sim/contracts";
 import type { DrivingControls } from "./input";
 
 /**
@@ -84,6 +84,9 @@ function SteerPad({ controls }: { controls: DrivingControls }) {
   );
 }
 
+/** How many of the player's mines are still on the street. */
+export const minesOut = (snapshot: CombatSnapshot | null): number => snapshot?.mines?.filter((mine) => mine.ownerId === PLAYER_ID).length ?? 0;
+
 /** What a weapon button shows about its weapon: a count or the seconds to wait, and how much of the wait is left (0 to 1). */
 interface Readiness { badge?: string; wait: number }
 
@@ -96,17 +99,18 @@ const WAIT_STEPS = 60;
 const cooling = (ticks: number, full: number): Readiness => (ticks > 0 ? { badge: `${Math.ceil(ticks / TICK_RATE)}`, wait: Math.ceil((ticks / full) * WAIT_STEPS) / WAIT_STEPS } : { wait: 0 });
 
 /** Each weapon's state, read off the player's car, so the thumb's own button says when it is ready. */
-function readiness(car: CombatVehicleState | undefined): Partial<Record<TouchButton, Readiness>> {
+function readiness(car: CombatVehicleState | undefined, mines: number): Partial<Record<TouchButton, Readiness>> {
   if (!car) return {};
   return {
     missile: { badge: `${car.missiles}`, wait: car.missiles === 0 ? 1 : 0 },
     special: cooling(car.specialCooldown, SPECIAL_COOLDOWN_TICKS),
-    mine: cooling(car.mineCooldown ?? 0, MINE_COOLDOWN_TICKS),
+    // Every mine is still on the street: the next one waits until a car drives over one, or it runs out.
+    mine: !car.mineCooldown && mines >= MINE_MAX_LIVE ? { badge: `${mines}/${MINE_MAX_LIVE}`, wait: 1 } : cooling(car.mineCooldown ?? 0, MINE_COOLDOWN_TICKS),
   };
 }
 
 /** The same text means the same buttons: the car changes on every frame, what they show does not. */
-const shown = (car: CombatVehicleState | undefined) => JSON.stringify(readiness(car));
+const shown = ({ car, mines = 0 }: { car?: CombatVehicleState; mines?: number }) => JSON.stringify(readiness(car, mines));
 
 /** A button held down by one or more pointers, each tracked on its own. */
 function HoldButton({ controls, name, label, badge, wait }: { controls: DrivingControls; name: TouchButton | "brake"; label: string; badge?: string; wait?: number }) {
@@ -158,8 +162,8 @@ function AssistToggle({ controls }: { controls: DrivingControls }) {
  * On-screen controls laid over the view: a steering pad on the left and big thumb buttons for the brake
  * and the weapons on the right. Pointers are independent, so one thumb steers while the other fires.
  */
-export const TouchControls = memo(function TouchControls({ controls, car }: { controls: DrivingControls; car?: CombatVehicleState }) {
-  const states = readiness(car);
+export const TouchControls = memo(function TouchControls({ controls, car, mines = 0 }: { controls: DrivingControls; car?: CombatVehicleState; mines?: number }) {
+  const states = readiness(car, mines);
   const weapon = (button: TouchButton, label: string) => (
     <HoldButton controls={controls} name={button} label={label} {...states[button]} />
   );
@@ -176,4 +180,4 @@ export const TouchControls = memo(function TouchControls({ controls, car }: { co
       <AssistToggle controls={controls} />
     </div>
   );
-}, (was, now) => was.controls === now.controls && shown(was.car) === shown(now.car));
+}, (was, now) => was.controls === now.controls && shown(was) === shown(now));

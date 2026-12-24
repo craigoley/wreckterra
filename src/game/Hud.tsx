@@ -1,7 +1,8 @@
 import { memo } from "react";
 import type { CombatSnapshot, CombatVehicleState, SpecialKind } from "../sim/contracts";
-import { PLAYER_ID } from "../sim/combat";
+import { MINE_MAX_LIVE, PLAYER_ID } from "../sim/combat";
 import { TICK_RATE } from "../sim/contracts";
+import { minesOut } from "./TouchControls";
 import { TRAINING_STEPS, type TrainingDone } from "./training";
 
 const SPECIAL_NAMES: Record<SpecialKind, string> = { repair: "Repair kit", shockwave: "Shockwave", afterburner: "Afterburner" };
@@ -121,9 +122,9 @@ const SpecialStat = memo(function SpecialStat({ special, cooldown }: { special: 
   return <span>{SPECIAL_NAMES[special]}: {cooldown === 0 ? "ready" : `${Math.ceil(cooldown / TICK_RATE)}s`}</span>;
 });
 
-/** "Mine: ready" until the car lays one, then the whole seconds until the next is ready. */
-const MineStat = memo(function MineStat({ cooldown }: { cooldown: number | undefined }) {
-  return <span>Mine: {!cooldown ? "ready" : `${Math.ceil(cooldown / TICK_RATE)}s`}</span>;
+/** "Mine: ready" until the car lays one, then the whole seconds until the next is ready, or that every mine is out. */
+const MineStat = memo(function MineStat({ cooldown, mines }: { cooldown: number | undefined; mines: number }) {
+  return <span>Mine: {!cooldown ? (mines >= MINE_MAX_LIVE ? `${mines} out` : "ready") : `${Math.ceil(cooldown / TICK_RATE)}s`}</span>;
 });
 
 const SpeedStat = memo(function SpeedStat({ speed }: { speed: number }) {
@@ -133,14 +134,14 @@ const SpeedStat = memo(function SpeedStat({ speed }: { speed: number }) {
 const isCritical = (player: CombatVehicleState) => player.health / player.maxHealth < 0.3 && player.alive;
 
 /** The car's own state, in the top left corner: health over the weapons. */
-function CarPanel({ player }: { player: CombatVehicleState }) {
+function CarPanel({ player, mines }: { player: CombatVehicleState; mines: number }) {
   return <div className="hud-car">
     <HealthBlock health={player.health} maxHealth={player.maxHealth} />
     <div className="hud-stats">
       <MissilesStat missiles={player.missiles} maxMissiles={player.maxMissiles} />
       <LockStat locked={!!player.lockId} />
       <SpecialStat special={player.special} cooldown={player.specialCooldown} />
-      <MineStat cooldown={player.mineCooldown} />
+      <MineStat cooldown={player.mineCooldown} mines={mines} />
     </div>
   </div>;
 }
@@ -159,7 +160,7 @@ export function DriveHud({ snapshot }: { snapshot: CombatSnapshot }) {
   if (!player) return null;
   return (
     <div className={`hud${isCritical(player) ? " hud-critical" : ""}`}>
-      <CarPanel player={player} />
+      <CarPanel player={player} mines={minesOut(snapshot)} />
       <ScanPanel snapshot={snapshot} player={player} />
     </div>
   );
@@ -183,7 +184,7 @@ export function Hud({ snapshot, onRestart, muted, onToggleSound, onPause, traini
   const bots = snapshot.vehicles.filter((v) => v.bot).length;
   return (
     <div className={`hud${isCritical(player) ? " hud-critical" : ""}`}>
-      <CarPanel player={player} />
+      <CarPanel player={player} mines={minesOut(snapshot)} />
       <div className="hud-match">
         <div className="hud-clock" aria-label="Time left">{clock((match.timeLimitTicks - elapsed) / TICK_RATE)}</div>
         <div className="hud-stats"><span>Bots left {match.botsAlive}/{bots}</span></div>

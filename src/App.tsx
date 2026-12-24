@@ -7,7 +7,7 @@ import type { DrivingControls } from "./game/input";
 import { RUNNING, type GraphicsState, type LifecycleState } from "./game/lifecycle";
 import { usePauseKeys } from "./game/pause";
 import { cuesFor, readSoundMuted, saveSoundMuted } from "./game/sound";
-import { TouchControls } from "./game/TouchControls";
+import { minesOut, TouchControls } from "./game/TouchControls";
 import { bindMatchRuntime, CityBattle, useDriverControls, VEHICLES, type MatchRuntimeHandle, type Vehicle } from "./game/VehicleScene";
 import { toCommand } from "./input/intent";
 import { createIndexedDbStore, type LatLon } from "./maps/city-cache";
@@ -230,7 +230,7 @@ function CombatSurface({ city, place, vehicle, difficulty, training, challenge, 
     <div ref={stageRef} className="drive-stage">
       {match && <Battle city={city} match={match} bus={bus} vehicle={vehicle} page={page} onRendererFailed={rendererFailed} onRetry={retryRenderer} />}
       <div aria-hidden="true" style={{ position: "absolute", inset: 0, zIndex: 1, pointerEvents: "none", boxShadow: hurt ? "inset 0 0 70px 18px rgba(232,60,40,0.55)" : "inset 0 0 0 0 rgba(232,60,40,0)", transition: "box-shadow 120ms ease-out" }} />
-      <TouchControls controls={controls} car={player} />
+      <TouchControls controls={controls} car={player} mines={minesOut(snapshot)} />
       {result && <div className={`results results-${training ? "training" : won ? "won" : "lost"}`} role="dialog" aria-label="Match results">
         <p className="results-title">{training ? (trainingComplete(trained) ? "Training complete" : "Training over") : won ? "Victory" : "Wrecked"}</p>
         {!training && <p className="results-level">Difficulty: {levelLabel(result.difficulty)}</p>}

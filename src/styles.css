@@ -120,7 +120,10 @@
 
 /* The next step always in reach: what Play starts, and Play. */
 .play-bar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 4; display: flex; align-items: center; justify-content: space-between; gap: .75rem; max-width: 960px; margin: 0 auto; padding: .6rem max(1rem, env(safe-area-inset-right)) max(.6rem, env(safe-area-inset-bottom)) max(1rem, env(safe-area-inset-left)); background: #101914; border-top: 1px solid #324534; }
-.play-choice { min-width: 0; max-height: 2.7em; margin: 0; overflow: hidden; font-size: .9rem; font-weight: 600; line-height: 1.35; color: #e9ecdf; }
+/* A long address gives way; the car and the level never do. */
+.play-choice { display: grid; min-width: 0; margin: 0; font-size: .9rem; font-weight: 600; line-height: 1.35; color: #e9ecdf; }
+.play-place { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.play-setup { color: #bcc7b8; }
 
 /* ---------------------------------------------------------------- a match fills the screen, and everything else lies over its edges */
 main:has(.drive) { height: 100vh; height: 100dvh; padding-block: 0; overflow: hidden; }
@@ -131,6 +134,8 @@ main:has(.drive) { height: 100vh; height: 100dvh; padding-block: 0; overflow: hi
 .drive > .drive-error, .drive > [role="status"] { margin: 5rem auto 1rem; max-width: 32rem; background: #131c16; }
 .osm-attribution, .world-drive-credit { position: absolute; z-index: 3; left: var(--edge-left); bottom: var(--edge-bottom); margin: 0; padding: 2px 6px; font-size: 11px; line-height: 1.3; color: #fff; background: rgba(0, 0, 0, .5); border-radius: 3px; }
 .world-drive-credit { bottom: calc(var(--edge-bottom) + 1.25rem); pointer-events: none; }
+/* Two lines of credit here, so the steering text stands above both. */
+.world-drive .steer-hint { bottom: calc(var(--edge-bottom) + 3rem); }
 .drive-hint { position: absolute; z-index: 3; left: 50%; bottom: 5.6rem; width: min(44rem, 80vw); margin: 0; padding: .5rem .9rem; transform: translateX(-50%); text-align: center; font-size: .85rem; line-height: 1.45; color: #e9ecdf; background: rgba(12, 18, 15, .72); pointer-events: none; animation: hint-away .6s 9s forwards; }
 @keyframes hint-away { to { opacity: 0; visibility: hidden; } }
 
@@ -228,7 +233,8 @@ main:has(.drive) { height: 100vh; height: 100dvh; padding-block: 0; overflow: hi
   .osm-attribution { max-width: calc(100vw - 7rem); }
   .steer-hint { display: none; }
   .world-drive-credit { bottom: calc(var(--edge-bottom) + 2.1rem); font-size: 10px; }
-  .play-choice { max-height: 4.1em; font-size: .8rem; }
+  .world-drive .assist { translate: 0 -.4rem; }
+  .play-choice { font-size: .8rem; }
 }
 @media (max-height: 340px) and (orientation: landscape) {
   .radar { width: 3.6rem; height: 3.6rem; }

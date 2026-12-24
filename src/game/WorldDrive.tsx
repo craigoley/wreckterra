@@ -21,7 +21,7 @@ import { RUNNING, type LifecycleState } from "./lifecycle";
 import { DriveHud, PauseButton, PausePanel, SoundSwitch } from "./Hud";
 import { usePauseKeys } from "./pause";
 import { cuesFor } from "./sound";
-import { TouchControls } from "./TouchControls";
+import { minesOut, TouchControls } from "./TouchControls";
 import { bindMatchRuntime, CityBattle, type MatchRuntimeHandle, type Vehicle } from "./VehicleScene";
 
 const PREFETCH_M = 120;
@@ -64,7 +64,8 @@ function LiveDriveHud({ feed }: { feed: HudFeed }) {
 }
 
 function LiveTouchControls({ feed, controls }: { feed: HudFeed; controls: DrivingControls }) {
-  return <TouchControls controls={controls} car={useHudFeed(feed)?.vehicles.find((car) => car.playerId === PLAYER_ID)} />;
+  const snapshot = useHudFeed(feed);
+  return <TouchControls controls={controls} car={snapshot?.vehicles.find((car) => car.playerId === PLAYER_ID)} mines={minesOut(snapshot)} />;
 }
 
 function prefetchDirection(position: { x: number; z: number }, stepMetres: { x: number; z: number }) {
