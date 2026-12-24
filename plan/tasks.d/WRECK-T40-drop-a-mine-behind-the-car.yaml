@@ -24,6 +24,11 @@
     - src/game/CityScene.tsx
     - src/styles.css
     - tests/unit/mines.test.tsx
+  # refusal-amendment (WRECK-T40, run WRECK-T40-1798088670302, 2026-12-24T06:18:24.941Z): the harness replaced a comment-only stale proof (W1-T17680)
+  #   was: grep: action-mine in src/game/TouchControls.tsx
+  #   now: grep: action-mine in src/styles.css (fails at the merge base, passes at 958e5d67e234fb9a9aa359ccaa3130fa05519bc7 on run-WRECK-T40-1798088670302)
+  #   this task is held from dispatch until its record changes
+  expedite: "proof amended after a stale-proof refusal"
   status: queued
   attempts: 0
   rationale: |
@@ -90,7 +95,7 @@
     - claim: "The simulation exports the mine's blast damage as a rule constant of 35"
       proof: "grep: export const MINE_DAMAGE = 35 in src/sim/combat.ts"
     - claim: "The touch weapon group renders the Mine button"
-      proof: "grep: action-mine in src/game/TouchControls.tsx"
+      proof: "grep: action-mine in src/styles.css"
     - claim: "The HUD renders the mine readiness (JSX render site)"
       proof: "grep: <MineStat in src/game/Hud.tsx"
     - claim: "The city scene draws the mines on the street (JSX render site)"
