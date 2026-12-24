@@ -2,7 +2,7 @@ import type { SimEvent } from "../sim/contracts";
 import { clampUnit, IDLE_INTENT, type InputIntent } from "./intent";
 import { CONTROLS } from "./tuning";
 
-export type TouchButton = "fire" | "missile" | "special";
+export type TouchButton = "fire" | "missile" | "special" | "mine";
 
 /** The on-screen controls' side of the adapter: pointer positions in, nothing about the screen out. */
 export interface TouchInput {
@@ -40,9 +40,9 @@ export interface ControlsEnv {
   window?: Window;
 }
 
-type KeyAction = "left" | "right" | "gas" | "reverse" | "brake" | "handbrake" | "fire" | "missile" | "special";
+type KeyAction = "left" | "right" | "gas" | "reverse" | "brake" | "handbrake" | "fire" | "missile" | "special" | "mine";
 
-/** Keyboard bindings: WASD or arrows drive, Space (or J) fires, Q (or K) a missile, E (or L) the special, Shift the handbrake, B the brake. */
+/** Keyboard bindings: WASD or arrows drive, Space (or J) fires, Q (or K) a missile, E (or L) the special, U a mine (R is already the restart key), Shift the handbrake, B the brake. */
 const KEY_ACTIONS: Readonly<Record<string, KeyAction>> = {
   arrowleft: "left", a: "left",
   arrowright: "right", d: "right",
@@ -53,6 +53,7 @@ const KEY_ACTIONS: Readonly<Record<string, KeyAction>> = {
   " ": "fire", j: "fire",
   q: "missile", k: "missile",
   e: "special", l: "special",
+  u: "mine",
 };
 
 /** Steering from a touch drag: nothing inside the deadzone, then a straight ramp to full lock at `maxDragPx`, with no jump at the edge. */
@@ -91,9 +92,9 @@ const isTextField = (target: EventTarget | null): boolean => {
  */
 export function createControls(env: ControlsEnv = {}): Controls {
   const keys = new Set<KeyAction>();
-  const touchButtons: Record<TouchButton, Set<number>> = { fire: new Set(), missile: new Set(), special: new Set() };
-  const padDown = { missile: false, special: false };
-  const latch = { missile: false, special: false };
+  const touchButtons: Record<TouchButton, Set<number>> = { fire: new Set(), missile: new Set(), special: new Set(), mine: new Set() };
+  const padDown = { missile: false, special: false, mine: false };
+  const latch = { missile: false, special: false, mine: false };
   let keyboardSteer = 0;
   let steerId: number | null = null;
   let origin = { x: 0, y: 0 };
@@ -107,15 +108,17 @@ export function createControls(env: ControlsEnv = {}): Controls {
     return null;
   };
 
-  const fireLatch = (shot: "missile" | "special"): void => { latch[shot] = true; };
+  const fireLatch = (shot: "missile" | "special" | "mine"): void => { latch[shot] = true; };
 
   function clear(): void {
     keys.clear();
     for (const held of Object.values(touchButtons)) held.clear();
     padDown.missile = false;
     padDown.special = false;
+    padDown.mine = false;
     latch.missile = false;
     latch.special = false;
+    latch.mine = false;
     keyboardSteer = 0;
     steerId = null;
     drag = { x: 0, y: 0 };
@@ -155,7 +158,7 @@ export function createControls(env: ControlsEnv = {}): Controls {
     if (!action) return false;
     if (!down) { keys.delete(action); return true; }
     // Auto-repeat sends key-down again for a key that is already down; only the first one is a press.
-    if (!keys.has(action) && (action === "missile" || action === "special")) fireLatch(action);
+    if (!keys.has(action) && (action === "missile" || action === "special" || action === "mine")) fireLatch(action);
     keys.add(action);
     return true;
   }
@@ -184,8 +187,12 @@ export function createControls(env: ControlsEnv = {}): Controls {
       const specialDown = isDown(pad?.buttons[2]);
       if (missileDown && !padDown.missile) fireLatch("missile");
       if (specialDown && !padDown.special) fireLatch("special");
+      // D-pad down.
+      const mineDown = isDown(pad?.buttons[13]);
+      if (mineDown && !padDown.mine) fireLatch("mine");
       padDown.missile = missileDown;
       padDown.special = specialDown;
+      padDown.mine = mineDown;
 
       const touchSteer = steerId === null ? 0 : dragToSteer(drag.x);
       const touchThrottle = !touchDriving ? 0 : steerId === null ? 1 : dragToThrottle(drag.y);
@@ -200,11 +207,13 @@ export function createControls(env: ControlsEnv = {}): Controls {
         fire: keys.has("fire") || padFire || touchButtons.fire.size > 0,
         missile: latch.missile,
         special: latch.special,
+        mine: latch.mine,
       };
     },
     consume() {
       latch.missile = false;
       latch.special = false;
+      latch.mine = false;
     },
     clear,
     key,
