@@ -1,0 +1,123 @@
+- id: WRECK-T43
+  title: Make one of the four bots in a city match a Rammer with no guns, which charges down the street and smashes into the player, so standing in a straight line has a new danger
+  repo: wreckterra
+  depends_on:
+    - WRECK-T12
+    - WRECK-T24
+    - WRECK-T36
+    - WRECK-T40
+  priority: 1
+  type: implement
+  verify: auto
+  principles:
+    tdd: strict
+  budget_usd: 30
+  risk: high
+  band_meaning: span
+  origin: architect
+  files:
+    - src/sim/contracts.ts
+    - src/sim/combat.ts
+    - src/sim/bots.ts
+    - src/game/CityScene.tsx
+    - src/game/Hud.tsx
+    - src/styles.css
+    - README.md
+    - tests/unit/rammer.test.tsx
+    - tests/unit/world-drive.test.tsx
+  status: queued
+  attempts: 0
+  rationale: |
+    Research: the roadmap (https://github.com/craigoley/wreckterra/blob/HEAD/plan/roadmap.md) lists Proposed goal 6, "More to fight. A new original enemy or weapon that changes how a match is played, one at a time." This task is for Proposed goal 6. The weapon slice (the mine, WRECK-T40, merged, with WRECK-T42 merged and WRECK-T41 in PR #171) is done, so the next item is a new enemy. Decided goal 2 makes plan/feel-checklist.md (https://github.com/craigoley/wreckterra/blob/HEAD/plan/feel-checklist.md) the bar. Its line 4 is "Danger is real". Its line 3 is that every hit gives feedback.
+    What the player notices: today all four bots in a city match fight the same way. They chase, weave within 24 m and shoot the gun and missiles (src/sim/bots.ts). The only thing that changes between bots is which of the three cars they drive. Touching another car only pushes both apart and does no damage (`separate()` in src/sim/combat.ts). After this task, one of the four bots in a city match is the Rammer. It drives a heavy rivet body with a wide yellow and black ram bar on the front. It has no gun and fires no missiles. Once the grace period is over, when it has a clear straight run at a car it fires its afterburner and charges. A hit at speed does real damage, scaled by the level like any bot's damage, and stops the car that was hit. While it charges at the player, the HUD shows "Rammer charging!", and the radar shows it with its own marker. The player has to turn off the line, shoot it down as it comes, or drop a mine in front of it. Parking in a long straight street is no longer safe. The Rammer counts toward "Bots left" and must be wrecked to win, like any bot. Training's target cars and World Drive's encounters stay as they are.
+    Settled by lookup: is this already filed or decided? -> not filed. No shard in plan/tasks.d mentions a rammer or a new enemy. WRECK-T40's note lists "a new enemy" and "bots that lay or avoid mines" as later goal-6 tasks, and says a bot change "needs its own task and a deliberate re-pin". There is no kind or role field on a bot today. Bots differ only by `bot: true`, their vehicle `kind` and the follower flag (src/sim/combat.ts, src/sim/bots.ts).
+    Settled by lookup: which goal comes first? -> Proposed goal 6, as settled in WRECK-T40's rationale: Decided goals 1 to 3 are merged or held on the owner, goal 4 needs the owner, and Proposed goal 5 merged as WRECK-T39. "One at a time": the mine was the weapon, and this is the enemy. Bots laying mines stays a later task.
+    Settled by lookup: which pinned traces change? -> only one. "WRECK-T26: a match without free drive replays exactly as before" in tests/unit/world-drive.test.tsx runs full seeded Midtown matches (seed 26, every level, plus training) to the end and checks them against SHA-256 ce542935…f9f92d7. A Rammer in the level matches changes that hash, so this task re-pins it on purpose. Training gets no Rammer, so training's part of the trace does not change. "WRECK-T24: a match without training replays exactly as before" compares two runs with each other, not with a pinned hash, so it stays green as it is. The free-drive traces (WRECK-T28, WRECK-T35) have no Rammer and must not change, and they are guards here.
+    Settled by lookup: can the Rammer reuse what exists? -> yes. VEHICLE_SPECS in src/sim/arena.ts has rivet (150 health, 15 m/s, already drawn with a front plough in CityScene.tsx). The afterburner special sets `boost = BOOST_TICKS` (90) and raises top speed by 1.6×. `useSpecial()` branches on `car.special`, so a rivet with the afterburner special needs no new special code. Car contact is already found in `separate()`, where the ram damage goes.
+    Settled by lookup: is the name or the idea copied from an existing game? -> no. "Rammer" is a plain English noun. A car with no guns that rams is a generic mechanic, and its look is drawn from this repo's own primitives.
+    Settled by lookup: does it collide with other work? -> it shares src/sim/contracts.ts and src/sim/combat.ts with WRECK-T41 (open PR #171), so the two are built one after the other. It does not depend on WRECK-T41. WRECK-T41 adds a SimEvent kind and an emit in the mine rule. This task adds a WeaponKind and changes `reset()` and `separate()`, so the edits are in different places. A ram hit is a `hit` event, so the merged cue and effect code already plays the hit thud and draws sparks for it, and this task does not touch src/game/sound.ts or src/game/CombatEffects.tsx. README.md says the player will "fight armed bots", which leaves out an enemy with no guns. This task adds the Rammer to that sentence.
+    Sizing (Rule 19): risk high, band_meaning span. These parts have to land together: the rule (contracts.ts, combat.ts), the Rammer's driving (bots.ts), how it looks and the warning (CityScene.tsx, Hud.tsx, styles.css), and the trace re-pin (world-drive.test.tsx). A rule with no driving never rams anyone. A Rammer that looks like the other bots and gives no warning hurts the player with no fair chance to dodge. Without the re-pin, CI goes red.
+  design: |
+    INVARIANT combat-rules: a city match still starts on road spawns with four bots and keeps its gun, missile, special, pickup and end rules (WRECK-T12).
+    INVARIANT match-ends: a city match still ends within five minutes and restarts (WRECK-T12).
+    INVARIANT match-hud: the city match still runs with its HUD (WRECK-T12).
+    INVARIANT bots-on-streets: bots, the Rammer included, still keep to the streets at least ninety percent of the time (WRECK-T13).
+    INVARIANT fast-sim: a five-minute city match still simulates in under two seconds (WRECK-T13).
+    INVARIANT easier-survives: a still player still survives longer on easier levels (WRECK-T18).
+    INVARIANT training-unchanged: training's four target cars still chase and never fire, and training has no Rammer (WRECK-T24).
+    INVARIANT free-drive-unchanged: a free drive with no encounter still replays exactly as before (WRECK-T28).
+    INVARIANT encounters-armed: a World Drive encounter still puts armed bots on the streets and never ends the drive, with no Rammer (WRECK-T28).
+    INVARIANT drive-hud: a World Drive still shows health and missiles with no match clock (WRECK-T36).
+    1. src/sim/contracts.ts: WeaponKind gains "ram". CombatVehicleState gains `role?: "rammer"`, which is set only on the Rammer. Every other car has no `role` key at all. CONTRACT_VERSION, InputCommand and the SimEvent union stay as they are.
+    2. src/sim/combat.ts: export these as `export const` declarations, one per line (for example `export const RAM_DAMAGE = 60;`): RAM_DAMAGE = 60, RAM_MIN_SPEED = 8 (closing speed in m/s), RAM_COOLDOWN_TICKS = 90 and RAM_SLOW = 0.4.
+       In createCityMatch's `reset()`, a match that is not training, not free drive and has MAX_BOTS bots makes its last bot (`bot-${botCount}`) the Rammer. Its vehicle kind is still drawn from the rng as today, so the draws for spawns and for the other bots do not change. Then the Rammer's kind is set to "rivet", its special to "afterburner", its health and maxHealth to rivet's, and `role: "rammer"`. Its brain is `createBotBrain(seed + 7919 * i, rules, { rammer: true })`. createCombatMatch (the arena), training, World Drive encounters and followers never get a Rammer.
+       In `separate()`, for each overlapping pair where one car is a live Rammer: work out the closing speed along the line between the two centres. If it is at least RAM_MIN_SPEED, the Rammer's internal ramCooldown is 0 and the tick is at or past the level's botGraceTicks, then the other car takes RAM_DAMAGE scaled by the level's botDamageScale, the same way a bot's gun and missile damage is scaled. The damage goes through the shared damage path with weapon "ram" and the Rammer as playerId, so it emits one `hit` event, and a `wrecked` event with byId the Rammer if the car is wrecked. The struck car's speed, vx and vz are then multiplied by RAM_SLOW, and the Rammer's ramCooldown becomes RAM_COOLDOWN_TICKS. ramCooldown is an internal Car field that is never put in the snapshot, and it counts down each tick. A Rammer never takes ram damage itself, and two cars that are not Rammers still only push apart.
+    3. src/sim/bots.ts: createBotBrain's options gain `rammer?: boolean`. A Rammer brain never sets `fire` or `missile` and never heads for the ammo pad. It keeps the health-pad, cover and street-following goals and the stuck recovery, and it never weaves. It brakes before sharp corners only when it is not charging. It charges when all of these hold: the tick is at or past botGraceTicks, its special is ready, its target is within `export const RAM_CHARGE_RANGE = 30` m in a clear line, and the target is within 0.35 rad of its heading. Then it sets `special` and full throttle and steers straight at the target. A brain made without `rammer` behaves and draws from its rng exactly as before.
+    4. src/game/CityScene.tsx: CombatCar takes a `rammer` prop. A Rammer gets a wide front ram bar with yellow (#ffc21a) and black stripes in place of rivet's plough, so the player can tell it apart at a distance. Fighter passes `rammer={entry.role === "rammer"}`, and the fleet entry carries `role` from the snapshot. A wrecked Rammer uses the shared Wreck.
+    5. src/game/Hud.tsx: the Radar draws a live Rammer as a yellow diamond with the accessible label "Rammer", and keeps the round marker for other bots. Add `RamWarning`, which reads "Rammer charging!" with `aria-live="assertive"` and class `ram-warning`. It shows while a live Rammer has boost > 0, is within 40 m of the player's car and is heading within 0.5 rad of the bearing to the player. Render `<RamWarning snapshot={snapshot} />` in Hud. DriveHud does not change, because a World Drive has no Rammer. src/styles.css styles .ram-warning to stand out above the stats row in portrait and landscape, without covering the touch controls.
+    6. README.md: the sentence "choose an original car and fight armed bots on its real OpenStreetMap streets" becomes "choose an original car and fight armed bots and a gunless rammer on its real OpenStreetMap streets". Nothing else in README.md changes.
+    7. tests/unit/world-drive.test.tsx: re-pin the hash in "WRECK-T26: a match without free drive replays exactly as before" to the new trace. Put a comment beside it that names WRECK-T43 and says the Rammer changed the level matches and left training's part unchanged. Change nothing else in that file.
+    8. tests/unit/rammer.test.tsx, on the pinned Midtown city, with these exact titles (the acceptance proofs name them):
+       - "WRECK-T43: a city match has one rammer and training and World Drive have none": on every level, a city match's snapshot has exactly one vehicle with `role: "rammer"`. It is the last bot, a rivet with the afterburner special and rivet's health, and every other vehicle has no `role` key. The Rammer leaves the rng draws alone. A training match from the same seed has no Rammer, and it starts every car on the same spawns and gives bots 1 to 3 the same kinds. A training match, a free drive encounter and a createCombatMatch arena match have no Rammer.
+       - "WRECK-T43: a charging rammer that hits a car deals scaled ram damage once per cooldown": put the Rammer and the player on a straight street and drive the Rammer into the player above RAM_MIN_SPEED after the grace period. The player loses RAM_DAMAGE times botDamageScale, rounded as the damage path rounds. One `hit` event with weapon "ram" and the Rammer's playerId is emitted, and the player's speed drops to RAM_SLOW of what it was. A second contact within RAM_COOLDOWN_TICKS does no damage. Contact below RAM_MIN_SPEED, contact before botGraceTicks and contact between two non-Rammer cars do no damage. A ram that wrecks a car emits `wrecked` with byId the Rammer.
+       - "WRECK-T43: a rammer never fires and charges only after the grace period": over a full seeded normal match the Rammer emits no `shot` and no `missile-launched` event. Its first `special` event comes at or after botGraceTicks, and only with the player in range, in a clear line and ahead of it. The same seed replays identically twice.
+       - "WRECK-T43: the rammer looks different, shows on the radar and warns when it charges": the running city match shows a radar marker named "Rammer". "Rammer charging!" appears while a Rammer with boost is heading at the player within 40 m, and it is gone when the Rammer turns away or its boost ends. A Rammer that has been wrecked shows no warning.
+  acceptance:
+    - claim: "invariant:combat-rules — a city match still starts on road spawns with four bots and keeps its combat rules"
+      kind: guard
+      proof: "unit test: WRECK-T12: a city match starts on road spawns and keeps the combat rules"
+    - claim: "invariant:match-ends — a city match still ends within five minutes and restarts"
+      kind: guard
+      proof: "unit test: WRECK-T12: a city match ends within five minutes and restarts"
+    - claim: "invariant:match-hud — the city match still runs with its HUD"
+      kind: guard
+      proof: "unit test: WRECK-T12: the app runs the city match with a HUD"
+    - claim: "invariant:bots-on-streets — bots, the Rammer included, still keep to the streets at least ninety percent of the time"
+      kind: guard
+      proof: "unit test: WRECK-T13: bots keep to the streets at least ninety percent of the time"
+    - claim: "invariant:fast-sim — a five-minute city match still simulates in under two seconds"
+      kind: guard
+      proof: "unit test: WRECK-T13: a five-minute city match simulates in under two seconds"
+    - claim: "invariant:easier-survives — a still player still survives longer on easier levels"
+      kind: guard
+      proof: "unit test: WRECK-T18: a still player survives longer on easier levels"
+    - claim: "invariant:training-unchanged — training's target cars still chase and never fire"
+      kind: guard
+      proof: "unit test: WRECK-T24: training bots chase but never fire"
+    - claim: "invariant:free-drive-unchanged — a free drive with no encounter still replays exactly as before"
+      kind: guard
+      proof: "unit test: WRECK-T28: a free drive without an encounter replays exactly as before"
+    - claim: "invariant:encounters-armed — a World Drive encounter still puts armed bots on the streets and never ends the drive"
+      kind: guard
+      proof: "unit test: WRECK-T28: an encounter puts armed bots on the streets away from the entry and never ends the drive"
+    - claim: "invariant:drive-hud — a World Drive still shows health and missiles with no match clock"
+      kind: guard
+      proof: "unit test: WRECK-T36: World Drive shows health and missiles but no match clock"
+    - claim: "Every level's city match has exactly one Rammer, a rivet with the afterburner, and training, World Drive and the arena have none"
+      proof: "unit test: WRECK-T43: a city match has one rammer and training and World Drive have none"
+    - claim: "A Rammer hitting a car fast enough after the grace period deals level-scaled ram damage once per cooldown and slows the car"
+      proof: "unit test: WRECK-T43: a charging rammer that hits a car deals scaled ram damage once per cooldown"
+    - claim: "The Rammer never fires a gun or missile, and charges only after the grace period with the target in a clear line ahead"
+      proof: "unit test: WRECK-T43: a rammer never fires and charges only after the grace period"
+    - claim: "The Rammer has its own look and radar marker, and the HUD warns while it charges at the player"
+      proof: "unit test: WRECK-T43: the rammer looks different, shows on the radar and warns when it charges"
+    - claim: "The simulation exports the ram damage as a rule constant of 60"
+      proof: "grep: export const RAM_DAMAGE = 60 in src/sim/combat.ts"
+    - claim: "The city match builds the Rammer's brain (the call site, not a bare option)"
+      proof: "grep: rammer: true in src/sim/combat.ts"
+    - claim: "The match HUD renders the charge warning (JSX render site)"
+      proof: "grep: <RamWarning in src/game/Hud.tsx"
+    - claim: "The pinned replay trace is re-pinned on purpose, with a note naming this task"
+      proof: "grep: WRECK-T43 in tests/unit/world-drive.test.tsx"
+    - claim: "The README names the gunless rammer among the enemies"
+      proof: "grep: gunless rammer in README.md"
+  falsifier: |
+    Each of these should fail a test:
+    - Skip the rng draw for the Rammer's vehicle: the other bots' kinds or spawns change, and the one-rammer test fails.
+    - Give training or encounters a Rammer: the one-rammer test fails, and the WRECK-T24 never-fire guard or the WRECK-T28 guards may fail too.
+    - Apply ram damage on any contact, before grace, or with no cooldown: the ram-damage test fails.
+    - Let the Rammer brain keep firing the gun: the never-fires test fails.
+    - Show the warning whenever a Rammer is boosting, whatever its heading: the warning test fails when the Rammer turns away.
+    - Re-pin the hash without a Rammer in the matches, or put a `role` key on every car: the one-rammer test fails.
+  note: |
+    Filed by the architect (PLAN expand) as the first new enemy for roadmap Proposed goal 6, after the mine slice (WRECK-T40 to WRECK-T42). Left for later goal-6 tasks: bots that lay or avoid mines, a Rammer in World Drive encounters, and a ram sound of its own. That sound would go in src/game/sound.ts after WRECK-T41 merges. This task shares src/sim/contracts.ts and src/sim/combat.ts with WRECK-T41 (open PR #171), so the two build one after the other.
