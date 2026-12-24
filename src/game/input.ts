@@ -124,6 +124,7 @@ export function createDrivingControls(env: DrivingEnv = {}): DrivingControls {
         fire: hard.fire || soft.fire,
         missile: hard.missile || soft.missile,
         special: hard.special || soft.special,
+        mine: hard.mine || soft.mine,
       };
       const automatic = assist && hard.throttle === 0 && thumbThrottle > 0 && !intent.brake;
       if (!automatic) { stuck.reset(); return intent; }
