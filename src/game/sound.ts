@@ -49,6 +49,8 @@ export function cuesFor(
   for (const event of events) {
     const { kind } = event;
     if (kind === "spawned" || kind === "pickup-ready" || (kind === "impact" && event.speed < IMPACT_SPEED)) continue;
+    // A bump is two paired impacts. It plays once: for the player's car, or for the first of two bots.
+    if (kind === "impact" && event.otherId !== undefined && (event.otherId === playerId || (event.playerId !== playerId && event.playerId > event.otherId))) continue;
     if (kind === "match-ended") {
       if (event.status !== "running") own.unshift({ kind: event.status, volume: 0.85, pitch: 1 });
       continue;
@@ -61,7 +63,7 @@ export function cuesFor(
     } else if (event.playerId === playerId || (kind === "wrecked" && event.byId === playerId)) {
       own.push({ kind: voice, volume: 0.75, pitch: 1 });
     } else {
-      const origin = "x" in event ? event
+      const origin = "x" in event && event.x !== undefined && event.z !== undefined ? { x: event.x, z: event.z }
         : kind === "pickup" ? scene?.pickups.find((pad) => pad.id === event.padId)
         : scene?.vehicles.find((car) => car.playerId === event.playerId);
       const distance = player && origin ? Math.hypot(player.x - origin.x, player.z - origin.z) : 80;

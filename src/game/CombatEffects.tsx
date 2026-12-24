@@ -19,6 +19,9 @@ export interface Effect {
   big?: boolean;
 }
 
+/** A car-to-car impact at least this hard throws sparks where the cars met. */
+export const BUMP_SPARK_SPEED = 8;
+
 /** Turn simulation events into effects: muzzle flash and tracer per shot, sparks per gun hit, a fireball per missile hit and wreck. */
 export function effectsFromEvents(events: readonly SimEvent[]): Effect[] {
   const out: Effect[] = [];
@@ -30,6 +33,9 @@ export function effectsFromEvents(events: readonly SimEvent[]): Effect[] {
       out.push({ kind: e.weapon === "missile" || e.weapon === "mine" ? "explosion" : "sparks", tick: e.tick, x: e.x, z: e.z });
     } else if (e.kind === "wrecked") {
       out.push({ kind: "explosion", tick: e.tick, x: e.x, z: e.z, big: true });
+    } else if (e.kind === "impact" && e.otherId !== undefined && e.x !== undefined && e.z !== undefined && e.speed >= BUMP_SPARK_SPEED && e.playerId < e.otherId) {
+      // One burst per bump: the pair is two events, and only the first of the two draws.
+      out.push({ kind: "sparks", tick: e.tick, x: e.x, z: e.z });
     }
   }
   return out;

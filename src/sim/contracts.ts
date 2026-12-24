@@ -64,7 +64,8 @@ type Stamp = { v: typeof CONTRACT_VERSION; tick: number };
 
 export type SimEvent =
   | (Stamp & { kind: "spawned"; playerId: string })
-  | (Stamp & { kind: "impact"; playerId: string; speed: number })
+  /** `otherId`, `x` and `z` are set only when the impact is with another car (the contact point is the midpoint of the two centres). */
+  | (Stamp & { kind: "impact"; playerId: string; speed: number; otherId?: string; x?: number; z?: number })
   /** A gun shot from the shooter to where it ended (a target, cover or maximum range). */
   | (Stamp & { kind: "shot"; playerId: string; x: number; z: number; toX: number; toZ: number })
   | (Stamp & { kind: "missile-launched"; playerId: string; targetId: string | null })
