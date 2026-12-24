@@ -1,0 +1,162 @@
+import { expect, test, type Page } from "@playwright/test";
+import { PlayRecorder } from "./recorder";
+
+// Plays whole matches on Easy the way a new player does: starts Midtown, turns toward the nearest car on the
+// radar, drives at it and holds fire until the match ends, then goes again.
+
+const STEP_MS = 60;
+/** A match has a time limit of its own. This only stops a match that never ends. */
+const LONGEST_MATCH_MS = 320_000;
+/** Off the nose by less than this (radians), the car is on its target. */
+const ON_TARGET = 0.12;
+const FULL_LOCK = 0.7;
+/** This long without moving, the car is against a wall and backs out. */
+const STUCK_MS = 1500;
+const BACK_OUT_MS = 1200;
+
+type Drive = (steer: number, gas: 1 | -1) => Promise<void>;
+
+async function keys(page: Page): Promise<Drive> {
+  const held = new Set<string>();
+  await page.keyboard.down("Space");
+  return async (steer, gas) => {
+    const wanted = new Set<string>([gas > 0 ? "ArrowUp" : "ArrowDown"]);
+    if (steer !== 0) wanted.add(steer < 0 ? "ArrowLeft" : "ArrowRight");
+    for (const key of [...held]) if (!wanted.has(key)) { await page.keyboard.up(key); held.delete(key); }
+    for (const key of wanted) if (!held.has(key)) { await page.keyboard.down(key); held.add(key); }
+  };
+}
+
+/** Left thumb on the steering pad, right thumb on Fire. */
+async function thumbs(page: Page): Promise<Drive> {
+  await page.locator(".drive-stage").scrollIntoViewIfNeeded();
+  const pad = (await page.locator(".steer-pad").boundingBox())!;
+  const fire = (await page.locator(".action-fire").boundingBox())!;
+  const client = await page.context().newCDPSession(page);
+  const left = { id: 1, x: pad.x + pad.width / 2, y: pad.y + pad.height / 2 };
+  const right = { id: 2, x: fire.x + fire.width / 2, y: fire.y + fire.height / 2 };
+  const height = page.viewportSize()!.height;
+  for (const [name, thumb] of [["the steering pad", left], ["Fire", right]] as const) {
+    if (thumb.y < 0 || thumb.y > height) throw new Error(`${name} is not on the screen`);
+  }
+  await client.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [left] });
+  await client.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [left, right] });
+  return async (steer, gas) => {
+    const at = { ...left, x: left.x + steer * 84, y: left.y + (gas < 0 ? 90 : 0) };
+    await client.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [at, right] });
+  };
+}
+
+/** What the player reads off the screen: the nearest car on the radar, the speed, and whether the match is over. */
+const look = (page: Page) =>
+  page.evaluate(() => {
+    const stats = [...document.querySelectorAll(".hud-stats > span")].map((stat) => stat.textContent).join("\n");
+    const cars = [...document.querySelectorAll(".radar circle[cx]")].map((car) => ({ x: Number(car.getAttribute("cx")), y: Number(car.getAttribute("cy")) }));
+    cars.sort((a, b) => Math.hypot(a.x, a.y) - Math.hypot(b.x, b.y));
+    return {
+      over: document.querySelector(".results") !== null,
+      speed: Number(/(\d+) km\/h/.exec(stats)?.[1] ?? 0),
+      botsLeft: /Bots left (\d+\/\d+)/.exec(stats)?.[1] ?? "unknown",
+      health: document.querySelector(".hud-value")?.textContent ?? "unknown",
+      nearest: cars[0] ? Math.atan2(cars[0].x, -cars[0].y) : null,
+    };
+  });
+
+async function fight(page: Page, recorder: PlayRecorder, drive: Drive): Promise<{ seconds: number; health: string; botsLeft: string }> {
+  const startedAt = Date.now();
+  let movedAt = startedAt;
+  let backUntil = 0;
+  let botsLeft = "";
+  let pictures = 0;
+  for (;;) {
+    const seen = await look(page);
+    const now = Date.now();
+    const seconds = Math.round((now - startedAt) / 1000);
+    if (seen.botsLeft !== botsLeft) recorder.saw(`bots left: ${seen.botsLeft}, own health: ${seen.health}`);
+    botsLeft = seen.botsLeft;
+    if (seen.over) return { seconds, health: seen.health, botsLeft };
+    if (now - startedAt > LONGEST_MATCH_MS) throw new Error("the match never ended");
+    if (pictures < 2 && seconds >= [5, 20][pictures]!) {
+      pictures++;
+      await recorder.shot(`the match after ${seconds} seconds`);
+    }
+    if (seen.speed > 4) movedAt = now;
+    if (now - movedAt > STUCK_MS) { backUntil = now + BACK_OUT_MS; movedAt = now + BACK_OUT_MS; }
+    const off = seen.nearest ?? 0;
+    const steer = Math.abs(off) < ON_TARGET ? 0 : Math.max(-1, Math.min(1, off / FULL_LOCK));
+    await drive(now < backUntil ? -steer : steer, now < backUntil ? -1 : 1);
+    await page.waitForTimeout(STEP_MS);
+  }
+}
+
+const PHONE = { hasTouch: true, isMobile: true };
+for (const player of [
+  { name: "phone upright, touch", device: { ...PHONE, viewport: { width: 390, height: 844 } }, hands: thumbs },
+  { name: "phone on its side, touch", device: { ...PHONE, viewport: { width: 844, height: 390 } }, hands: thumbs },
+  // A small window, because the scene is drawn in software here and a large one leaves few frames to drive by
+  { name: "computer, keyboard", device: { viewport: { width: 960, height: 640 } }, hands: keys },
+]) {
+  test.describe(player.name, () => {
+    test.use(player.device);
+
+    test("plays a match to the end, and goes again", async ({ page }) => {
+      const recorder = await PlayRecorder.start(page, player.name);
+      // Map tiles and place names come from free public servers, which are not there for a machine to play on.
+      // Without them the game offers Midtown, which is in the build.
+      await page.route((url) => url.hostname !== "127.0.0.1", (route) => route.abort("blockedbyclient"));
+      const facts: Record<string, string | number | boolean> = { "the map servers": "kept out by this player, so an empty map is no fault" };
+      let outcome = "could not start a match";
+      let finished = false;
+      try {
+        await page.goto("/");
+        const play = page.locator("button.play");
+        await play.waitFor();
+        await page.waitForTimeout(1500);
+        await recorder.shot("the start screen");
+        facts["Play is in view without scrolling"] = await play.evaluate((button) => button.getBoundingClientRect().bottom <= window.innerHeight);
+        facts["pixels the start screen is wider than the window"] = (await page.evaluate(() => document.documentElement.scrollWidth)) - page.viewportSize()!.width;
+        await play.click();
+        const stage = page.locator(".drive-stage");
+        const pinned = page.getByRole("button", { name: /^Play pinned/ });
+        await stage.or(pinned).first().waitFor({ timeout: 60_000 });
+        if (await pinned.isVisible()) {
+          await recorder.shot("no map to load");
+          await pinned.click();
+          await stage.waitFor();
+        }
+        recorder.saw("the match began");
+        outcome = "started a match and did not get to its end";
+        await page.waitForTimeout(1000);
+        const box = (await stage.boundingBox())!;
+        const { height } = page.viewportSize()!;
+        facts["share of the arena in view at the start"] = `${Math.round((100 * Math.max(0, Math.min(height, box.y + box.height) - Math.max(0, box.y))) / box.height)}%`;
+        await recorder.shot("the match as it starts");
+
+        const drive = await player.hands(page);
+        const end = await fight(page, recorder, drive);
+        const verdict = (await page.locator(".results > p").first().textContent()) ?? "no result";
+        facts["seconds the match lasted"] = end.seconds;
+        facts["bots left"] = end.botsLeft;
+        facts["own health at the end"] = end.health;
+        await page.waitForTimeout(1000);
+        await recorder.shot("the result");
+
+        await page.locator(".results-actions button", { hasText: "Restart" }).click();
+        await page.locator(".results").waitFor({ state: "detached" });
+        recorder.saw("the next match began");
+        await page.waitForTimeout(1000);
+        await recorder.shot("the next match");
+        outcome = `played a match to the end: ${verdict}`;
+        finished = true;
+      } catch (error) {
+        recorder.saw(`stopped: ${String(error).split("\n")[0]}`);
+        await recorder.shot("where it stopped").catch(() => {});
+      } finally {
+        const session = await recorder.finish({ outcome, finished, facts });
+        // Everything else is written down for the fleet to judge. Only a game that can't be played fails.
+        expect(session.crashes, "uncaught errors").toEqual([]);
+        expect(session.finished, session.outcome).toBe(true);
+      }
+    });
+  });
+}

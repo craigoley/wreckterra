@@ -1,0 +1,51 @@
+name: Play
+
+# Plays whole matches in a real browser, by touch and by keyboard, and keeps what it saw:
+# play-report/report.json and pictures. The fleet can start it at any time and reads the report from the artifact.
+# It is not a required check. It fails only when a match can't be played to the end or the page throws an error.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '15 8 * * 1'
+  push:
+    branches: [main]
+    paths: &game
+      - 'src/**'
+      - 'public/**'
+      - 'index.html'
+      - 'e2e/play/**'
+      - 'package.json'
+      - 'vite.config.ts'
+      - 'playwright.play.config.ts'
+      - '.github/workflows/play.yml'
+  pull_request:
+    branches: [main]
+    paths: *game
+
+permissions:
+  contents: read
+
+concurrency:
+  group: play-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  play:
+    name: Play
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm run play
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: play-report
+          path: play-report/
+          retention-days: 30
