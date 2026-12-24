@@ -60,13 +60,13 @@ it("WRECK-T26: a match without free drive replays exactly as before", () => {
   ];
   const baseline = modes.map(replay);
   expect(modes.map((mode) => replay({ ...mode, freeDrive: undefined }))).toEqual(baseline);
-  const trace = JSON.stringify(baseline, (_key, value) =>
-    typeof value === "number" ? Number(value.toFixed(6)) : value);
-  // Captured from the unmodified simulation at 79a24d6d1a616a898310ca9d756139de2752bc60.
-  // WRECK-T43 re-pinned this on purpose: the Rammer joined the level matches and changed their part of
-  // the trace; training has no Rammer, so training's part is unchanged.
-  // WRECK-T44 re-pinned this on purpose: car-to-car impacts added events to the level and training matches.
-  expect(createHash("sha256").update(trace).digest("hex")).toBe("7f712aaa751903149c6f0f35922fde12d9bdcc2ee1138cb5aadbe77f9e447f24");
+  const traceHash = (runs: typeof baseline) => createHash("sha256").update(JSON.stringify(runs, (_key, value) =>
+    typeof value === "number" ? Number(value.toFixed(6)) : value)).digest("hex");
+  // Normal, Hard and training: captured from the simulation at 4f501a6, with the Rammer (WRECK-T43, level matches
+  // only) and car-to-car impacts (WRECK-T44).
+  expect(traceHash(baseline.slice(1))).toBe("263b797fecc252ec9dba96aea283265b33a83796a1f3a905354dcf0efba871f4");
+  // Easy: pinned again on purpose when its bots began to take turns to shoot.
+  expect(traceHash(baseline.slice(0, 1))).toBe("5c675c0b06f3a915e1d9e2859b6149e7f31b158864391ca2e8b0e8eac1019c37");
 }, 30_000);
 
 function cell(lattice: ReturnType<typeof createCellLattice>, i: number, j: number) {

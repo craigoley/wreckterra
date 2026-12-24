@@ -18,6 +18,7 @@ import type { DriveCityLoader } from "../ui/StartScreen";
 import type { FrameShift } from "./ChaseCamera";
 import type { DrivingControls } from "./input";
 import { RUNNING, type LifecycleState } from "./lifecycle";
+import { followFight, NO_FIGHT, type FightLog } from "./fight";
 import { DriveHud, PauseButton, PausePanel, SoundSwitch } from "./Hud";
 import { usePauseKeys } from "./pause";
 import { cuesFor } from "./sound";
@@ -48,6 +49,7 @@ interface Edge { message: string; retry?: WorldCell }
 /** The snapshot the HUD shows, outside React state so a HUD update re-renders only the HUD, not the 3D view beside it. */
 interface HudFeed {
   snapshot: CombatSnapshot | null;
+  fight: FightLog;
   listeners: Set<() => void>;
 }
 
@@ -60,7 +62,7 @@ function useHudFeed(feed: HudFeed): CombatSnapshot | null {
 
 function LiveDriveHud({ feed }: { feed: HudFeed }) {
   const snapshot = useHudFeed(feed);
-  return snapshot && <DriveHud snapshot={snapshot} />;
+  return snapshot && <DriveHud snapshot={snapshot} fight={feed.fight} />;
 }
 
 function LiveTouchControls({ feed, controls }: { feed: HudFeed; controls: DrivingControls }) {
@@ -277,7 +279,7 @@ export default function WorldDrive(props: WorldDriveProps) {
   const [wrecked, setWrecked] = useState(false);
   const [wrecks, setWrecks] = useState(0);
   const [failure, setFailure] = useState<string | null>(null);
-  const hudFeed = useRef<HudFeed>({ snapshot: null, listeners: new Set() });
+  const hudFeed = useRef<HudFeed>({ snapshot: null, fight: NO_FIGHT, listeners: new Set() });
   const notifyEntered = useEffectEvent((city: CityData) => props.onEnterCity(city));
 
   const startDrive = useEffectEvent(() => {
@@ -321,7 +323,9 @@ export default function WorldDrive(props: WorldDriveProps) {
         const snapshot = frame as CombatSnapshot;
         const lock = snapshot.vehicles.find((car) => car.playerId === PLAYER_ID)?.lockId ?? null;
         runtime.sound.playCues(cuesFor(events, PLAYER_ID, { before: previousLock, after: lock }, snapshot));
+        runtime.sound.engine(snapshot.vehicles[0]!);
         previousLock = lock;
+        hudFeed.current.fight = followFight(hudFeed.current.fight, events, snapshot, PLAYER_ID);
         pushEvents(bus.current, events);
         let credited = 0;
         for (const event of events) {

@@ -1,4 +1,6 @@
-import type { SimEvent } from "../sim/contracts";
+import { CITY_SPEED_SCALE } from "../maps/midtown";
+import { VEHICLE_SPECS } from "../sim/arena";
+import type { CombatVehicleState, SimEvent, VehicleKind } from "../sim/contracts";
 
 export const SOUND_KEY = "wreckterra.sound.v1";
 const IMPACT_SPEED = 8;
@@ -22,6 +24,25 @@ const VOICES = {
   "mine-laid": [["square", 620, 540, 0.03], ["square", 780, 700, 0.03, 0.05], ["triangle", 520, 1250, 0.12, 0.09]],
   "mine-blast": [["sine", 150, 38, 0.5], ["triangle", 300, 70, 0.28], ["noise", 0, 0, 0.4]],
 } satisfies Record<string, Voice[]>;
+
+/** The share of top speed each gear runs out at. The engine note climbs through a gear and drops at the next. */
+const GEARS = [0.16, 0.33, 0.52, 0.74, 1.05];
+/** A gear is held this far below the speed it was reached at, so the note does not flutter there. */
+const GEAR_HOLD = 0.04;
+const ENGINE_PITCH: Record<VehicleKind, number> = { switchback: 1, rivet: 0.78, voltage: 1.24 };
+
+export interface EngineNote { gear: number; hz: number; cutoff: number; volume: number }
+
+/** The engine's note at a speed, from the gear it is in. Drawn from the car alone, so it follows any replay. */
+export function engineNote(car: Pick<CombatVehicleState, "kind" | "speed" | "boost">, gearBefore = 0): EngineNote {
+  const share = Math.min(1.04, Math.abs(car.speed) / (VEHICLE_SPECS[car.kind].maxSpeed * CITY_SPEED_SCALE));
+  let gear = Math.min(gearBefore, GEARS.length - 1);
+  while (gear < GEARS.length - 1 && share >= GEARS[gear]!) gear += 1;
+  while (gear > 0 && share < GEARS[gear - 1]! - GEAR_HOLD) gear -= 1;
+  const revs = Math.min(1, share / GEARS[gear]!);
+  const boost = car.boost > 0 ? 1.25 : 1;
+  return { gear, hz: (38 + 62 * revs) * ENGINE_PITCH[car.kind] * boost, cutoff: (170 + 620 * revs) * boost, volume: 0.08 + 0.08 * revs };
+}
 
 interface Cue {
   kind: keyof typeof VOICES;
@@ -101,11 +122,49 @@ export function createMatchSound(options: { context: () => AudioContext | null; 
   let master: GainNode | undefined;
   let noise: AudioBuffer | undefined;
   let failed = false;
+  let engineFailed = false;
+  let motor: { voices: OscillatorNode[]; filter: BiquadFilterNode; level: GainNode; gear: number } | undefined;
   const envelopes = new Set<GainNode>();
+
+  function output(context: AudioContext): GainNode {
+    if (!master) {
+      master = context.createGain();
+      master.gain.value = MASTER_VOLUME;
+      master.connect(context.destination);
+    }
+    return master;
+  }
+
+  function stopEngine(): void {
+    if (!motor) return;
+    for (const voice of motor.voices) { voice.stop(); voice.disconnect(); }
+    motor.filter.disconnect();
+    motor.level.disconnect();
+    motor = undefined;
+  }
+
+  /** Two rough voices an octave apart behind a filter that opens with the revs. */
+  function startEngine(context: AudioContext): NonNullable<typeof motor> {
+    const filter = context.createBiquadFilter();
+    filter.type = "lowpass";
+    const level = context.createGain();
+    level.gain.value = 0;
+    filter.connect(level);
+    level.connect(output(context));
+    const voices = (["sawtooth", "square"] as const).map((wave) => {
+      const voice = context.createOscillator();
+      voice.type = wave;
+      voice.connect(filter);
+      voice.start();
+      return voice;
+    });
+    return { voices, filter, level, gear: 0 };
+  }
 
   function clear(): void {
     for (const envelope of envelopes) envelope.disconnect();
     envelopes.clear();
+    stopEngine();
   }
 
   function playVoice(context: AudioContext, output: GainNode, cue: Cue, voice: Voice, time: number): void {
@@ -146,19 +205,34 @@ export function createMatchSound(options: { context: () => AudioContext | null; 
       const context = options.context();
       if (context?.state !== "running") return;
       try {
-        if (!master) {
-          master = context.createGain();
-          master.gain.value = MASTER_VOLUME;
-          master.connect(context.destination);
-        }
+        const out = output(context);
         const now = context.currentTime;
         for (const cue of cues) {
-          for (const voice of VOICES[cue.kind]) playVoice(context, master, cue, voice, now);
+          for (const voice of VOICES[cue.kind]) playVoice(context, out, cue, voice, now);
         }
       } catch (error) {
         failed = true;
         clear();
         console.warn("Combat sound could not play.", error);
+      }
+    },
+    /** Follow the car every frame; null, or a wreck, is silence. */
+    engine(car: Pick<CombatVehicleState, "kind" | "speed" | "boost" | "alive"> | null): void {
+      if (muted || engineFailed) return;
+      if (!car?.alive) { stopEngine(); return; }
+      const context = options.context();
+      if (context?.state !== "running") return;
+      try {
+        motor ??= startEngine(context);
+        const note = engineNote(car, motor.gear);
+        motor.gear = note.gear;
+        const now = context.currentTime;
+        motor.voices.forEach((voice, i) => voice.frequency.setTargetAtTime(note.hz * (i === 0 ? 2 : 1), now, 0.05));
+        motor.filter.frequency.setTargetAtTime(note.cutoff, now, 0.07);
+        motor.level.gain.setTargetAtTime(note.volume, now, 0.12);
+      } catch (error) {
+        engineFailed = true;
+        console.warn("The engine sound could not play.", error);
       }
     },
     setMuted(on: boolean): void {

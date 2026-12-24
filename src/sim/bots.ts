@@ -33,6 +33,8 @@ export interface BotView {
   tick: number;
   /** Present in a city match: bots then route by street and see buildings as cover. */
   nav?: BotNav;
+  /** It is not this bot's turn to shoot at the player: circle, and hold fire. */
+  waiting?: boolean;
 }
 
 export interface BotCommand {
@@ -54,6 +56,13 @@ export const RAM_CHARGE_RANGE = 30;
 /** ...and only with the target this close (radians) to straight ahead. */
 const RAM_CHARGE_CONE = 0.35;
 const LOW_HEALTH = 0.4;
+/** A bot waiting its turn swings off this far to the side (radians) once it is this near. */
+const WAIT_TURN = 1.25;
+const WAIT_RANGE = 26;
+/** Out of turn it also keeps its blasts away from the player when it fights another bot: this far for a missile, and for a shockwave. */
+const WAIT_MISSILE_M = 30;
+const WAIT_SHOCKWAVE_M = 13;
+const WAIT_CONE = 0.45;
 const COVER_TICKS = 150;
 const COVER_COOLDOWN_TICKS = 600;
 const STUCK_TICKS = 30;
@@ -293,6 +302,11 @@ export function createBotBrain(
       const distance = target ? Math.hypot(target.x - self.x, target.z - self.z) : Infinity;
       const healthFraction = self.health / self.maxHealth;
       const lowHealth = healthFraction < LOW_HEALTH;
+      const waiting = view.waiting === true && target !== null && !target.bot;
+      // A missile flies at the car it is locked on, which need not be the one the bot is chasing.
+      const locked = enemies.find((enemy) => enemy.playerId === self.lockId) ?? self;
+      const nearPlayer = (at: { x: number; z: number }, metres: number): boolean =>
+        view.waiting === true && enemies.some((enemy) => !enemy.bot && Math.hypot(enemy.x - at.x, enemy.z - at.z) < metres);
 
       const readyPad = (kind: "health" | "ammo"): PickupState | undefined => view.pickups.find((p) => p.kind === kind && p.ready);
       let goal: { x: number; z: number } | null = null;
@@ -372,7 +386,8 @@ export function createBotBrain(
           }
         }
         desired = Math.atan2(aim.x - self.x, aim.z - self.z);
-        if (weaving) desired += weaveDir * 0.55;
+        if (waiting && goal === target && distance < WAIT_RANGE) desired += weaveDir * WAIT_TURN;
+        else if (weaving) desired += weaveDir * 0.55;
         // Look ahead for cover or walls and swing wide when the way is blocked.
         const lookAhead = nav ? 7 + Math.abs(self.speed) * 0.45 : 7;
         const probe = (angle: number): boolean => {
@@ -422,11 +437,14 @@ export function createBotBrain(
       if (target && (follower || tick >= rules.botGraceTicks)) {
         const aim = wrap(Math.atan2(target.x - self.x, target.z - self.z) - self.heading);
         const clear = lineOk(self.x, self.z, target.x, target.z);
-        command.fire = distance < GUN_RANGE && Math.abs(aim) < rules.botGunAlignment && clear;
-        command.missile = self.missiles > 0 && self.lockId !== null && distance > 9 && rng() < rules.botMissileChance;
+        // Out of turn it also holds fire while the player is in the way of a shot at another bot.
+        const inTheWay = view.waiting === true && enemies.some((enemy) => !enemy.bot
+          && Math.abs(wrap(Math.atan2(enemy.x - self.x, enemy.z - self.z) - self.heading)) < WAIT_CONE);
+        command.fire = !waiting && !inTheWay && distance < GUN_RANGE && Math.abs(aim) < rules.botGunAlignment && clear;
+        command.missile = !waiting && !nearPlayer(self, WAIT_MISSILE_M) && !nearPlayer(locked, WAIT_MISSILE_M) && self.missiles > 0 && self.lockId !== null && distance > 9 && rng() < rules.botMissileChance;
         command.special =
           self.specialCooldown === 0 &&
-          (self.special === "repair" ? healthFraction < 0.55 : self.special === "shockwave" ? distance < 9 : distance > 18 || lowHealth);
+          (self.special === "repair" ? healthFraction < 0.55 : self.special === "shockwave" ? !waiting && !nearPlayer(self, WAIT_SHOCKWAVE_M) && distance < 9 : distance > 18 || lowHealth);
       }
       return command;
     },
