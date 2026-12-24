@@ -74,6 +74,7 @@ export type SimEvent =
   | (Stamp & { kind: "pickup-ready"; padId: string })
   | (Stamp & { kind: "special"; playerId: string; special: SpecialKind })
   | (Stamp & { kind: "launch"; playerId: string })
+  | (Stamp & { kind: "mine-laid"; playerId: string; x: number; z: number })
   | (Stamp & { kind: "match-ended"; status: MatchStatus; reason: MatchReason });
 
 /** A ramp: driving onto it at speed launches the vehicle. */

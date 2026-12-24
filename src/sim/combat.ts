@@ -701,7 +701,9 @@ function createMatch(place: Place, options: CombatOptions, freeDrive: CombatOpti
     const x = car.x - Math.sin(car.heading) * MINE_DROP_BACK;
     const z = car.z - Math.cos(car.heading) * MINE_DROP_BACK;
     const clear = !place.solid(x, z);
-    mines.push({ id: nextMineId++, ownerId: car.playerId, x: clear ? x : car.x, z: clear ? z : car.z, armed: false, laidTick: tick });
+    const at = clear ? { x, z } : { x: car.x, z: car.z };
+    mines.push({ id: nextMineId++, ownerId: car.playerId, x: at.x, z: at.z, armed: false, laidTick: tick });
+    emit({ v: CONTRACT_VERSION, tick, kind: "mine-laid", playerId: car.playerId, x: at.x, z: at.z });
     car.mineCooldown = MINE_COOLDOWN_TICKS;
   }
 

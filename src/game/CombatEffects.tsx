@@ -25,7 +25,7 @@ export function effectsFromEvents(events: readonly SimEvent[]): Effect[] {
       out.push({ kind: "muzzle", tick: e.tick, x: e.x, z: e.z });
       out.push({ kind: "tracer", tick: e.tick, x: e.x, z: e.z, toX: e.toX, toZ: e.toZ });
     } else if (e.kind === "hit") {
-      out.push({ kind: e.weapon === "missile" ? "explosion" : "sparks", tick: e.tick, x: e.x, z: e.z });
+      out.push({ kind: e.weapon === "missile" || e.weapon === "mine" ? "explosion" : "sparks", tick: e.tick, x: e.x, z: e.z });
     } else if (e.kind === "wrecked") {
       out.push({ kind: "explosion", tick: e.tick, x: e.x, z: e.z, big: true });
     }
