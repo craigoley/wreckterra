@@ -51,7 +51,11 @@ async function thumbs(page: Page): Promise<Drive> {
 const look = (page: Page) =>
   page.evaluate(() => {
     const stats = [...document.querySelectorAll(".hud-stats > span")].map((stat) => stat.textContent).join("\n");
-    const cars = [...document.querySelectorAll(".radar circle[cx]")].map((car) => ({ x: Number(car.getAttribute("cx")), y: Number(car.getAttribute("cy")) }));
+    // Most cars are dots. The Rammer is a diamond, so its place is the middle of its corners.
+    const cars = [...document.querySelectorAll<SVGGraphicsElement>(".radar circle[cx], .radar polygon[aria-label]")].map((car) => {
+      const box = car.getBBox();
+      return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    });
     cars.sort((a, b) => Math.hypot(a.x, a.y) - Math.hypot(b.x, b.y));
     return {
       over: document.querySelector(".results") !== null,
