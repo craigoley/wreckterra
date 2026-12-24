@@ -308,6 +308,7 @@ const CityMeshes = memo(function CityMeshes({ city, materials }: { city: CityDat
 const DARK = "#1d2126";
 const STEEL = "#8b949b";
 const RAM_YELLOW = "#ffc21a";
+const MINE_AMBER = "#ffb000";
 const WHEELS: [number, number][] = [[-1.0, 1.45], [1.0, 1.45], [-1.0, -1.45], [1.0, -1.45]];
 
 /**
@@ -315,7 +316,7 @@ const WHEELS: [number, number][] = [[-1.0, 1.45], [1.0, 1.45], [-1.0, -1.45], [1
  * missile rack. Three builds share one chassis and differ in stance and kit: Voltage is low and
  * winged, Switchback is the balanced all-rounder, Rivet is a wide bruiser with a plough and plates.
  */
-function CombatCar({ kind, color, accent, rammer = false }: { kind: string; color: string; accent: string; rammer?: boolean }) {
+function CombatCar({ kind, color, accent, rammer = false, minelayer = false }: { kind: string; color: string; accent: string; rammer?: boolean; minelayer?: boolean }) {
   const scale: [number, number, number] = kind === "voltage" ? [0.92, 0.9, 1.04] : kind === "rivet" ? [1.18, 1.15, 1] : [1, 1, 1];
   return (
     <group scale={scale}>
@@ -349,6 +350,13 @@ function CombatCar({ kind, color, accent, rammer = false }: { kind: string; colo
           {[-0.75, 0.75].map((x) => <mesh key={`e${x}`} position={[x, 1.7, -1.7]} castShadow><cylinderGeometry args={[0.1, 0.12, 0.9, 8]} /><meshStandardMaterial color="#555c61" metalness={0.8} roughness={0.4} /></mesh>)}
         </>
       )}
+      {minelayer && (
+        <group position={[0, 1.7, -1.5]}>
+          <mesh position={[0, 0.9, 0]} castShadow><boxGeometry args={[1.5, 1.8, 0.9]} /><meshStandardMaterial color="#3a3f44" metalness={0.5} roughness={0.5} /></mesh>
+          {[0.35, 0.95, 1.55].map((y) => <mesh key={`rk${y}`} position={[0, y, 0.48]}><boxGeometry args={[1.3, 0.12, 0.08]} /><meshStandardMaterial color={MINE_AMBER} roughness={0.5} /></mesh>)}
+          <MinelayerBeacon />
+        </group>
+      )}
       {[-0.65, 0.65].map((x) => <mesh key={`h${x}`} position={[x, 0.85, 2.17]}><boxGeometry args={[0.4, 0.16, 0.06]} /><meshStandardMaterial color="#fff6d6" emissive="#fff0b3" emissiveIntensity={1.4} /></mesh>)}
       {[-0.7, 0.7].map((x) => <mesh key={`t${x}`} position={[x, 0.9, -2.17]}><boxGeometry args={[0.45, 0.14, 0.06]} /><meshStandardMaterial color="#aa1d1d" emissive="#ff2a2a" emissiveIntensity={0.9} /></mesh>)}
       {WHEELS.map(([x, z]) => (
@@ -363,6 +371,15 @@ function CombatCar({ kind, color, accent, rammer = false }: { kind: string; colo
       ))}
     </group>
   );
+}
+
+/** The Minelayer's amber beacon: on for half of each half second, so it blinks twice a second. */
+function MinelayerBeacon() {
+  const lamp = useRef<Mesh>(null);
+  useFrame(({ clock }) => {
+    if (lamp.current) lamp.current.visible = Math.floor(clock.elapsedTime * 4) % 2 === 0;
+  });
+  return <mesh ref={lamp} position={[0, 2.05, 0]}><sphereGeometry args={[0.22, 10, 8]} /><meshStandardMaterial color={MINE_AMBER} emissive={MINE_AMBER} emissiveIntensity={2.4} /></mesh>;
 }
 
 /** What is left of a wrecked car: a charred, tilted shell the fire effects burn on. */
@@ -416,7 +433,7 @@ function Hub({ match, live, pose, shift, rebase }: {
   return null;
 }
 
-export interface FleetEntry { id: string; kind: string; bot: boolean; role?: "rammer" }
+export interface FleetEntry { id: string; kind: string; bot: boolean; role?: "rammer" | "minelayer" }
 
 function Fighter({ live, entry, color }: { live: MutableRefObject<CombatSnapshot>; entry: FleetEntry; color: string }) {
   const root = useRef<Group>(null);
@@ -453,7 +470,7 @@ function Fighter({ live, entry, color }: { live: MutableRefObject<CombatSnapshot
     <group ref={root}>
       <group ref={body}>
         <group ref={intact}>
-          <CombatCar kind={entry.kind} color={color} accent={entry.bot ? "#e0442f" : "#35b6ff"} rammer={entry.role === "rammer"} />
+          <CombatCar kind={entry.kind} color={color} accent={entry.bot ? "#e0442f" : "#35b6ff"} rammer={entry.role === "rammer"} minelayer={entry.role === "minelayer"} />
           <mesh ref={flash} position={[0, 1.1, 0]} visible={false}>
             <boxGeometry args={[2.3, 1.7, 4.8]} /><meshBasicMaterial color="#ffffff" transparent opacity={0.55} depthWrite={false} />
           </mesh>

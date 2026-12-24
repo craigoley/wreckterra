@@ -436,8 +436,13 @@ function createMatch(place: Place, options: CombatOptions, freeDrive: CombatOpti
         car.maxHealth = spec.maxHealth;
         car.role = "rammer";
       }
+      // ...and the bot before it is the Minelayer. It keeps the kind, special and health its draw gave it.
+      const minelayer = i === botCount - 1 && botCount === MAX_BOTS && !training && !freeDrive && place.city !== undefined;
+      if (minelayer) car.role = "minelayer";
       cars.push(car);
-      brains.push(rammer ? createBotBrain(seed + 7919 * i, rules, { rammer: true }) : createBotBrain(seed + 7919 * i, rules));
+      brains.push(rammer
+        ? createBotBrain(seed + 7919 * i, rules, { rammer: true })
+        : minelayer ? createBotBrain(seed + 7919 * i, rules, { minelayer: true }) : createBotBrain(seed + 7919 * i, rules));
     }
     // Followers come last and draw nothing, so the encounter and every rng draw are as without them.
     for (const f of followers) {
@@ -749,7 +754,9 @@ function createMatch(place: Place, options: CombatOptions, freeDrive: CombatOpti
         ? cars.find((c) => c.alive && c.airborne === 0 && c.playerId !== mine.ownerId && Math.hypot(c.x - mine.x, c.z - mine.z) <= MINE_TRIGGER_RADIUS)
         : undefined;
       if (victim) {
-        damage(victim, MINE_DAMAGE, mine.ownerId, "mine", mine.x, mine.z);
+        // A mine a bot laid is scaled by the level like the rest of a bot's damage; the player's is not.
+        const layer = carById(mine.ownerId);
+        damage(victim, layer?.bot ? Math.round(MINE_DAMAGE * rules.botDamageScale) : MINE_DAMAGE, mine.ownerId, "mine", mine.x, mine.z);
         victim.speed *= MINE_SLOW;
         victim.vx *= MINE_SLOW;
         victim.vz *= MINE_SLOW;
@@ -868,8 +875,8 @@ function createMatch(place: Place, options: CombatOptions, freeDrive: CombatOpti
       }
       if (command.missile && !car.prevMissile && car.missiles > 0 && car.missileCooldown === 0) launchMissile(car);
       if (command.special && !car.prevSpecial && car.specialCooldown === 0) useSpecial(car);
-      // Bots never lay a mine in this slice, so only the player's input can ask for one.
-      if (!car.bot && input.mine === true) layMine(car);
+      // A bot lays a mine only when its own command says so; the player lays one on a press.
+      if (car.bot ? command.mine === true : input.mine === true) layMine(car);
       car.prevMissile = command.missile;
       car.prevSpecial = command.special;
     });

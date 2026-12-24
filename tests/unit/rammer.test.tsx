@@ -61,7 +61,8 @@ it("WRECK-T43: a city match has one rammer and training and World Drive have non
     const rammer = rammers[0]!;
     expect(rammer.playerId).toBe(vehicles.filter((v) => v.bot).at(-1)!.playerId);
     expect(rammer).toMatchObject({ kind: "rivet", special: "afterburner", bot: true, health: VEHICLE_SPECS.rivet.maxHealth, maxHealth: VEHICLE_SPECS.rivet.maxHealth });
-    for (const other of vehicles.filter((v) => v !== rammer)) expect("role" in other).toBe(false);
+    // The gunners have no role key; the one other special bot is the Minelayer (WRECK-T51).
+    for (const other of vehicles.filter((v) => v !== rammer && v.role !== "minelayer")) expect("role" in other).toBe(false);
 
     // The Rammer draws nothing of its own: a training match from the same seed has the same spawns and kinds.
     const training = createCityMatch(midtown, { ...options, training: true }).snapshot().vehicles;

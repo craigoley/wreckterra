@@ -118,8 +118,11 @@ export interface CombatVehicleState extends VehicleState {
   boost: number;
   /** Ticks until the car can lay another mine; 0 means ready. Omitted until the car lays its first mine. */
   mineCooldown?: number;
-  /** Set only on a city match's Rammer: a gunless bot that charges and rams. Every other car has no `role` key. */
-  role?: "rammer";
+  /**
+   * Set only on a city match's two special bots: the Rammer (a gunless bot that charges and rams) and the
+   * Minelayer (a gunless bot that runs ahead and drops mines). Every other car has no `role` key.
+   */
+  role?: "rammer" | "minelayer";
 }
 
 export interface MissileState {

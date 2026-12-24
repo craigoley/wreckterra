@@ -42,6 +42,8 @@ export interface BotCommand {
   fire: boolean;
   missile: boolean;
   special: boolean;
+  /** Set only by a Minelayer's brain, and only on a tick it wants a mine dropped. Other brains never set the key. */
+  mine?: boolean;
 }
 
 export interface BotBrain {
@@ -53,6 +55,14 @@ const GUN_RANGE = 30;
 export const RAM_CHARGE_RANGE = 30;
 /** ...and only with the target this close (radians) to straight ahead. */
 const RAM_CHARGE_CONE = 0.35;
+/** A Minelayer runs from a target nearer than this (metres)... */
+export const MINELAYER_KEEP_AWAY = 22;
+/** ...and drops a mine only for a target this close (metres) that is behind it. */
+export const MINELAYER_DROP_RANGE = 30;
+/** ...within this many radians of straight behind the Minelayer. */
+const MINELAYER_DROP_CONE = 0.6;
+/** How far (metres) beyond itself, away from its target, the Minelayer aims when it runs. */
+const MINELAYER_RUN_M = 45;
 const LOW_HEALTH = 0.4;
 const COVER_TICKS = 150;
 const COVER_COOLDOWN_TICKS = 600;
@@ -262,7 +272,7 @@ function cornerSpeed(angle: number): number {
 export function createBotBrain(
   seed: number,
   rules: BotRules = difficultyRules(),
-  { follower = false, rammer = false }: { follower?: boolean; rammer?: boolean } = {},
+  { follower = false, rammer = false, minelayer = false }: { follower?: boolean; rammer?: boolean; minelayer?: boolean } = {},
 ): BotBrain {
   const rng = createRng(seed);
   let weaveUntil = 0;
@@ -298,8 +308,8 @@ export function createBotBrain(
       let goal: { x: number; z: number } | null = null;
       let holdPosition = false;
       const healthPad = lowHealth ? readyPad("health") : undefined;
-      // A Rammer has no gun and no use for ammo.
-      const ammoPad = !rammer && self.missiles === 0 && (!target || distance > 14) ? readyPad("ammo") : undefined;
+      // A Rammer or a Minelayer has no gun and no use for ammo.
+      const ammoPad = !rammer && !minelayer && self.missiles === 0 && (!target || distance > 14) ? readyPad("ammo") : undefined;
       if (healthPad) goal = healthPad;
       else if (ammoPad) goal = ammoPad;
       else if (lowHealth && target && tick >= coverReadyAt) {
@@ -330,16 +340,23 @@ export function createBotBrain(
           goal = { x: nearest.x + (awayX / awayLength) * reach, z: nearest.z + (awayZ / awayLength) * reach };
           holdPosition = Math.hypot(goal.x - self.x, goal.z - self.z) < 2;
         }
+      } else if (minelayer && target && distance < MINELAYER_KEEP_AWAY) {
+        // Too close: run for a point well beyond itself, straight away from the target. Steering by street
+        // (nav.steer) then takes it along the street that leads that way, so it runs ahead rather than hides.
+        const awayX = self.x - target.x;
+        const awayZ = self.z - target.z;
+        const awayLength = Math.hypot(awayX, awayZ) || 1;
+        goal = { x: self.x + (awayX / awayLength) * MINELAYER_RUN_M, z: self.z + (awayZ / awayLength) * MINELAYER_RUN_M };
       } else if (target) {
         goal = target;
       }
 
       // Weave: alternate aiming straight (to shoot) with a sideways drift.
-      if (!rammer && tick >= weaveUntil) {
+      if (!rammer && !minelayer && tick >= weaveUntil) {
         weaveDir = rng() < 0.5 ? -1 : 1;
         weaveUntil = tick + 40 + Math.floor(rng() * 60);
       }
-      const weaving = !rammer && target !== null && goal === target && distance < 24 && (weaveUntil - tick) % 100 < 35;
+      const weaving = !rammer && !minelayer && target !== null && goal === target && distance < 24 && (weaveUntil - tick) % 100 < 35;
 
       if (stuck >= STUCK_TICKS && tick >= reverseUntil) {
         reverseUntil = tick + REVERSE_TICKS;
@@ -417,6 +434,18 @@ export function createBotBrain(
         command.special = true;
       }
       if (rammer) return command;
+
+      if (minelayer) {
+        // No gun and no missile. It drops a mine when the player is close behind it, once the grace is over.
+        if (target && tick >= rules.botGraceTicks) {
+          const behind = Math.abs(wrap(Math.atan2(target.x - self.x, target.z - self.z) - self.heading - Math.PI));
+          command.mine = !target.bot && (self.mineCooldown ?? 0) === 0 && distance <= MINELAYER_DROP_RANGE && behind <= MINELAYER_DROP_CONE;
+          command.special =
+            self.specialCooldown === 0 &&
+            (self.special === "repair" ? healthFraction < 0.55 : self.special === "shockwave" ? distance < 9 : distance > 18 || lowHealth);
+        }
+        return command;
+      }
 
       // A follower crossed a square line already in the fight, so a new match gives it no grace.
       if (target && (follower || tick >= rules.botGraceTicks)) {
