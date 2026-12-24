@@ -274,6 +274,8 @@ export default function WorldDrive(props: WorldDriveProps) {
     // The snapshot the HUD last showed: a new scene's match starts a fresh cadence.
     let shownTick = 0;
     let shownAlive = true;
+    // The bot the car held a lock on in the last frame: a lock cues only when it starts, as in a city match.
+    let previousLock: string | null = null;
     const showHud = (snapshot: CombatSnapshot) => {
       shownTick = snapshot.tick;
       shownAlive = snapshot.vehicles[0]!.alive;
@@ -284,6 +286,8 @@ export default function WorldDrive(props: WorldDriveProps) {
     try {
       drive = createDrive(props, setEdge, (next, crossed) => {
         bus.current.events.length = 0;
+        // A new square's match has its own bots, so its first lock cues again.
+        previousLock = null;
         setScene(next);
         showHud(next.match.snapshot());
         if (crossed) notifyEntered(next.city);
@@ -305,7 +309,9 @@ export default function WorldDrive(props: WorldDriveProps) {
         if (ticks > 0) controls.consume();
         const events = authority.drainEvents();
         const snapshot = frame as CombatSnapshot;
-        runtime.sound.playCues(cuesFor(events, PLAYER_ID, { before: null, after: null }, snapshot));
+        const lock = snapshot.vehicles.find((car) => car.playerId === PLAYER_ID)?.lockId ?? null;
+        runtime.sound.playCues(cuesFor(events, PLAYER_ID, { before: previousLock, after: lock }, snapshot));
+        previousLock = lock;
         pushEvents(bus.current, events);
         let credited = 0;
         for (const event of events) {
