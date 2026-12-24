@@ -4,9 +4,12 @@
  */
 import { useState, useSyncExternalStore, type ChangeEvent } from "react";
 import type { ProblemKind, ProgressState, ProgressStore } from "../progress/profile";
-import { bestWinLevels, garagePoints, garageView, passportBadges, type Award, type GarageRow } from "../progress/rewards";
+import { bestWinLevels, garagePoints, garageView, passportBadges, tourProgress, type Award, type GarageRow } from "../progress/rewards";
 import { DIFFICULTIES, type Difficulty } from "../sim/difficulty";
+import { SUGGESTED_PLACES } from "../ui/StartScreen";
 import { VEHICLES } from "./VehicleScene";
+
+const TOUR_NAMES: readonly string[] = SUGGESTED_PLACES.map((place) => place.name);
 
 function useProgress(store: ProgressStore): ProgressState {
   return useSyncExternalStore(store.subscribe, store.state, store.state);
@@ -40,10 +43,14 @@ function SaveStatus({ store }: { store: ProgressStore }) {
 
 /** What the match just played earned, and whether that is on the device. */
 export function RewardSummary({ store, award }: { store: ProgressStore; award: Award }) {
-  const { problem } = useProgress(store);
+  const { profile, problem } = useProgress(store);
+  const nextCity = award.record.outcome === "won" && award.record.passport !== null
+    ? tourProgress(profile, TOUR_NAMES).toWin[0]
+    : undefined;
   return <div className="results-reward">
     <p>+{award.points} garage points{award.record.testDrive ? " (test drive: mastery starts once unlocked)" : " and mastery"}</p>
     {award.firstWin ? <p>First {difficultyLabel(award.firstWin.difficulty)} win at {award.firstWin.place}</p> : null}
+    {nextCity ? <p>Next on the World Tour: {nextCity}</p> : null}
     <p role="status">{problem ? `Not saved: ${PROBLEMS[problem.kind].message}` : "Saved on this device (unverified result)."}</p>
   </div>;
 }
@@ -85,6 +92,7 @@ function Backup({ store }: { store: ProgressStore }) {
 export function Garage({ store }: { store: ProgressStore }) {
   const { profile } = useProgress(store);
   const badges = passportBadges(profile);
+  const tour = tourProgress(profile, TOUR_NAMES);
   const levels = new Map([...bestWinLevels(profile)].map(([place, level]) => [`World Tour: ${place}`, level]));
   return <section className="progress" aria-label="Progress">
     <h2>Progress</h2>
@@ -105,6 +113,12 @@ export function Garage({ store }: { store: ProgressStore }) {
         })}
       </ul>
       : <p>No badges yet. Win at a suggested place, or last a whole match clock. Every place is open from the start.</p>}
+    <p>World Tour: {tour.won.length} of {TOUR_NAMES.length} cities won</p>
+    {tour.toWin.length > 0
+      ? <ul className="passport-to-win" aria-label="Still to win">
+        {tour.toWin.map((name) => <li key={name}>{name}</li>)}
+      </ul>
+      : <p>Every World Tour city won</p>}
     <Backup store={store} />
   </section>;
 }

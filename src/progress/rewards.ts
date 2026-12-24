@@ -110,6 +110,15 @@ export function bestWinLevels(profile: Profile): ReadonlyMap<string, WinLevel> {
   return levels;
 }
 
+/** Which names of a tour are won and which are still to win, both in the tour's order. Reads saved wins only. */
+export function tourProgress(profile: Profile, tour: readonly string[]): { won: string[]; toWin: string[] } {
+  const wins = bestWinLevels(profile);
+  return {
+    won: tour.filter((name) => wins.has(name)),
+    toWin: tour.filter((name) => !wins.has(name)),
+  };
+}
+
 /** An id for one play of a match. The simulation seed repeats between plays, so it cannot identify one. */
 export function newMatchId(): string {
   // randomUUID is missing on an insecure origin, such as a phone testing over plain http.
