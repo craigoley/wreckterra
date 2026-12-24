@@ -5,7 +5,7 @@
  */
 import type { CombatSnapshot, SimEvent } from "../sim/contracts";
 
-export type TrainingStepId = "drive" | "gun" | "missile" | "special" | "pickup" | "wreck";
+export type TrainingStepId = "drive" | "gun" | "missile" | "special" | "mine" | "pickup" | "wreck";
 
 export interface TrainingStep {
   id: TrainingStepId;
@@ -21,6 +21,7 @@ export const TRAINING_STEPS: readonly TrainingStep[] = [
   { id: "gun", label: "Land a gun hit" },
   { id: "missile", label: "Lock on and fire a missile" },
   { id: "special", label: "Use your special" },
+  { id: "mine", label: "Hit a target with a mine" },
   { id: "pickup", label: "Grab a pickup" },
   { id: "wreck", label: "Wreck a target" },
 ];
@@ -32,7 +33,10 @@ export const NO_TRAINING_DONE: TrainingDone = new Set<TrainingStepId>();
 /** The step one event completes, or null. Only the player's own events count; a bot's never does. */
 function stepFor(event: SimEvent, playerId: string): TrainingStepId | null {
   switch (event.kind) {
-    case "hit": return event.playerId === playerId && event.weapon === "gun" ? "gun" : null;
+    // A hit event's playerId is the attacker (combat.ts damage()), so a mine's hit carries whoever laid it.
+    case "hit":
+      if (event.playerId !== playerId) return null;
+      return event.weapon === "gun" ? "gun" : event.weapon === "mine" ? "mine" : null;
     case "missile-launched": return event.playerId === playerId && event.targetId !== null ? "missile" : null;
     case "special": return event.playerId === playerId ? "special" : null;
     case "pickup": return event.playerId === playerId ? "pickup" : null;
