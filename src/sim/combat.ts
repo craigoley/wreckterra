@@ -371,6 +371,8 @@ function createMatch(place: Place, options: CombatOptions, freeDrive: CombatOpti
   let reason: MatchReason | null = null;
   let endedTick: number | null = null;
   let events: SimEvent[] = [];
+  // Pairs of cars that overlapped on the last tick, keyed by the two playerIds in loop order. Never in the snapshot.
+  const touching = new Set<string>();
 
   function emit(event: SimEvent): void {
     events.push(event);
@@ -422,6 +424,7 @@ function createMatch(place: Place, options: CombatOptions, freeDrive: CombatOpti
       }
     }
     cars = [player];
+    touching.clear();
     brains = [null];
     for (let i = 1; i <= botCount && i < starts.length; i += 1) {
       const kind = VEHICLE_KINDS[Math.floor(rng() * VEHICLE_KINDS.length)]!;
@@ -610,12 +613,19 @@ function createMatch(place: Place, options: CombatOptions, freeDrive: CombatOpti
       for (let j = i + 1; j < cars.length; j += 1) {
         const a = cars[i];
         const b = cars[j];
-        if (!a.alive || !b.alive) continue;
+        const pair = touching.size > 0 || (a.alive && b.alive) ? `${a.playerId}|${b.playerId}` : "";
+        if (!a.alive || !b.alive) {
+          touching.delete(pair);
+          continue;
+        }
         const dx = b.x - a.x;
         const dz = b.z - a.z;
         const distance = Math.hypot(dx, dz);
         const minimum = VEHICLE_RADIUS * 2;
-        if (distance >= minimum) continue;
+        if (distance >= minimum) {
+          touching.delete(pair);
+          continue;
+        }
         const nx = distance > 1e-6 ? dx / distance : 1;
         const nz = distance > 1e-6 ? dz / distance : 0;
         // A live Rammer that meets a car at speed rams it. The closing speed along the line between the centres is
@@ -624,6 +634,16 @@ function createMatch(place: Place, options: CombatOptions, freeDrive: CombatOpti
         const struck = rammer === null ? null : rammer === a ? b : a;
         const along = (a.vx - b.vx) * nx + (a.vz - b.vz) * nz;
         const rams = rammer !== null && struck !== null && along >= RAM_MIN_SPEED && rammer.ramCooldown === 0 && tick >= rules.botGraceTicks;
+        // A bump is the first tick a pair overlaps at speed. A pair that stays pressed together is not a new one.
+        if (!touching.has(pair)) {
+          touching.add(pair);
+          if (along >= IMPACT_MIN_SPEED) {
+            const mx = (a.x + b.x) / 2;
+            const mz = (a.z + b.z) / 2;
+            emit({ v: CONTRACT_VERSION, tick, kind: "impact", playerId: a.playerId, speed: along, otherId: b.playerId, x: mx, z: mz });
+            emit({ v: CONTRACT_VERSION, tick, kind: "impact", playerId: b.playerId, speed: along, otherId: a.playerId, x: mx, z: mz });
+          }
+        }
         const push = (minimum - distance) / 2;
         a.x -= nx * push;
         a.z -= nz * push;
