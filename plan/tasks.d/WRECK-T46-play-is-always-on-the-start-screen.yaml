@@ -1,0 +1,59 @@
+- id: WRECK-T46
+  title: Keep Play on the screen from the moment the start page opens, so a new player starts a match without scrolling past the map and the garage
+  repo: wreckterra
+  depends_on:
+    - WRECK-T45
+  priority: 1
+  type: implement
+  verify: auto
+  principles:
+    tdd: strict
+  budget_usd: 20
+  risk: high
+  band_meaning: span
+  origin: operator-request#play-every-game-2026-12-24
+  files:
+    - src/ui/StartScreen.tsx
+    - src/styles.css
+    - tests/unit/play-in-reach.test.tsx
+  status: queued
+  attempts: 0
+  rationale: |
+    Research: the roadmap (https://github.com/craigoley/wreckterra/blob/HEAD/plan/roadmap.md) lists Decided goal 2, "Every match feels good on a phone", with plan/feel-checklist.md (https://github.com/craigoley/wreckterra/blob/HEAD/plan/feel-checklist.md) as the bar. This task is for Decided goal 2. The page's reader is "someone with a phone and five minutes".
+    What the player notices: today the Play button is at the very end of the start page. Measured: y 2100 on a 390x844 phone and y 1988 on a 1280x800 window, about two and a half screens down, and 18 presses of Tab with a keyboard. Everything on the way already has a good default (a place, a car and the Easy level), so nothing there has to be chosen first. After this task a bar at the bottom of the screen always shows Play with the chosen place, car and level, and one tap or one Tab starts the match.
+    Settled by lookup: is this already filed or decided? -> no. WRECK-T15 built the page and WRECK-T31 changed its words. No record moves Play.
+    Settled by lookup: does it change the order of the page? -> no. The map, garage, controls card, World Drive and Training stay where they are. Only Play moves out of the last row into the bar.
+    Sizing (Rule 19): risk high, band_meaning span. The start page is the way into every mode, so the button, its styles and its place in the reading order land together.
+  design: |
+    INVARIANT only-play-starts: only the Play button starts a match (WRECK-T15).
+    INVARIANT live-loader: a picked point is still passed to the live city loader (WRECK-T15).
+    1. src/ui/StartScreen.tsx: a `<div className="play-bar">` becomes the first child of the `section` labelled "Start screen". It holds a one-line summary of the selected place, vehicle name and difficulty label, then the existing Play button (`className="play"`, the same onClick). The Play button leaves `.start-buttons`, so the page has exactly one button named "Play". World Drive, its note and Training stay in `.start-buttons`, one under the other or side by side as they fit.
+    2. src/styles.css: `.play-bar` is `position: fixed` to the bottom edge, over the page, at most as wide as `main`, with the safe-area inset under it, and a solid background. The summary is cut with an ellipsis and never makes the bar taller. `.start` gets a bottom padding of at least the bar's height, so the bar never hides the last button or the footer. On a short sideways phone (`max-height: 480px`) the bar is one row high.
+    3. The bar is not shown while a city loads, when a place is refused or during a match, because it is part of the start section only.
+    4. tests/unit/play-in-reach.test.tsx, with these exact titles:
+       - "WRECK-T46: Play is the first control of the start section and names what it starts": render App. The first focusable control inside the section labelled "Start screen" is the one button named "Play". The bar's text holds the selected place, the vehicle name and the level label, and changes when each of the three is changed.
+       - "WRECK-T46: the play bar is fixed to the bottom of the screen and leaves the page readable": in src/styles.css `.play-bar` is fixed with a bottom of 0, and `.start` has a bottom padding.
+       - "WRECK-T46: the play bar is gone once a match loads": press Play. The bar is not in the page while the city loads and during the match.
+  acceptance:
+    - claim: "invariant:only-play-starts — only the Play button starts a match"
+      kind: guard
+      proof: "unit test: WRECK-T15: only the Play button starts a match"
+    - claim: "invariant:live-loader — a picked point is still passed to the live city loader"
+      kind: guard
+      proof: "unit test: WRECK-T15: a picked point is passed to the live city loader"
+    - claim: "Play is the first control of the start section and says which place, car and level it starts"
+      proof: "unit test: WRECK-T46: Play is the first control of the start section and names what it starts"
+    - claim: "The bar stays at the bottom of the screen and does not hide the end of the page"
+      proof: "unit test: WRECK-T46: the play bar is fixed to the bottom of the screen and leaves the page readable"
+    - claim: "The bar is not shown while a city loads or during a match"
+      proof: "unit test: WRECK-T46: the play bar is gone once a match loads"
+    - claim: "The start page renders the bar"
+      proof: "grep: play-bar in src/ui/StartScreen.tsx"
+  falsifier: |
+    Each of these should fail a test:
+    - Leave Play in the last row of the page: the first-control test fails.
+    - Show a fixed text instead of the selected place: the names-what-it-starts check fails.
+    - Make the bar part of the page flow: the fixed-bar test fails.
+    - Render the bar outside the start section: the gone-once-a-match-loads test fails.
+  note: |
+    Filed from a play session in a real browser on 2026-12-24, asked for by the owner. It depends on WRECK-T45 only because both edit src/styles.css.

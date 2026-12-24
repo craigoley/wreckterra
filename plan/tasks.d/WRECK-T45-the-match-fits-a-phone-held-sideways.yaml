@@ -1,0 +1,62 @@
+- id: WRECK-T45
+  title: Fit the whole match on a phone held sideways, so the arena, the health bar and every weapon button are on the screen at once
+  repo: wreckterra
+  depends_on:
+    - WRECK-T40
+  priority: 1
+  type: implement
+  verify: auto
+  principles:
+    tdd: strict
+  budget_usd: 20
+  risk: high
+  band_meaning: span
+  origin: operator-request#play-every-game-2026-12-24
+  files:
+    - src/styles.css
+    - src/App.tsx
+    - src/game/WorldDrive.tsx
+    - tests/unit/sideways-phone.test.tsx
+  status: queued
+  attempts: 0
+  rationale: |
+    Research: the roadmap (https://github.com/craigoley/wreckterra/blob/HEAD/plan/roadmap.md) lists Decided goal 2, "Every match feels good on a phone", with plan/feel-checklist.md (https://github.com/craigoley/wreckterra/blob/HEAD/plan/feel-checklist.md) as the bar. This task is for Decided goal 2. Its seventh line says the game plays on an iPhone with touch controls.
+    What the player notices: today a match cannot be played on a phone held sideways. Measured at 844x390 in a match: Fire starts at y 397, Missile at 413 and Mine at 488, all below the bottom of the screen, and only the top strip of the arena shows. The site header and the HUD card take the height, and the arena under them is a page block with a 260 px minimum height. After this task the match fills a sideways phone: the arena is the whole screen, the health and clock lie over its top edge, and every button is in reach.
+    Also seen at 390x844 upright: the "Drag to steer" text lies over the map credit, the Mine button covers the credit's link, and in Training the Fire and Mine buttons run past the bottom of the screen because the checklist pushes the arena down.
+    Settled by lookup: is this already filed or decided? -> no. No record in plan/tasks.d changes the sideways layout. The rule in src/styles.css under "A short landscape view" only makes the buttons smaller.
+    Settled by lookup: does it change the look of the game? -> no. The same HUD, arena and buttons are used. Only their place on a short sideways screen changes.
+    Sizing (Rule 19): risk high, band_meaning span. The match and World Drive share the styles, so both have to be right together.
+  design: |
+    INVARIANT mine-cluster: the Mine button keeps its own place in the touch weapon cluster (WRECK-T40).
+    INVARIANT only-play-starts: only the Play button starts a match (WRECK-T15).
+    1. src/styles.css: in the existing `@media (max-height: 480px) and (orientation: landscape)` block, `.drive` becomes `position: fixed; inset: 0; margin: 0; z-index: 5`, with a padding of the safe-area insets and the page background, so it covers the site header. `.drive-stage` and `.city-battle` fill it (`max-width: none; height: 100%; min-height: 0; max-height: none; aspect-ratio: auto`).
+    2. In the same block the HUD (`.hud`) and World Drive's heading row, tally, HUD and edge message lie over the top of the arena in one compact strip, with a translucent background, above the touch layer. Restart, Sound, Leave and Retry in it stay tappable and at least 44 px high. The strip must not cover the weapon cluster: at 320 px of height the cluster (Fire, Missile, Special, Brake and Mine) still fits under it, so shrink the buttons in this block if needed, never below 44 px. The results panel and the paused button lie over the strip.
+    3. The map credit stays on the screen and its link stays tappable in every layout, because the map licence asks for it. In both upright and sideways views it sits where neither `.steer-hint` nor `.weapons` covers it.
+    4. Upright, `max-width: 600px`: in a Training match the arena is short enough that the checklist, the arena and the whole weapon cluster fit in 844 px of height.
+    5. src/App.tsx and src/game/WorldDrive.tsx change only if a wrapper element or class is needed for the strip. No logic changes.
+    6. tests/unit/sideways-phone.test.tsx reads src/styles.css with the same small rule reader that tests/unit/mines.test.tsx uses (copy it or move it to a shared test helper), with these exact titles:
+       - "WRECK-T45: a match fills a phone held sideways": at 844x390, 667x375 and 568x320 `.drive` is fixed to all four edges and `.city-battle` has no minimum or maximum height left over. At 1280x800 and 390x844 `.drive` is not fixed.
+       - "WRECK-T45: every weapon button fits the height of a sideways phone": the height of the weapon cluster plus the strip is not more than the screen height at those three sizes, and every button is at least 44 px in both directions.
+       - "WRECK-T45: the map credit is not under the steering text or the weapon buttons": the credit's edge and the steering text's edge do not meet at 390x844 and 844x390, and the credit is above the touch layer.
+    7. The pull request says what was seen in a real browser at 844x390, 568x320 and 390x844, in a match, in Training and in World Drive, and gives the measured y of Fire and Mine for each.
+  acceptance:
+    - claim: "invariant:mine-cluster — the Mine button keeps its own place in the touch weapon cluster"
+      kind: guard
+      proof: "unit test: WRECK-T40: the Mine button has its own place in the touch weapon cluster"
+    - claim: "invariant:only-play-starts — only the Play button starts a match"
+      kind: guard
+      proof: "unit test: WRECK-T15: only the Play button starts a match"
+    - claim: "At a sideways phone size the match covers the whole screen, and at other sizes it does not"
+      proof: "unit test: WRECK-T45: a match fills a phone held sideways"
+    - claim: "Every weapon button fits a sideways phone and stays big enough for a thumb"
+      proof: "unit test: WRECK-T45: every weapon button fits the height of a sideways phone"
+    - claim: "The map credit stays clear of the steering text and the weapon buttons"
+      proof: "unit test: WRECK-T45: the map credit is not under the steering text or the weapon buttons"
+  falsifier: |
+    Each of these should fail a test:
+    - Remove `position: fixed` from the sideways block: the fills-the-phone test fails.
+    - Put back the 260 px minimum height: the fills-the-phone test fails.
+    - Make Fire 9rem high in the sideways block: the fits-the-height test fails.
+    - Move the credit back under the weapon cluster: the credit test fails.
+  note: |
+    Filed from a play session in a real browser on 2026-12-24, asked for by the owner. The numbers above were measured in Chromium with touch emulation, not on a real phone. Physical-device receipts stay with WRECK-T6.

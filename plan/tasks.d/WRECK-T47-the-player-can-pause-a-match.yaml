@@ -1,0 +1,68 @@
+- id: WRECK-T47
+  title: Let the player pause a match and carry on, with a Pause button and the Escape or P key
+  repo: wreckterra
+  depends_on:
+    - WRECK-T46
+  priority: 1
+  type: implement
+  verify: auto
+  principles:
+    tdd: strict
+  budget_usd: 20
+  risk: high
+  band_meaning: span
+  origin: operator-request#play-every-game-2026-12-24
+  files:
+    - src/game/lifecycle.ts
+    - src/App.tsx
+    - src/game/WorldDrive.tsx
+    - src/styles.css
+    - tests/unit/player-pause.test.tsx
+  status: queued
+  attempts: 0
+  rationale: |
+    Research: the roadmap (https://github.com/craigoley/wreckterra/blob/HEAD/plan/roadmap.md) lists Decided goal 2, "Every match feels good on a phone", with plan/feel-checklist.md (https://github.com/craigoley/wreckterra/blob/HEAD/plan/feel-checklist.md) as the bar. This task is for Decided goal 2. Its player has "five minutes", which is often interrupted.
+    What the player notices: today there is no way to pause. Escape does nothing and there is no button. The match pauses only when the page is hidden or the graphics are lost, so a player who looks up for a few seconds is wrecked. On Easy, a car that stands still was wrecked in 28.6 seconds. The feel checklist says standing still gets you wrecked, and that stays true: this is a pause of the whole match, not safety inside it. After this task a Pause button beside Sound, or Escape or P, holds the match behind the "Paused" panel that already exists. A tap on it, or the same key, carries on.
+    Settled by lookup: is this already filed or decided? -> no. WRECK-T2 built the pause for a hidden page and its panel. No record gives the player a control for it.
+    Settled by lookup: is the key free? -> yes. src/input/controls.ts binds WASD, the arrows, Space, J, Q, K, E, L, U, R, B and Shift. Escape and P are not bound.
+    Settled by lookup: can a pause change a match time or a challenge? -> no. Times are counted in simulation ticks, and a held loop runs none.
+    Sizing (Rule 19): risk high, band_meaning span. The match and World Drive share one lifecycle, so both get the control together.
+  design: |
+    INVARIANT tap-resume: a hidden page still pauses the match, and a tap resumes it with no burst of ticks (WRECK-T2).
+    INVARIANT sound-passive: sound still never changes the match (WRECK-T23).
+    1. src/game/lifecycle.ts: PageLifecycle gains `hold(): boolean`, for a player's own pause. It does what a hidden page does (loop held, audio suspended, controls cleared through onPause) and returns false, doing nothing, when the page is disposed, already paused or without graphics. `resume()` is unchanged and releases it.
+    2. src/App.tsx: the HUD row gets a button named "Pause" beside Sound, shown while the match runs and is not paused. It calls `runtimeRef.current?.hold()`. The existing panel "Paused — tap to resume" shows, and takes the focus when the player paused.
+    3. src/game/WorldDrive.tsx: the same button in `.world-drive-actions`, not shown while the wrecked panel shows.
+    4. Both views listen for Escape and P (either case). The first press holds and the next resumes. A repeated keydown from a held key, a press with Ctrl, Alt or Meta, a press inside a text field, and a press after the match has ended do nothing.
+    5. src/App.tsx: the help under the arena ends its keyboard sentence with "Escape or P pauses".
+    6. tests/unit/player-pause.test.tsx, with these exact titles:
+       - "WRECK-T47: the Pause button holds the match and a tap carries on from the same tick": press Pause and run 120 frames. The tick does not change and the panel shows. Tap the panel and the next frame adds only its own ticks.
+       - "WRECK-T47: Escape and P pause and resume, and a held key does it once": covers both keys, both cases and `repeat: true`.
+       - "WRECK-T47: a finished match and a lost view cannot be paused": `hold()` returns false in both, and no panel appears over the results.
+       - "WRECK-T47: World Drive pauses the same way": the button and Escape hold and release a World Drive.
+  acceptance:
+    - claim: "invariant:tap-resume — a hidden page still pauses the match and a tap still resumes it without a burst of ticks"
+      kind: guard
+      proof: "unit test: WRECK-T2: hidden pages pause and tap resume runs no catch-up burst"
+    - claim: "invariant:sound-passive — sound still never changes the match"
+      kind: guard
+      proof: "unit test: WRECK-T23: sound never changes the match"
+    - claim: "The Pause button holds the match, and a tap carries on from the same tick"
+      proof: "unit test: WRECK-T47: the Pause button holds the match and a tap carries on from the same tick"
+    - claim: "Escape and P pause and resume, once per press"
+      proof: "unit test: WRECK-T47: Escape and P pause and resume, and a held key does it once"
+    - claim: "A finished match and a lost view cannot be paused"
+      proof: "unit test: WRECK-T47: a finished match and a lost view cannot be paused"
+    - claim: "World Drive has the same pause"
+      proof: "unit test: WRECK-T47: World Drive pauses the same way"
+    - claim: "The help names the pause keys"
+      proof: "grep: Escape or P pauses in src/App.tsx"
+  falsifier: |
+    Each of these should fail a test:
+    - Show the panel without holding the loop: the same-tick check fails.
+    - Replay the time away on resume: the same-tick check fails.
+    - Toggle on every repeated keydown: the held-key check fails.
+    - Allow a pause after the match ends: the finished-match test fails.
+    - Wire only the city match: the World Drive test fails.
+  note: |
+    Filed from a play session in a real browser on 2026-12-24, asked for by the owner. It depends on WRECK-T46 only because both edit src/styles.css.
