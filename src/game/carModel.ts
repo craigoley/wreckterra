@@ -2,7 +2,7 @@
  * The combat cars, built in code: every part is shaped here, painted with vertex colours and merged,
  * so a whole car costs a few draw calls instead of one per part. No model files are shipped.
  */
-import { BoxGeometry, BufferGeometry, Color, ConeGeometry, CylinderGeometry, Float32BufferAttribute, Matrix4, Quaternion, Euler, Vector3 } from "three";
+import { BoxGeometry, BufferGeometry, Color, ConeGeometry, CylinderGeometry, Float32BufferAttribute, Group, InstancedMesh, Matrix4, Mesh, MeshBasicMaterial, Object3D, Quaternion, Euler, Vector3, type Material } from "three";
 
 export interface CarGeometry {
   /** Painted panels, armour, glass and weapons. */
@@ -206,4 +206,50 @@ export function createWheelGeometry(): BufferGeometry {
     wheel.box([0.42, 0.09, 0.09], DARK, [0, Math.cos(angle) * 0.17, Math.sin(angle) * 0.17], [angle, 0, 0]);
   }
   return wheel.merged();
+}
+
+const LAMPS = new MeshBasicMaterial({ vertexColors: true });
+
+export interface CarModel {
+  /** The whole car: turn it to its heading and lift it off the street. */
+  car: Group;
+  /** The body and its lamps, which lean on their springs while the wheels stay on the road. */
+  sprung: Group;
+  lamps: Mesh;
+  /** Roll all four wheels to `spin` and steer the front pair, in radians. A wreck has lost a front wheel. */
+  setWheels(spin: number, steer: number, wrecked: boolean): void;
+  dispose(): void;
+}
+
+/** A car ready to draw in three draw calls: the body, the lamps and all four wheels. */
+export function createCarModel(shape: { kind: string; color: string; trim: string; rammer: boolean }, paint: Material, tyre: Material): CarModel {
+  const { body, lamps: lit } = createCarGeometry(shape.kind, shape.color, shape.trim, shape.rammer);
+  const wheel = createWheelGeometry();
+  const car = new Group();
+  car.scale.set(...carScale(shape.kind));
+  const sprung = new Group();
+  const shell = new Mesh(body, paint);
+  shell.castShadow = shell.receiveShadow = true;
+  const lamps = new Mesh(lit, LAMPS);
+  const wheels = new InstancedMesh(wheel, tyre, WHEEL_SPOTS.length);
+  wheels.castShadow = true;
+  sprung.add(shell, lamps);
+  car.add(sprung, wheels);
+  const at = new Object3D();
+  at.rotation.order = "YXZ"; // roll first, then steer
+  const setWheels = (spin: number, steer: number, wrecked: boolean) => {
+    WHEEL_SPOTS.forEach(([x, z], i) => {
+      at.position.set(x, WHEEL_RADIUS, z);
+      at.rotation.set(spin, i < 2 ? steer : 0, 0);
+      at.scale.setScalar(wrecked && i === 1 ? 0 : 1);
+      at.updateMatrix();
+      wheels.setMatrixAt(i, at.matrix);
+    });
+    wheels.instanceMatrix.needsUpdate = true;
+  };
+  setWheels(0, 0, false);
+  return {
+    car, sprung, lamps, setWheels,
+    dispose() { body.dispose(); lit.dispose(); wheel.dispose(); wheels.dispose(); },
+  };
 }

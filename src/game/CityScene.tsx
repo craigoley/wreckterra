@@ -5,8 +5,8 @@ import type { Building, CityData, Road, Vec2 } from "../maps/city-compiler";
 import { CITY_PAD_RADIUS, MAX_BOTS, MINE_MAX_LIVE, MINE_TRIGGER_RADIUS } from "../sim/combat";
 import type { CombatAuthority, CombatSnapshot } from "../sim/contracts";
 import type { EventBus } from "../sim/world";
-import { CombatEffects } from "./CombatEffects";
-import { carScale, createCarGeometry, createWheelGeometry, WHEEL_RADIUS, WHEEL_SPOTS, type CarGeometry } from "./carModel";
+import { CombatEffects, wantsCalm } from "./CombatEffects";
+import { createCarModel, WHEEL_RADIUS } from "./carModel";
 import { angleDelta, ChaseCamera, type CameraRebase, type ChaseTarget, type FrameShift } from "./ChaseCamera";
 import { createCityMaterials, createSkyGeometry, FACADE_PALETTES, facadeVariant, GROUND_FLOOR_M, HAZE, ROAD_TILE_M, SKY_TOP, TILE_HEIGHT_M, TILE_WIDTH_M, type CityMaterials } from "./cityMaterials";
 import { FRAME_WINDOW, nextQuality, QUALITY_LEVELS, renderPixelRatio, sustainedFrameTime, type QualityLevel } from "./quality";
@@ -193,6 +193,8 @@ function addJunctions(roads: readonly Road[], builder: MeshBuilder): void {
 
 const STRIPE_M = 0.55;
 const CROSSING_M = 2.6;
+/** How much further from the junction than usual a crosswalk may lie to stay on a straight piece of street. */
+const CROSSING_SLACK_M = 4;
 
 /** Crosswalk stripes over each arm of a junction, one step back from where the streets overlap. */
 function addCrossings(roads: readonly Road[], builder: MeshBuilder): void {
@@ -204,22 +206,28 @@ function addCrossings(roads: readonly Road[], builder: MeshBuilder): void {
       const crossed = (atNode.get(id) ?? []).filter((other) => other !== road && other.name !== road.name && other.width >= 7);
       if (crossed.length === 0) return;
       const clear = Math.max(...crossed.map((other) => other.width)) / 2 + 1.2;
-      const p = road.points[i]!;
       for (const step of [-1, 1]) {
-        const q = road.points[i + step];
-        if (!q) continue;
-        const len = Math.hypot(q[0] - p[0], q[1] - p[1]);
-        // How far this arm runs before the road ends: a stub has no room for a crosswalk.
+        // Walk out along the arm. The paint goes on the first straight piece that holds all of it, so it never runs
+        // off the asphalt where the street bends.
         let arm = 0;
-        for (let j = i; road.points[j + step]; j += step) arm += Math.hypot(road.points[j + step]![0] - road.points[j]![0], road.points[j + step]![1] - road.points[j]![1]);
-        if (len < 1e-6 || arm < clear + CROSSING_M + 6) continue;
-        const ux = (q[0] - p[0]) / len;
-        const uz = (q[1] - p[1]) / len;
-        const at = (along: number, across: number): V3 => [p[0] + ux * along + uz * across, ROAD_Y, p[1] + uz * along - ux * across];
+        let spot: { from: Vec2; ux: number; uz: number; start: number } | null = null;
+        for (let j = i; road.points[j + step]; j += step) {
+          const a = road.points[j]!;
+          const q = road.points[j + step]!;
+          const len = Math.hypot(q[0] - a[0], q[1] - a[1]);
+          if (len < 1e-6) continue;
+          const start = Math.max(0, clear - arm);
+          if (!spot && arm + start <= clear + CROSSING_SLACK_M && start + CROSSING_M <= len) spot = { from: a, ux: (q[0] - a[0]) / len, uz: (q[1] - a[1]) / len, start };
+          arm += len;
+        }
+        // A stub has no room for a crosswalk.
+        if (!spot || arm < clear + CROSSING_M + 6) continue;
+        const { from: a, ux, uz, start } = spot;
+        const at = (along: number, across: number): V3 => [a[0] + ux * (start + along) + uz * across, ROAD_Y, a[1] + uz * (start + along) - ux * across];
         const stripes = Math.floor((road.width - 1) / (STRIPE_M * 2));
         for (let k = 0; k < stripes; k += 1) {
           const from = (k - (stripes - 1) / 2) * STRIPE_M * 2 - STRIPE_M / 2;
-          builder.quad([at(clear, from), at(clear + CROSSING_M, from), at(clear + CROSSING_M, from + STRIPE_M), at(clear, from + STRIPE_M)], [[0, 0], [0, 0], [0, 0], [0, 0]], [0, 1, 0]);
+          builder.quad([at(0, from), at(CROSSING_M, from), at(CROSSING_M, from + STRIPE_M), at(0, from + STRIPE_M)], [[0, 0], [0, 0], [0, 0], [0, 0]], [0, 1, 0]);
         }
       }
     });
@@ -392,7 +400,6 @@ const CityMeshes = memo(function CityMeshes({ city, materials, pose }: { city: C
 
 /* ---------------------------------------------------------------- the cars */
 
-interface CarParts { car: CarGeometry; wheel: BufferGeometry }
 
 /** Sky and street as bare colours, for the paint and metal of the cars to mirror. */
 function Reflections({ onReady }: { onReady: (texture: Texture | null) => void }) {
@@ -487,35 +494,29 @@ export function hidesPlayer(camera: { x: number; z: number }, me: { x: number; z
   return aside < IN_THE_WAY_M && along > -IN_THE_WAY_M && along < length - 1.5;
 }
 
-const LAMPS = new MeshBasicMaterial({ vertexColors: true });
-
 function Fighter({ live, entry, color, sheen, contact }: { live: MutableRefObject<CombatSnapshot>; entry: FleetEntry; color: string; sheen: Texture | null; contact: Material }) {
   const root = useRef<Group>(null);
-  const body = useRef<Group>(null);
-  const frame = useRef<Group>(null);
-  const lamps = useRef<Mesh>(null);
-  const wheels = useRef<(Group | null)[]>([]);
   const bar = useRef<Group>(null);
   const fill = useRef<Mesh>(null);
-  const motion = useRef({ x: 0, z: 0, heading: 0, speed: 0, roll: 0, pitch: 0, steer: 0, lift: 0, dip: 0 });
-  const parts = useMemo<CarParts>(() => ({
-    car: createCarGeometry(entry.kind, color, entry.bot ? "#e0442f" : "#35b6ff", entry.role === "rammer"),
-    wheel: createWheelGeometry(),
-  }), [entry.kind, entry.bot, entry.role, color]);
-  useEffect(() => () => { parts.car.dispose(); parts.wheel.dispose(); }, [parts]);
+  const motion = useRef({ x: 0, z: 0, heading: 0, speed: 0, roll: 0, pitch: 0, steer: 0, lift: 0, spin: 0 });
+  const calm = useMemo(wantsCalm, []);
   // Only a rival can stand in the way, so only a rival's materials can turn see-through. They are made that way
   // from the start: switching it on during a fight would build a new shader and drop a frame.
   const paint = useMemo(() => new MeshStandardMaterial({ vertexColors: true, roughness: 0.42, metalness: 0.35, transparent: entry.bot }), [entry.bot]);
   const tyre = useMemo(() => new MeshLambertMaterial({ vertexColors: true, transparent: entry.bot }), [entry.bot]);
   useEffect(() => () => { paint.dispose(); tyre.dispose(); }, [paint, tyre]);
+  const model = useMemo(
+    () => createCarModel({ kind: entry.kind, color, trim: entry.bot ? "#e0442f" : "#35b6ff", rammer: entry.role === "rammer" }, paint, tyre),
+    [entry.kind, entry.bot, entry.role, color, paint, tyre],
+  );
+  useEffect(() => () => model.dispose(), [model]);
   useEffect(() => { paint.envMap = sheen; paint.envMapIntensity = 1; paint.needsUpdate = true; }, [paint, sheen]);
   useFrame(({ camera }, delta) => {
     const snapshot = live.current;
     const car = snapshot.vehicles.find((v) => v.playerId === entry.id);
     const r = root.current;
-    const b = body.current;
-    const f = frame.current;
-    if (!car || !r || !b || !f) return;
+    if (!car || !r) return;
+    const { car: b, sprung: f, lamps } = model;
     const m = motion.current;
     const dt = Math.max(1 / 240, Math.min(delta, 0.1));
     const turn = angleDelta(m.heading, car.heading) / dt;
@@ -533,22 +534,18 @@ function Fighter({ live, entry, color, sheen, contact }: { live: MutableRefObjec
     b.position.y = m.lift;
     f.rotation.set(car.alive ? m.pitch : 0.07, 0, car.alive ? m.roll : 0.16);
     f.position.y = car.alive ? 0 : -0.16;
-    wheels.current.forEach((wheel, i) => {
-      if (!wheel) return;
-      wheel.visible = car.alive || i !== 1;
-      wheel.rotation.y = i < 2 ? m.steer : 0;
-      wheel.children[0]!.rotation.x += (car.speed * dt) / WHEEL_RADIUS;
-    });
+    m.spin = (m.spin + (car.speed * dt) / WHEEL_RADIUS) % (Math.PI * 2);
+    model.setWheels(m.spin, m.steer, !car.alive);
     if (entry.bot) {
       const seen = hidesPlayer(camera.position, snapshot.vehicles[0]!, car) ? SEE_THROUGH : 1;
       paint.opacity = tyre.opacity = paint.opacity + (seen - paint.opacity) * settle;
     }
-    if (lamps.current) lamps.current.visible = car.alive && paint.opacity > 0.8;
-    // A burnt car keeps its shape and loses its colour. A hit car flares for a moment.
+    lamps.visible = car.alive && paint.opacity > 0.8;
+    // A burnt car keeps its shape and loses its colour. A hit car flares for a moment, unless the player asked for less motion.
     paint.color.set(car.alive ? "#ffffff" : "#5c524b");
     paint.roughness = car.alive ? 0.42 : 1;
     paint.envMapIntensity = car.alive ? 1 : 0.15;
-    const flare = car.alive ? Math.max(0, 1 - (snapshot.tick - car.lastHitTick) / 7) : 0;
+    const flare = car.alive && !calm ? Math.max(0, 1 - (snapshot.tick - car.lastHitTick) / 7) : 0;
     paint.emissive.setRGB(flare * 0.42, flare * 0.2, flare * 0.12);
     const g = bar.current;
     if (g) {
@@ -564,17 +561,7 @@ function Fighter({ live, entry, color, sheen, contact }: { live: MutableRefObjec
   return (
     <group ref={root}>
       <mesh rotation-x={-Math.PI / 2} position={[0, MINE_DISC_Y - 0.02, 0]} material={contact} renderOrder={1} dispose={null}><planeGeometry args={[4.6, 4.6]} /></mesh>
-      <group ref={body} scale={carScale(entry.kind)}>
-        <group ref={frame}>
-          <mesh geometry={parts.car.body} material={paint} castShadow receiveShadow dispose={null} />
-          <mesh ref={lamps} geometry={parts.car.lamps} material={LAMPS} dispose={null} />
-        </group>
-        {WHEEL_SPOTS.map(([x, z], i) => (
-          <group key={i} ref={(w) => { wheels.current[i] = w; }} position={[x, WHEEL_RADIUS, z]}>
-            <mesh geometry={parts.wheel} material={tyre} castShadow dispose={null} />
-          </group>
-        ))}
-      </group>
+      <primitive object={model.car} dispose={null} />
       <group ref={bar} position={[0, 3.9, 0]}>
         <mesh renderOrder={8}><planeGeometry args={[2.5, 0.3]} /><meshBasicMaterial color="#1a1210" transparent opacity={0.75} depthTest={false} fog={false} /></mesh>
         <mesh ref={fill} position={[0, 0, 0.01]} renderOrder={9}><planeGeometry args={[2.4, 0.2]} /><meshBasicMaterial color="#ff5a3c" transparent depthTest={false} fog={false} toneMapped={false} /></mesh>

@@ -54,6 +54,10 @@ export function shakeFromEvents(events: readonly SimEvent[], playerId: string = 
 
 /* ---------------------------------------------------------------- the effects */
 
+/** The player asked the device for less motion: no flashes of light and no camera jolt. */
+export const wantsCalm = (): boolean =>
+  typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
 const WRECK_BURN_SECONDS = 40;
 const DEBRIS_COUNT = 60;
 /** The player's car jumping this far between frames is a new match or a new square, never driving. */
@@ -62,6 +66,8 @@ const JUMP_M = 40;
 const SKID_ANGLE = 0.16;
 const SKID_SPEED = 7;
 const SKID_LENGTH_M = 1;
+/** How far ahead of a car its missile is after its first step. */
+const POINT_BLANK_M = 2.6;
 
 /** Visual-only randomness: a small LCG, never the simulation's generator, so effects cannot change a match. */
 function lcg(seed: number): () => number {
@@ -74,8 +80,8 @@ function lcg(seed: number): () => number {
 
 interface Chunk { life: number; x: number; y: number; z: number; vx: number; vy: number; vz: number; turn: number; spin: number; size: number }
 interface Spot { x: number; z: number; heading: number }
-/** Where a car was a frame ago, and where its newest length of rubber begins. */
-interface Trail extends Spot { rubber: Spot | null }
+/** Where a car was at the last tick that was drawn, and where its newest length of rubber begins. */
+interface Trail extends Spot { rubber: Spot | null; tick: number }
 
 interface Fx {
   smoke: ParticleLayer;
@@ -86,7 +92,6 @@ interface Fx {
   chunks: Chunk[];
   nextChunk: number;
   rand: () => number;
-  /** The player asked the device for less motion: no flash of light and no camera jolt. */
   calm: boolean;
   shake: number;
   beat: number;
@@ -110,7 +115,7 @@ function createFx(): Fx {
     chunks: Array.from({ length: DEBRIS_COUNT }, () => ({ life: 0, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, turn: 0, spin: 0, size: 0 })),
     nextChunk: 0,
     rand: lcg(20261124),
-    calm: typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+    calm: wantsCalm(),
     shake: 0,
     beat: 0,
     missiles: new Map(),
@@ -169,7 +174,7 @@ function explode(fx: Fx, x: number, z: number, big: boolean): void {
 
 function emit(fx: Fx, effect: Effect): void {
   if (effect.kind === "muzzle") {
-    fx.fire.spawn({ life: 0.05, x: effect.x, y: 1.95, z: effect.z, size: between(fx, 0.55, 0.95), r: 3, g: 2.1, b: 0.9, soft: true });
+    if (!fx.calm) fx.fire.spawn({ life: 0.05, x: effect.x, y: 1.95, z: effect.z, size: between(fx, 0.55, 0.95), r: 3, g: 2.1, b: 0.9, soft: true });
   } else if (effect.kind === "tracer") {
     const toX = effect.toX ?? effect.x;
     const toZ = effect.toZ ?? effect.z;
@@ -187,10 +192,12 @@ const rearWheel = (car: Spot, side: number): [number, number] => {
 };
 
 /** What a car gives off as it goes: smoke when it is hurt, fire when it is wrecked, a boost flame, tyre smoke and rubber in a slide. */
-function carEffects(fx: Fx, car: CombatVehicleState, tick: number, dt: number, onBeat: boolean): void {
+function carEffects(fx: Fx, car: CombatVehicleState, tick: number, onBeat: boolean): void {
   const fx0 = Math.sin(car.heading);
   const fz0 = Math.cos(car.heading);
   const was = fx.trails.get(car.playerId);
+  // A fast screen draws the same tick more than once. A car that has had no time to move has not stopped sliding.
+  const dt = was ? (tick - was.tick) / TICK_RATE : 0;
   if (car.alive) {
     const health = car.health / car.maxHealth;
     if (health < 0.45 && onBeat) {
@@ -198,11 +205,12 @@ function carEffects(fx: Fx, car: CombatVehicleState, tick: number, dt: number, o
       fx.smoke.spawn({ life: between(fx, 0.8, 1.3), x: car.x + fx0 * 1.4, y: 1.3, z: car.z + fz0 * 1.4, vx: between(fx, -0.4, 0.4), vy: 2.4, vz: between(fx, -0.4, 0.4), size: 0.35 + (0.45 - health) * 1.2, grow: 1.1, r: grey, g: grey, b: grey, a: 0.6 });
       if (health < 0.25) fx.fire.spawn({ life: 0.35, x: car.x + fx0 * 1.3, y: 1.15, z: car.z + fz0 * 1.3, vy: 1.9, size: 0.55, grow: -0.5, r: 1.9, g: 0.8, b: 0.2, cool: true });
     }
-    if (car.boost > 0) {
+    if (car.boost > 0 && (!was || dt > 0)) {
       for (const side of [-0.5, 0.5]) fx.fire.spawn({ life: 0.16, x: car.x - fx0 * 2.4 + fz0 * side, y: 0.6, z: car.z - fz0 * 2.4 - fx0 * side, vx: -fx0 * 9, vz: -fz0 * 9, size: 0.3, grow: -1, stretch: 0.13, r: 0.7, g: 1.4, b: 2.6 });
     }
+    if (was && dt <= 0) return;
     let rubber = was?.rubber ?? null;
-    if (was && dt > 0) {
+    if (was) {
       const here: Spot = { x: car.x, z: car.z, heading: car.heading };
       const dx = car.x - was.x;
       const dz = car.z - was.z;
@@ -222,7 +230,7 @@ function carEffects(fx: Fx, car: CombatVehicleState, tick: number, dt: number, o
         }
       }
     }
-    fx.trails.set(car.playerId, { x: car.x, z: car.z, heading: car.heading, rubber });
+    fx.trails.set(car.playerId, { x: car.x, z: car.z, heading: car.heading, rubber, tick });
     return;
   }
   if (car.wreckedTick === null || !onBeat) return;
@@ -254,6 +262,7 @@ export function CombatEffects({ live, bus }: { live: MutableRefObject<CombatSnap
     const before = me && fx.trails.get(me.playerId);
     // A restart rewinds the clock and a World Drive moves the world: drop what was burning.
     if (snapshot.tick < fx.lastTick || (me && before && Math.hypot(me.x - before.x, me.z - before.z) > JUMP_M)) wipe(fx);
+    const ticked = snapshot.tick > fx.lastTick;
     fx.lastTick = snapshot.tick;
 
     const events = bus.current.events.splice(0);
@@ -264,11 +273,22 @@ export function CombatEffects({ live, bus }: { live: MutableRefObject<CombatSnap
     }
     if (!fx.calm) fx.shake = Math.max(fx.shake, shakeFromEvents(events));
 
+    // A missile fired into a wall right in front of the car is gone before it can be drawn: burst at the car's nose.
+    for (const event of events) {
+      if (event.kind !== "missile-launched" || snapshot.missiles.some((m) => m.ownerId === event.playerId && !fx.missiles.has(m.id))) continue;
+      const shooter = snapshot.vehicles.find((car) => car.playerId === event.playerId);
+      if (!shooter) continue;
+      const x = shooter.x + Math.sin(shooter.heading) * POINT_BLANK_M;
+      const z = shooter.z + Math.cos(shooter.heading) * POINT_BLANK_M;
+      if (!placed.some((p) => Math.hypot(p.x - x, p.z - z) < 7)) explode(fx, x, z, false);
+    }
+
     // Missile trails, and a burst where a missile ended that no hit already announced.
     const flying = new Set<number>();
     for (const m of snapshot.missiles) {
       flying.add(m.id);
       fx.missiles.set(m.id, { x: m.x, z: m.z });
+      if (!ticked) continue;
       const bx = m.x - Math.sin(m.heading) * 0.9;
       const bz = m.z - Math.cos(m.heading) * 0.9;
       fx.smoke.spawn({ life: 0.9, x: bx, y: 1.3, z: bz, vy: 0.4, size: 0.32, grow: 1.4, r: 0.38, g: 0.37, b: 0.36, a: 0.45 });
@@ -282,7 +302,7 @@ export function CombatEffects({ live, bus }: { live: MutableRefObject<CombatSnap
     fx.beat += dt;
     const onBeat = fx.beat >= 0.05;
     if (onBeat) fx.beat %= 0.05;
-    for (const car of snapshot.vehicles) carEffects(fx, car, snapshot.tick, dt, onBeat);
+    for (const car of snapshot.vehicles) carEffects(fx, car, snapshot.tick, onBeat);
 
     fx.smoke.update(dt, camera.position);
     fx.fire.update(dt, camera.position);

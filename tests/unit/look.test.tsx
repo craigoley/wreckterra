@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 import { cleanup, render } from "@testing-library/react";
 import { readFileSync } from "node:fs";
-import { Mesh, ShaderLib, type BufferGeometry, type InstancedBufferGeometry } from "three";
+import { InstancedMesh, Matrix4, Mesh, MeshBasicMaterial, ShaderLib, Vector3, type BufferGeometry, type InstancedBufferGeometry } from "three";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { createCarGeometry, createWheelGeometry } from "../../src/game/carModel";
+import { createCarGeometry, createCarModel, createWheelGeometry, WHEEL_SPOTS } from "../../src/game/carModel";
 import { cameraReach, chaseShot } from "../../src/game/ChaseCamera";
 import { buildCityGeometry, createLeaves, fleetPaint, hidesPlayer } from "../../src/game/CityScene";
 import { CombatEffects } from "../../src/game/CombatEffects";
@@ -62,6 +62,30 @@ it("a car is three merged shapes, whatever it is built from, and each build has 
   expect(createWheelGeometry().getAttribute("position").count / 3).toBeLessThan(400);
 });
 
+it("a car is drawn in three pieces: the body, the lamps and all four wheels", () => {
+  for (const [kind, rammer] of [["switchback", false], ["rivet", true], ["voltage", false]] as const) {
+    const model = createCarModel({ kind, color: "#e88b43", trim: "#35b6ff", rammer }, new MeshBasicMaterial(), new MeshBasicMaterial());
+    const pieces: Mesh[] = [];
+    model.car.traverse((part) => { if (part instanceof Mesh) pieces.push(part); });
+    expect(pieces).toHaveLength(3);
+    const wheels = pieces.find((part) => part instanceof InstancedMesh) as InstancedMesh;
+    expect(wheels.count).toBe(4);
+    const wheel = (i: number) => { const m = new Matrix4(); wheels.getMatrixAt(i, m); return m; };
+    const forward = (i: number) => new Vector3(1, 0, 0).transformDirection(wheel(i));
+    model.setWheels(1.3, 0.4, false);
+    WHEEL_SPOTS.forEach(([x, z], i) => {
+      const at = new Vector3().setFromMatrixPosition(wheel(i));
+      expect([at.x, at.z]).toEqual([Math.fround(x), Math.fround(z)]);
+      // The axle stays level while the wheel rolls. Only the front pair steers.
+      expect(forward(i).y).toBeCloseTo(0, 5);
+      expect(forward(i).z).toBeCloseTo(i < 2 ? -Math.sin(0.4) : 0, 5);
+    });
+    model.setWheels(1.3, 0.4, true);
+    expect([0, 1, 2, 3].map((i) => Math.abs(wheel(i).determinant()) > 0.5)).toEqual([true, false, true, true]);
+    model.dispose();
+  }
+});
+
 it("only live particles are drawn, a full layer reuses the oldest, and they die on time", () => {
   const layer = createParticles(4, "smoke");
   expect(drawn(layer.mesh)).toBe(0);
@@ -102,20 +126,29 @@ it("marks stay on the street until the oldest makes room", () => {
   marks.dispose();
 });
 
-it("every crosswalk stripe faces up and lies on a street", () => {
-  const { crossings } = buildCityGeometry(city);
+it.each(["midtown", "chicago-loop", "sf-downtown", "shibuya"])("every crosswalk stripe faces up and lies wholly on the asphalt of one street: %s", (id) => {
+  const town = parseCity(JSON.parse(readFileSync(`public/maps/${id}/city.json`, "utf8")));
+  const { crossings } = buildCityGeometry(town);
   const position = crossings!.getAttribute("position");
-  expect(position.count).toBeGreaterThan(400);
-  const toRoad = (x: number, z: number) => Math.min(...city.roads.flatMap((road) => road.points.slice(1).map((b, i) => {
+  const normal = crossings!.getAttribute("normal");
+  expect(position.count).toBeGreaterThan(200);
+  // The street as it is drawn: one rectangle for each straight piece of road.
+  const pieces = town.roads.flatMap((road) => road.points.slice(1).map((b, i) => {
     const a = road.points[i]!;
-    const [dx, dz] = [b[0] - a[0], b[1] - a[1]];
-    const t = Math.max(0, Math.min(1, ((x - a[0]) * dx + (z - a[1]) * dz) / (dx * dx + dz * dz || 1)));
-    return Math.hypot(x - a[0] - t * dx, z - a[1] - t * dz) - road.width / 2;
-  })));
-  for (let i = 0; i < position.count; i += 1) {
-    expect(crossings!.getAttribute("normal").getY(i)).toBe(1);
-    expect(toRoad(position.getX(i), position.getZ(i))).toBeLessThan(0.5);
+    const length = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+    return { a, length, ux: (b[0] - a[0]) / length, uz: (b[1] - a[1]) / length, half: road.width / 2 };
+  }));
+  const on = (piece: (typeof pieces)[number], x: number, z: number) => {
+    const along = (x - piece.a[0]) * piece.ux + (z - piece.a[1]) * piece.uz;
+    const across = Math.abs((x - piece.a[0]) * piece.uz - (z - piece.a[1]) * piece.ux);
+    return along > -0.01 && along < piece.length + 0.01 && across < piece.half;
+  };
+  const off: number[] = [];
+  for (let i = 0; i < position.count; i += 4) {
+    const corners = [0, 1, 2, 3].map((k) => [position.getX(i + k), position.getZ(i + k)] as const);
+    if (normal.getY(i) !== 1 || !pieces.some((piece) => corners.every(([x, z]) => on(piece, x, z)))) off.push(i / 4);
   }
+  expect(off).toEqual([]);
 });
 
 it("an upright phone sees the car from further back and a wide screen as before", () => {
@@ -134,7 +167,8 @@ function effects() {
   render(<CombatEffects live={live} bus={bus} />);
   const [smoke, fire] = made.particles.slice(-2) as ReturnType<typeof createParticles>[];
   const street = made.marks.at(-1) as ReturnType<typeof createStreetMarks>;
-  const frame = (dt = 1 / 60) => stage.frame({}, dt);
+  // One drawn frame, `ticks` of the simulation after the last. A fast screen also draws frames with no new tick.
+  const frame = (ticks = 1) => { live.current.tick += ticks; stage.frame({}, 1 / 60); };
   frame();
   return { live, bus, frame, me: live.current.vehicles[0]!, smoke: () => drawn(smoke!.mesh), fire: () => drawn(fire!.mesh), marks: () => marked(street.mesh) };
 }
@@ -155,17 +189,20 @@ it("a wreck throws fire and smoke, scorches the street and jolts the player's ca
   expect(stage.camera.position).not.toEqual(before);
   Object.assign(fx.me, { alive: true, health: fx.me.maxHealth, wreckedTick: null });
   fx.live.current.tick = 0;
-  fx.frame();
+  fx.frame(0);
   expect([fx.smoke(), fx.fire(), fx.marks()]).toEqual([0, 0, 0]);
 });
 
-it("a slide leaves rubber on the road and straight driving does not", () => {
+it.each([60, 120, 144])("a slide leaves rubber on the road and straight driving does not, on a screen of %i Hz", (rate) => {
   const fx = effects();
+  let shown = 0;
   const drive = (sideways: number, frames: number) => {
     for (let i = 0; i < frames; i += 1) {
       fx.me.x += (Math.sin(fx.me.heading) + Math.cos(fx.me.heading) * sideways) * 0.3;
       fx.me.z += (Math.cos(fx.me.heading) - Math.sin(fx.me.heading) * sideways) * 0.3;
       fx.frame();
+      // The frames a fast screen draws before the next tick show the same cars again.
+      for (shown += rate / 60 - 1; shown >= 1; shown -= 1) fx.frame(0);
     }
   };
   drive(0, 30);
@@ -186,7 +223,17 @@ it("a missile that ends without a hit still bursts, and hurt or boosting cars sh
   fx.live.current.missiles = [];
   fx.frame();
   expect(fx.marks()).toBe(1);
-  fx.live.current.tick = -1; fx.frame();
+  // Fired into a wall right ahead, a missile is gone in the tick it was launched, and no hit names it.
+  fx.bus.current.events.push({ v: CONTRACT_VERSION, kind: "missile-launched", tick: 1, playerId: PLAYER_ID, targetId: null });
+  fx.frame();
+  expect(fx.marks()).toBe(2);
+  // One that flies on bursts only where it ends.
+  fx.bus.current.events.push({ v: CONTRACT_VERSION, kind: "missile-launched", tick: 1, playerId: PLAYER_ID, targetId: null });
+  fx.live.current.missiles = [{ id: 2, ownerId: PLAYER_ID, x: fx.me.x + 2, z: fx.me.z, heading: 0, targetId: null }];
+  fx.frame();
+  expect(fx.marks()).toBe(2);
+  fx.live.current.missiles = [];
+  fx.live.current.tick = -1; fx.frame(0);
   Object.assign(fx.me, { health: fx.me.maxHealth * 0.1, boost: 30 });
   for (let i = 0; i < 6; i += 1) fx.frame();
   expect(fx.fire()).toBeGreaterThan(2);
@@ -222,15 +269,20 @@ it("a blast close to the camera loses its glare and one far away keeps it", () =
   expect(strength(6)).toBeCloseTo(1, 5);
 });
 
-it("a player who asked for less motion gets no flash and no camera jolt, and still sees the wreck", () => {
+it("a player who asked for less motion gets no flash and no camera jolt, and still sees the shot and the wreck", () => {
+  // A car that is wrecked by gunfire: the simulation sends the shot, the hit and the wreck together.
   const wreck = () => {
     made.particles.length = 0;
     made.marks.length = 0;
     const fx = effects();
     const before = { ...stage.camera.position };
-    fx.bus.current.events.push({ v: CONTRACT_VERSION, kind: "wrecked", tick: 1, playerId: PLAYER_ID, byId: null, x: fx.me.x, z: fx.me.z });
+    const at = { v: CONTRACT_VERSION, tick: 1, x: fx.me.x, z: fx.me.z } as const;
+    fx.bus.current.events.push({ ...at, kind: "shot", playerId: "bot-1", toX: at.x + 9, toZ: at.z });
     fx.frame();
-    const seen = { fire: fx.fire(), marks: fx.marks(), jolted: stage.camera.position.x !== before.x };
+    const shot = fx.fire();
+    fx.bus.current.events.push({ ...at, kind: "wrecked", playerId: PLAYER_ID, byId: "bot-1" });
+    fx.frame();
+    const seen = { shot, fire: fx.fire(), marks: fx.marks(), jolted: stage.camera.position.x !== before.x };
     cleanup();
     return seen;
   };
@@ -239,7 +291,9 @@ it("a player who asked for less motion gets no flash and no camera jolt, and sti
   try {
     const calm = wreck();
     expect(usual.jolted).toBe(true);
-    expect(calm).toEqual({ fire: usual.fire - 1, marks: 1, jolted: false });
+    // Without the flash at the gun, and then without the flash of the blast as well.
+    expect(calm).toEqual({ shot: usual.shot - 1, fire: usual.fire - 2, marks: 1, jolted: false });
+    expect(calm.shot).toBeGreaterThan(0);
   } finally { vi.unstubAllGlobals(); }
 });
 
