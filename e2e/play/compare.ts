@@ -19,23 +19,31 @@ function numberIn(fact: Fact): number {
 }
 
 /**
- * What this play did that the earlier ones never did. A fact that was the same every time is news as soon as it moves.
+ * What this play did that the earlier ones never did, and what is gone from it. A fact that was the same every time is news as soon as it moves.
  * A number that moves from play to play is news only when it lies further outside than all of them lie apart,
  * because the same game played twice by the same player gives other numbers.
  */
 export function changesSince(earlier: PlayReport[], report: PlayReport): string[] {
-  return report.sessions.flatMap((session) => {
-    const before = earlier.flatMap((play) => play.sessions.filter(({ name }) => name === session.name))
-    const factsOf = ({ finished, facts }: PlaySession): PlaySession["facts"] => ({ "got to the end": finished, ...facts })
-    return Object.entries(factsOf(session)).flatMap(([name, now]) => {
-      const values = before.map((play) => factsOf(play)[name]).filter((value) => value !== undefined)
+  const factsOf = ({ finished, facts }: PlaySession): PlaySession["facts"] => ({ "got to the end": finished, ...facts })
+  const names = new Set([...earlier, report].flatMap((play) => play.sessions.map(({ name }) => name)))
+  return [...names].flatMap((name) => {
+    const before = earlier.flatMap((play) => play.sessions.filter((session) => session.name === name)).map(factsOf)
+    const session = report.sessions.find((played) => played.name === name)
+    const inEach = (times: number) => times >= ENOUGH_PLAYS && times === before.length
+    if (!session) return inEach(earlier.length) ? [`${name}: was not played. It was in each of the last ${earlier.length} plays of main.`] : []
+    const facts = factsOf(session)
+    return [...new Set([...Object.keys(facts), ...before.flatMap(Object.keys)])].flatMap((fact) => {
+      const now = facts[fact]
+      const values = before.map((play) => play[fact]).filter((value) => value !== undefined)
+      if (now === undefined) return inEach(values.length) ? [`${name}: "${fact}" is missing. It was in each of the last ${values.length} plays of main.`] : []
       if (values.length < ENOUGH_PLAYS || values.includes(now)) return []
-      if (new Set(values).size === 1) return [`${session.name}: "${name}" is ${now}. It was ${values[0]} in each of the last ${values.length} plays of main.`]
+      if (new Set(values).size === 1) return [`${name}: "${fact}" is ${now}. It was ${values[0]} in each of the last ${values.length} plays of main.`]
       const numbers = values.map(numberIn)
+      if (numbers.some(Number.isNaN)) return []
       const [low, high, number] = [Math.min(...numbers), Math.max(...numbers), numberIn(now)]
       const apart = high - low
-      if (!(number > high + apart || number < low - apart)) return []
-      return [`${session.name}: "${name}" is ${now}. It was between ${low} and ${high} in the last ${values.length} plays of main.`]
+      if (number <= high + apart && number >= low - apart) return []
+      return [`${name}: "${fact}" is ${now}. It was between ${low} and ${high} in the last ${values.length} plays of main.`]
     })
   })
 }
@@ -43,7 +51,15 @@ export function changesSince(earlier: PlayReport[], report: PlayReport): string[
 if (import.meta.main) {
   const [folder, file] = process.argv.slice(2) as [string, string]
   const read = (path: string) => JSON.parse(readFileSync(path, "utf8")) as PlayReport
-  const earlier = readdirSync(folder).map((play) => read(join(folder, play, "report.json")))
+  // A play that broke off early can leave no report, or half of one. The others still count.
+  const earlier = readdirSync(folder).flatMap((play) => {
+    try {
+      return [read(join(folder, play, "report.json"))]
+    } catch (error) {
+      console.log(`::warning title=An earlier play was left out::Run ${play} has no report that can be read (${(error as Error).name}).`)
+      return []
+    }
+  })
   const report = read(file)
   const changes = changesSince(earlier, report)
   writeFileSync(file, `${JSON.stringify({ ...report, comparedWith: earlier.map(({ commit }) => commit), changes }, null, 2)}\n`)
