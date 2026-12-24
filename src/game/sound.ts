@@ -2,7 +2,7 @@ import type { SimEvent } from "../sim/contracts";
 
 export const SOUND_KEY = "wreckterra.sound.v1";
 const IMPACT_SPEED = 8;
-const CUES_PER_FRAME = 6;
+export const CUES_PER_FRAME = 6;
 const MASTER_VOLUME = 0.2;
 
 // Each voice specifies its waveform, pitch sweep in Hz, and duration and delay in seconds.
@@ -19,6 +19,8 @@ const VOICES = {
   won: [["triangle", 392, 392, 0.14], ["triangle", 523, 523, 0.14, 0.1], ["triangle", 659, 659, 0.22, 0.2]],
   lost: [["sine", 310, 275, 0.16], ["triangle", 207, 140, 0.25, 0.13]],
   lock: [["sine", 960, 960, 0.055], ["sine", 1220, 1220, 0.055, 0.085]],
+  "mine-laid": [["square", 620, 540, 0.03], ["square", 780, 700, 0.03, 0.05], ["triangle", 520, 1250, 0.12, 0.09]],
+  "mine-blast": [["sine", 150, 38, 0.5], ["triangle", 300, 70, 0.28], ["noise", 0, 0, 0.4]],
 } satisfies Record<string, Voice[]>;
 
 interface Cue {
@@ -51,16 +53,19 @@ export function cuesFor(
       if (event.status !== "running") own.unshift({ kind: event.status, volume: 0.85, pitch: 1 });
       continue;
     }
+    // A bot never lays a mine in this slice, and the player cannot hear one dropped far away.
+    if (kind === "mine-laid" && event.playerId !== playerId) continue;
+    const voice = kind === "hit" && event.weapon === "mine" ? "mine-blast" : kind;
     if (kind === "hit" && event.targetId === playerId) {
-      own.push({ kind, volume: 1, pitch: 0.62 });
+      own.push({ kind: voice, volume: 1, pitch: 0.62 });
     } else if (event.playerId === playerId || (kind === "wrecked" && event.byId === playerId)) {
-      own.push({ kind, volume: 0.75, pitch: 1 });
+      own.push({ kind: voice, volume: 0.75, pitch: 1 });
     } else {
       const origin = "x" in event ? event
         : kind === "pickup" ? scene?.pickups.find((pad) => pad.id === event.padId)
         : scene?.vehicles.find((car) => car.playerId === event.playerId);
       const distance = player && origin ? Math.hypot(player.x - origin.x, player.z - origin.z) : 80;
-      remote.push({ kind, volume: 0.55 / (1 + distance / 35), pitch: 1 });
+      remote.push({ kind: voice, volume: 0.55 / (1 + distance / 35), pitch: 1 });
     }
   }
   remote.sort((a, b) => b.volume - a.volume);
