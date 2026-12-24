@@ -6,6 +6,8 @@ Use the existing Remudero admission, task ownership, test runner and review gate
 
 Run `npm run typecheck`, `npm test`, `npm run build` and `npm run security` for relevant changes. Tests must have nonzero counts; fail on empty selection. Use one worker locally and preserve shared test slots. Record actual head SHA, command and outcome. Hosted checks, semantic review, merged source, deployment and live device acceptance are separate claims.
 
+`npm run play` plays whole matches in a real browser (a phone upright, a phone on its side, a computer with a keyboard) and writes what it saw to `play-report/`: `report.json` and pictures. It takes about three minutes. Run it when a change touches how a match looks or plays, and look at the pictures. `play.yml` runs the same on GitHub for every change to the game, and the fleet can start it there at any time. It is not a required check. It plays the Midtown that is in the build and never calls the public map servers. The scene is drawn in software there, so its frame times say nothing about how smooth the game is.
+
 Keep simulation fixed-tick, seeded and independent of React/rendering. Network authority, input and snapshot contracts must remain versionable. OSM-derived data requires source receipts, ODbL compliance and visible attribution. Public map/geocoding endpoints are not an unbounded runtime backend. No new paid service without authorization.
 
 This starter is onboarding preparation, not WRECK-T1 implementation credit. Its garage is a preview; do not claim playable combat or geographic fidelity from it. Future plans must name real caller files and file only a qualified frontier. Preserve the broader roadmap without fabricated caller files or guard exceptions.

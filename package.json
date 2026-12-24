@@ -14,6 +14,7 @@
     "test:unit": "vitest run tests/unit --maxWorkers=1",
     "test:coverage": "vitest run --coverage --maxWorkers=1",
     "preview": "vite preview --host 127.0.0.1",
+    "play": "playwright test --config playwright.play.config.ts",
     "security": "npm audit --audit-level=low"
   },
   "dependencies": {
@@ -26,6 +27,7 @@
     "three": "0.187.0"
   },
   "devDependencies": {
+    "@playwright/test": "1.66.1",
     "@testing-library/react": "16.3.3",
     "@types/node": "26.6.12",
     "@types/react": "19.3.4",
