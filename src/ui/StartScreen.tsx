@@ -8,7 +8,7 @@
  * `useStartFlow` owns the flow (start -> loading -> playing, or refused) so `App` can drive it; the
  * map is created through the `MapFactory` seam so tests (and devices without WebGL) can replace it.
  */
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { VehicleScene, VEHICLES, type Vehicle } from "../game/VehicleScene";
 import type { LatLon } from "../maps/city-cache";
 import type { CityData } from "../maps/city-compiler";
@@ -484,18 +484,30 @@ export function StartScreen({ flow, search, selected, onSelectVehicle, createMap
   const [mode] = useState(controlsMode);
   const [factory] = useState<MapFactory | null>(() => createMap ?? (webglAvailable() ? createMapLibreMap : null));
   const { phase, picked } = flow;
+  const panel = useRef<HTMLElement>(null);
+  const panelHeading = useRef<HTMLHeadingElement>(null);
+  const panelPhase = phase.name === "loading" || phase.name === "refused" ? phase.name : null;
+  const panelPlace = phase.name === "loading" || phase.name === "refused" ? phase.place : null;
+  // A phone held sideways shows only the title above this panel: bring it into view and give it focus.
+  // Keyed on the phase and the place, so a new progress message in the same phase does not scroll again.
+  useLayoutEffect(() => {
+    if (panelPhase === null) return;
+    const section = panel.current;
+    if (section && typeof section.scrollIntoView === "function") section.scrollIntoView({ block: "start" });
+    panelHeading.current?.focus({ preventScroll: true });
+  }, [panelPhase, panelPlace]);
 
   if (phase.name === "loading") {
-    return <section className="start-loading" aria-label="Loading the city">
-      <h2>Building {phase.place.name}</h2>
+    return <section ref={panel} className="start-loading" aria-label="Loading the city">
+      <h2 ref={panelHeading} tabIndex={-1}>Building {phase.place.name}</h2>
       <p role="status">{phase.message}</p>
       <button type="button" onClick={flow.changePlace}>Cancel</button>
     </section>;
   }
   if (phase.name === "refused") {
     const retryable = phase.kind === "retryable";
-    return <section className="start-refused" aria-label="Place refused">
-      <h2>{retryable ? `Could not load ${phase.place.name}` : `${phase.place.name} cannot be played`}</h2>
+    return <section ref={panel} className="start-refused" aria-label="Place refused">
+      <h2 ref={panelHeading} tabIndex={-1}>{retryable ? `Could not load ${phase.place.name}` : `${phase.place.name} cannot be played`}</h2>
       <p role="alert">{phase.reason}</p>
       <div className="start-actions">
         {retryable && <button type="button" onClick={flow.retry}>Try again</button>}
