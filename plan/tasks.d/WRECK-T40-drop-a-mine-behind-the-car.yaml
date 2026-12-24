@@ -94,7 +94,7 @@
       proof: "unit test: WRECK-T40: the Mine button, the R key and the HUD lay a mine and show when the next is ready"
     - claim: "The simulation exports the mine's blast damage as a rule constant of 35"
       proof: "grep: export const MINE_DAMAGE = 35 in src/sim/combat.ts"
-    - claim: "The touch weapon group renders the Mine button"
+    - claim: "The Mine button has its own place in the touch weapon cluster"
       proof: "grep: action-mine in src/styles.css"
     - claim: "The HUD renders the mine readiness (JSX render site)"
       proof: "grep: <MineStat in src/game/Hud.tsx"
