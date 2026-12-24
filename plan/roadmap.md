@@ -1,9 +1,15 @@
 # Wreckterra roadmap
 
-A goal under **Decided** comes from a ruling or from this repository's own documents. A goal under **Proposed** is a
-suggestion: it comes after every decided goal and the owner may strike it. Goals are in order. Check what is already live
-before you plan, because this page says where the product is going and not what is built. Each task should change something
-a player can see, do or rely on. If nothing here is worth building next, plan nothing.
+A goal under **Decided** comes from a ruling or from this repository's own documents. Goals are in order. A goal added
+later under **Proposed** comes after them, and the owner may strike it. Check what is already live and what is in an open
+pull request before you plan, because this page says where the product is going and not what is built. Each task should
+change something a player can see, do or rely on.
+
+**How far to go:** on 2026-12-24 the owner asked for better graphics, look, feel, interface and gameplay, and left the
+choices to whoever plans and builds. So a better-looking or more enjoyable round is reason enough for a task. Judge
+from the round as a player sees it: is it clear what to do, does it look good, is it fun, where would I stop? A play
+report, where there is one, has pictures of it. Plan one or two tasks at a time, the ones a player gains most from,
+and leave a goal alone once it is reached. If every goal here is reached, plan nothing.
 
 **Who it is for:** someone with a phone and five minutes who wants to wreck cars in a city they know.
 
@@ -19,17 +25,33 @@ a player can see, do or rely on. If nothing here is worth building next, plan no
    and no progress is lost to a closed tab.
 4. **Play with other people, last.** Online play starts only once the solo game is good, and only with an authority that
    survives loss and reconnects.
+5. **Challenge a friend to a city.** A link opens the same place, car and difficulty, with the winning time to beat. The
+   link is live (WRECK-T39); do not redo it.
+6. **Bots that fight in different ways.** A match has three kinds of bot that a player can tell apart from across the
+   street and beats in different ways. The gunner is live and the Rammer is WRECK-T43, so one more kind reaches this goal.
+7. **Every hit tells you something.** A player always knows who hit them, from where, and what they just did, and a wreck
+   feels bigger than a scratch. Players who asked for less motion or no sound still get all of it. The full-screen match
+   with its new panels and pause, the marks that point to an attacker, named wrecks, the numbers after a match, the
+   engine sound and the calmer Easy level are the work of December 2026; do not redo those.
+8. **Each city looks like itself.** Someone who sees a picture from two tour cities can tell which is which, by light,
+   colour, streets and buildings. The new cars, smoke, fire, afternoon light, shop fronts and crosswalks are the work of
+   December 2026; do not redo those. The streets and the shapes of the buildings stay real, and a phone keeps its steady
+   frame rate.
+9. **One more match.** After a match the player sees one clear thing to try next, such as a medal not yet earned, a city
+   not yet won or an own best time to beat, and starts it with one tap. New records are new entries beside the saved
+   progress. They stay on the device, and what is saved today keeps its entries and its format.
 
-Always: original cars, drivers, names, sounds and art, and real cities from OpenStreetMap with its attribution.
+## Always true
 
-## Proposed
-
-5. **Challenge a friend to a city.** A link opens the same place, car and difficulty, with the score to beat.
-6. **More to fight.** A new original enemy or weapon that changes how a match is played, one at a time.
+- Original cars, drivers, names, sounds and art, and real cities from OpenStreetMap with its attribution.
+- The same seed and the same driving replay the same match. A change to Normal, Hard or Training rules is the stated point
+  of its task and never a side effect.
+- What a player did is saved on the device only.
 
 ## Not now
 
 - A paid service. That needs the owner's approval first.
+- Accounts, collecting player data, or a shared leaderboard and how it scores. Those stay with the owner.
 - Anything copied from an existing game.
 - README or cleanup work of its own. It goes in the task that makes it necessary.
 
