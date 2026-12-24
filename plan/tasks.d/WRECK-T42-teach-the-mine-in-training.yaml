@@ -1,0 +1,55 @@
+- id: WRECK-T42
+  title: Add "Hit a target with a mine" to the Training checklist, so Training teaches every weapon before it says all moves are learned
+  repo: wreckterra
+  depends_on:
+    - WRECK-T40
+    - WRECK-T24
+  priority: 1
+  type: implement
+  verify: auto
+  principles:
+    tdd: strict
+  budget_usd: 10
+  risk: medium
+  origin: architect
+  files:
+    - src/game/training.ts
+    - tests/unit/mine-training.test.tsx
+  status: queued
+  attempts: 0
+  rationale: |
+    Research: the roadmap (https://github.com/craigoley/wreckterra/blob/HEAD/plan/roadmap.md) lists Proposed goal 6, "More to fight. A new original enemy or weapon that changes how a match is played". WRECK-T40 adds that weapon, a mine dropped behind the car. This task is for Proposed goal 6: a new weapon only changes play once the player knows to use it.
+    What the player notices: the Training run (WRECK-T24) exists to teach the controls with "a checklist of moves to learn". Its steps in src/game/training.ts are Drive, Land a gun hit, Lock on and fire a missile, Use your special, Grab a pickup and Wreck a target. After WRECK-T40, Training would still tell a player "Training: all moves learned" when they have never dropped a mine, and the README sends players to Training to "learn the controls". After this task the checklist has a seventh line, "Hit a target with a mine", ticked the first time one of the player's own mines goes off under a target car. The title counts down from "7 to go". Training bots never fire (WRECK-T24), so they drive into mines like any chaser.
+    Settled by lookup: is this already filed or decided? -> not filed. WRECK-T40's note names this task, and no other shard touches src/game/training.ts. WRECK-T24 decided that Training's checklist teaches the moves and earns nothing.
+    Settled by lookup: does the HUD need an edit? -> no. TrainingChecklist in src/game/Hud.tsx maps over TRAINING_STEPS and counts what is left, and trainingComplete( iterates TRAINING_STEPS, so a new entry shows and counts with no HUD change.
+    Settled by lookup: do the merged Training tests survive a seventh step? -> yes. "WRECK-T24: the checklist follows only the player's own moves" compares the done ids after six events it sends, and none of them is a mine hit, so its list stays the six ids. "WRECK-T24: training starts in pinned Midtown without a tile request and earns nothing" compares the list items against TRAINING_STEPS.length, not a literal six.
+    Settled by lookup: which goal comes first? -> Proposed goal 6, as settled in WRECK-T40's rationale.
+    Settled by lookup: does it collide with other work? -> no. It edits only src/game/training.ts and its own test, so it can be built at the same time as WRECK-T41. No README or docs line lists the Training steps.
+    Sizing: risk medium. One module (src/game/training.ts) and its new test, one concern: the Training step for the mine.
+  design: |
+    INVARIANT own-moves-only: the checklist still follows only the player's own moves, and a bot's events never tick a step (WRECK-T24).
+    INVARIANT training-earns-nothing: a training run still starts in pinned Midtown with no tile request and earns nothing (WRECK-T24).
+    1. src/game/training.ts: TrainingStepId gains "mine". TRAINING_STEPS gains `{ id: "mine", label: "Hit a target with a mine" }` after "special". stepFor( returns "mine" for a `hit` event whose playerId is the player and whose `weapon === "mine"`. A `spawned` event for the player still resets every step. trainingComplete( needs all seven. No other file changes.
+    2. tests/unit/mine-training.test.tsx, with these exact titles (the acceptance proofs name them):
+       - "WRECK-T42: a mine hit by the player ticks the mine step and nothing else does": a `hit` with weapon "mine" and playerId PLAYER_ID ticks "mine". The same hit with a bot's playerId, and a gun hit by the player, do not tick "mine". A player `spawned` event clears it.
+       - "WRECK-T42: Training lists the mine step and completes only once it is done": with the six older steps done, trainingComplete( is false. Adding "mine" makes it true. In the running app's Training run, the checklist shows "Hit a target with a mine" and its title reads "Training: 7 to go" at the start. On the pinned Midtown training match, a player mine laid in front of a target car that then drives over it ticks the step.
+  acceptance:
+    - claim: "invariant:own-moves-only — the checklist still follows only the player's own moves"
+      kind: guard
+      proof: "unit test: WRECK-T24: the checklist follows only the player's own moves"
+    - claim: "invariant:training-earns-nothing — Training still starts in pinned Midtown with no tile request and earns nothing"
+      kind: guard
+      proof: "unit test: WRECK-T24: training starts in pinned Midtown without a tile request and earns nothing"
+    - claim: "Only a mine hit by the player ticks the mine step, and a respawn clears it"
+      proof: "unit test: WRECK-T42: a mine hit by the player ticks the mine step and nothing else does"
+    - claim: "Training shows the mine step, counts seven, and is complete only once the mine step is done"
+      proof: "unit test: WRECK-T42: Training lists the mine step and completes only once it is done"
+    - claim: "The Training module detects a mine hit (the branch, not a bare label)"
+      proof: 'grep: weapon === "mine" in src/game/training.ts'
+  falsifier: |
+    Each of these should fail a test:
+    - Tick the mine step on any player hit: the gun-hit check of the ticks test fails.
+    - Tick it on a bot's mine hit: the ticks test fails, and so does the WRECK-T24 own-moves guard if the player check is dropped elsewhere.
+    - Add the step to the list but leave it out of trainingComplete(: the completes test fails.
+  note: |
+    Filed by the architect (PLAN expand) for roadmap Proposed goal 6, as the Training follow-up WRECK-T40's note names. It depends on WRECK-T40 and shares no file with WRECK-T41.

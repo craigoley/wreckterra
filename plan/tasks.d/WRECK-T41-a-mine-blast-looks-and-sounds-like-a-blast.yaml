@@ -1,0 +1,81 @@
+- id: WRECK-T41
+  title: Make a mine blast look and sound like a blast and make laying a mine click, so the player knows a mine dropped and that it went off
+  repo: wreckterra
+  depends_on:
+    - WRECK-T40
+    - WRECK-T23
+  priority: 1
+  type: implement
+  verify: auto
+  principles:
+    tdd: strict
+  budget_usd: 20
+  risk: high
+  band_meaning: span
+  origin: architect
+  files:
+    - src/sim/contracts.ts
+    - src/sim/combat.ts
+    - src/game/sound.ts
+    - src/game/CombatEffects.tsx
+    - tests/unit/mine-feedback.test.tsx
+  status: queued
+  attempts: 0
+  rationale: |
+    Research: the roadmap (https://github.com/craigoley/wreckterra/blob/HEAD/plan/roadmap.md) lists Proposed goal 6, "More to fight. A new original enemy or weapon that changes how a match is played", and Decided goal 2 makes plan/feel-checklist.md (https://github.com/craigoley/wreckterra/blob/HEAD/plan/feel-checklist.md) the bar for every match. Line 3 of that checklist says every hit has a visual, audio or camera response. This task is for Proposed goal 6, the weapon WRECK-T40 adds, held to that bar.
+    What the player notices: after WRECK-T40 alone, laying a mine makes no sound and shows no flash. The only sign is a small disc behind the car, which the chase camera often hides. A mine going off is drawn as gun sparks with the plain hit thud, because effectsFromEvents( in src/game/CombatEffects.tsx makes an explosion only for weapon "missile", and cuesFor( in src/game/sound.ts turns every hit into the same "hit" cue. So a 35-damage blast that stops a bot looks and sounds like one 4-damage bullet. After this task, a press on Mine plays a short original click-and-chirp, and only when a mine was really laid. A blast shows the missile's explosion and smoke and plays its own low boom, quieter with distance. Camera shake is left out, because in this slice only the player lays mines and a player's own mine never goes off under them. The Sound switch still silences both.
+    Settled by lookup: is this already filed or decided? -> not filed. WRECK-T40 adds the mine with no new event and no voice, and its note names this task. VOICES in src/game/sound.ts holds shot, missile-launched, hit, wrecked, pickup, special, launch, impact, won, lost and lock only. WRECK-T23 decided that every combat event gets its own original synthesized cue.
+    Settled by lookup: which goal comes first? -> Proposed goal 6, as settled in WRECK-T40's rationale (Decided goals 1 to 3 merged or held on the owner, goal 4 needs the owner, goal 5 merged as WRECK-T39).
+    Settled by lookup: can a new event change replays? -> not when no mine is laid. The `mine-laid` event is emitted only when a mine is laid, so the WRECK-T26 pinned trace, which lays none, keeps its hash. That test is this task's guard.
+    Settled by lookup: does it collide with other work? -> it edits src/sim/contracts.ts and src/sim/combat.ts after WRECK-T40, which it depends on. WRECK-T42 edits only src/game/training.ts and its own test, so the two can be built at the same time. No README or docs line describes sounds or effects.
+    Sizing (Rule 19): risk high, band_meaning span. The laying event (contracts.ts, combat.ts) and the two places that answer it and the blast (sound.ts, CombatEffects.tsx) must land together. A cue with no event never plays, and an event with no cue changes nothing the player notices.
+  design: |
+    INVARIANT skirmish-unchanged: a seeded match in which no mine is laid gives the same snapshots and events as before, on every level and in training. The WRECK-T26 pinned trace hash still matches.
+    INVARIANT sound-never-changes-match: playing sound never changes the match (WRECK-T23).
+    INVARIANT capped-cues: every combat event and a new lock still get their own cue, capped per frame (WRECK-T23).
+    INVARIANT sound-switch-remembered: the Sound switch is remembered and silences every cue (WRECK-T23).
+    INVARIANT visible-effects: combat events still become visible effects (WRECK-T12).
+    1. src/sim/contracts.ts: the SimEvent union gains `{ kind: "mine-laid"; playerId: string; x: number; z: number }` with the usual stamp. Nothing else changes.
+    2. src/sim/combat.ts: when a car lays a mine (WRECK-T40's rule), emit one `mine-laid` event with the owner and the mine's x and z. A refused press (cooldown, the cap, a wrecked car) emits nothing. Nothing else in the rule changes.
+    3. src/game/sound.ts: VOICES gains "mine-laid" (a short two-part click with a rising chirp) and "mine-blast" (a low noise burst with a falling tone, longer than "hit"). Both are synthesized in this file like the other voices, with no sample files. cuesFor( maps a player's `mine-laid` to a "mine-laid" cue at the player volume, and ignores a bot's. It maps a `hit` with weapon "mine" to "mine-blast" in place of "hit": full volume when the player is the target, the player volume when the player laid it, and falling off with distance like other remote cues otherwise. Ordering and CUES_PER_FRAME are unchanged.
+    4. src/game/CombatEffects.tsx: effectsFromEvents( turns a `hit` with `weapon === "mine"` into an "explosion" at the event's x and z, as a missile hit does. shakeFromEvents(, smoke, tracers and the rest are unchanged.
+    5. tests/unit/mine-feedback.test.tsx, with these exact titles (the acceptance proofs name them):
+       - "WRECK-T41: laying a mine emits one mine-laid event and a refused press emits none": on the pinned Midtown city, one `mine: true` input emits exactly one `mine-laid` with PLAYER_ID and the mine's position. Pressing again during the cooldown, at the cap, or with a wrecked car emits none.
+       - "WRECK-T41: a laid mine and a mine blast each get their own capped cue": cuesFor( gives "mine-laid" for the player's event and nothing for a bot's. A mine `hit` gives "mine-blast" and no "hit" cue, at full volume on the player and quieter far away. With more than CUES_PER_FRAME events, at most CUES_PER_FRAME cues come back. With sound muted, playing them reaches no audio node.
+       - "WRECK-T41: a mine blast shows an explosion where the mine was": effectsFromEvents( gives one "explosion" at the x and z of a mine hit, and still gives "sparks" for a gun hit and an "explosion" for a missile hit.
+  acceptance:
+    - claim: "invariant:skirmish-unchanged — a match in which no mine is laid replays the pinned WRECK-T26 trace on every level and in training"
+      kind: guard
+      proof: "unit test: WRECK-T26: a match without free drive replays exactly as before"
+    - claim: "invariant:sound-never-changes-match — playing sound never changes the match"
+      kind: guard
+      proof: "unit test: WRECK-T23: sound never changes the match"
+    - claim: "invariant:capped-cues — every combat event and a new lock still get their own capped cue"
+      kind: guard
+      proof: "unit test: WRECK-T23: every combat event and a new lock get their own capped cue"
+    - claim: "invariant:sound-switch-remembered — the Sound switch is remembered and silences every cue"
+      kind: guard
+      proof: "unit test: WRECK-T23: the sound switch is remembered and silences every cue"
+    - claim: "invariant:visible-effects — combat events still become visible effects"
+      kind: guard
+      proof: "unit test: WRECK-T12: combat events become visible effects"
+    - claim: "Laying a mine emits exactly one mine-laid event, and a refused press emits none"
+      proof: "unit test: WRECK-T41: laying a mine emits one mine-laid event and a refused press emits none"
+    - claim: "A laid mine and a mine blast each play their own original cue, capped per frame and silenced by the switch"
+      proof: "unit test: WRECK-T41: a laid mine and a mine blast each get their own capped cue"
+    - claim: "A mine blast draws an explosion where the mine was, and gun and missile hits keep their effects"
+      proof: "unit test: WRECK-T41: a mine blast shows an explosion where the mine was"
+    - claim: "The simulation emits the laying event (emit site, not a bare type)"
+      proof: "grep: mine-laid in src/sim/combat.ts"
+    - claim: "The sound module has the mine blast voice"
+      proof: "grep: mine-blast in src/game/sound.ts"
+    - claim: "The effects turn a mine hit into an explosion (the branch, not a bare mention)"
+      proof: 'grep: weapon === "mine" in src/game/CombatEffects.tsx'
+  falsifier: |
+    Each of these should fail a test:
+    - Emit `mine-laid` on every press, including refused ones: the one-event test fails.
+    - Leave the mine hit on the plain "hit" cue: the capped-cue test fails, because no "mine-blast" comes back.
+    - Draw a mine hit as sparks: the explosion test fails.
+    - Emit a `mine-laid` event at match start: the WRECK-T26 pinned hash changes and its guard fails.
+  note: |
+    Filed by the architect (PLAN expand) for roadmap Proposed goal 6 and feel-checklist line 3, as the follow-up WRECK-T40's note names. It depends on WRECK-T40 and shares no file with WRECK-T42.

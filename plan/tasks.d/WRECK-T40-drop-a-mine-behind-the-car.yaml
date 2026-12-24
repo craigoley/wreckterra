@@ -1,0 +1,106 @@
+- id: WRECK-T40
+  title: Give every car a mine it drops behind it with its own button, so a bot on the player's tail can be led over it, hurt and slowed
+  repo: wreckterra
+  depends_on:
+    - WRECK-T12
+    - WRECK-T16
+    - WRECK-T36
+  priority: 1
+  type: implement
+  verify: auto
+  principles:
+    tdd: strict
+  budget_usd: 30
+  risk: high
+  band_meaning: span
+  origin: architect
+  files:
+    - src/sim/contracts.ts
+    - src/sim/combat.ts
+    - src/input/intent.ts
+    - src/input/controls.ts
+    - src/game/TouchControls.tsx
+    - src/game/Hud.tsx
+    - src/game/CityScene.tsx
+    - src/styles.css
+    - tests/unit/mines.test.tsx
+  status: queued
+  attempts: 0
+  rationale: |
+    Research: the roadmap (https://github.com/craigoley/wreckterra/blob/HEAD/plan/roadmap.md) lists Proposed goal 6, "More to fight. A new original enemy or weapon that changes how a match is played, one at a time." This task is for Proposed goal 6. It is the earliest goal with work left that can be filed now (see below).
+    What the player notices: today every attack points forward. The gun is a forward hitscan, a missile needs a lock in a 0.4 rad cone ahead, and the three specials are a repair, a radial shockwave and a speed boost (src/sim/combat.ts, VEHICLE_SPECS in src/sim/arena.ts). Bots chase the player's car and weave once they are within 24 m (src/sim/bots.ts), so a bot on the player's tail can only be outrun or turned around on. After this task a fifth button, Mine, sits in the weapon controls, with the R and U keys and gamepad D-pad down. Pressing it drops a mine on the street just behind the car. The mine blinks until it arms, and any other car that drives over it takes a blast and is slowed. A chase becomes a trap: the player leads a bot down a street and drops a mine in its path. The HUD shows "Mine: ready" or the seconds until the next one, in a match and in a World Drive.
+    Settled by lookup: is this already filed or decided? -> not filed. No shard in plan/tasks.d mentions a mine, a new weapon or a new enemy. WRECK-T39's note says Proposed goal 6 was left out of that slice. WeaponKind in src/sim/contracts.ts is "gun" | "missile" | "special", and the touch weapon group in src/game/TouchControls.tsx holds Brake, Special, Missile and Fire only.
+    Settled by lookup: which goal comes first, and what is left of it? -> Proposed goal 6. WRECK-T39 recorded that Decided goals 1 to 3 are merged. Goal 1's one open item, rewards for encounters, would reverse WRECK-T26's ruling that "World Drive records nothing" and needs the owner. Goal 2's device receipts are held in WRECK-T6. Goal 4 waits on the solo-game evidence and on a room host, and the roadmap's Not now list says "A paid service. That needs the owner's approval first." Proposed goal 5 merged as WRECK-T39. Its left-out parts need a server, or a score that a drive and a training run do not have. That leaves goal 6.
+    Settled by lookup: a new enemy or a new weapon first? -> a weapon. The goal allows either, "one at a time". The pinned replay test "WRECK-T26: a match without free drive replays exactly as before" in tests/unit/world-drive.test.tsx hashes the full first and last snapshots and every event of seeded Midtown matches on every level and in training (SHA-256 ce542935…f9f92d7). A new enemy changes every match's bots and so that trace. A weapon used only on a press leaves a match where no mine is laid byte-identical, and the guard proves it. A new enemy stays a later goal-6 task.
+    Settled by lookup: is a mine copied from an existing game? -> no. A dropped mine is a generic mechanic, and the name "Mine" is a plain noun. The mine's look is drawn in this repo's own Three.js scene. This task adds no sound, and its cue is WRECK-T41, synthesized like WRECK-T23's.
+    Settled by lookup: can the new input break older inputs? -> no. InputCommand's combat fields are optional and its comment says "absent means not pressed, so version-1 drive-only inputs stay valid". `mine?: boolean` follows the same rule, so CONTRACT_VERSION stays 1.
+    Settled by lookup: free keys and buttons? -> KEY_ACTIONS in src/input/controls.ts binds arrows/WASD, b, shift, space/j, q/k and e/l, so r and u are free. Gamepad buttons 0 to 5 are fire, missile, special, brake and handbrake, so D-pad down (13) is free.
+    Settled by lookup: does it collide with other work? -> no. Every WRECK task up to T39 is merged and none is queued. WRECK-T41 (the mine's sound and blast) and WRECK-T42 (its Training step) depend on this task. The README does not list weapons or keys, so no docs line changes.
+    Sizing (Rule 19): risk high, band_meaning span. The rule and its contract (contracts.ts, combat.ts), the input path (intent.ts, controls.ts, TouchControls.tsx, styles.css), the readiness on the HUD (Hud.tsx) and the mine on the street (CityScene.tsx) must land together. A rule nobody can trigger, a button that does nothing, or a mine the player cannot see gives the player nothing.
+  design: |
+    INVARIANT skirmish-unchanged: a seeded match in which no car lays a mine gives the same snapshots and events as before, on every level and in training. The WRECK-T26 pinned trace hash still matches.
+    INVARIANT combat-rules: a city match still starts on road spawns with four armed bots and keeps its gun, missile, special, pickup and end rules (WRECK-T12).
+    INVARIANT one-intent: keyboard, gamepad and touch still reduce to one input intent (WRECK-T16).
+    INVARIANT missile-once-per-press: a held missile button still fires once per press (WRECK-T16).
+    INVARIANT match-hud: the city match still runs with its HUD (WRECK-T12).
+    INVARIANT drive-hud: a World Drive still shows health and missiles with no match clock, no Restart and one Sound switch (WRECK-T36).
+    INVARIANT carried-condition: crossing a square line keeps damage, missiles and the special cooldown, and Drive on starts a fresh car (WRECK-T34).
+    1. src/sim/contracts.ts: InputCommand gains `mine?: boolean` (absent means not pressed). WeaponKind gains "mine". `interface MineState { id: number; ownerId: string; x: number; z: number; armed: boolean }`. CombatSnapshot gains `mines?: readonly MineState[]`, which is omitted (no key at all) while no mine is on the street. CombatVehicleState gains `mineCooldown?: number`, omitted on a car until it lays its first mine. A match where nobody lays a mine therefore serializes exactly as before. CONTRACT_VERSION, MatchState and the SimEvent union are unchanged.
+    2. src/sim/combat.ts: export these as `export const` declarations, one per line (for example `export const MINE_DAMAGE = 35;`): MINE_COOLDOWN_TICKS = 240, MINE_ARM_TICKS = 30, MINE_LIFETIME_TICKS = 1200, MINE_MAX_LIVE = 3, MINE_TRIGGER_RADIUS = 2.5, MINE_DROP_BACK = 3, MINE_DAMAGE = 35 and MINE_SLOW = 0.35. submit accepts `mine` as an optional boolean, as it does `missile`. On a tick whose input has `mine: true`, a live car with no mine cooldown and fewer than MINE_MAX_LIVE live mines lays one. It goes MINE_DROP_BACK behind the car along its heading, or at the car's own position if that point is inside cover or outside the play bounds. Laying sets the car's mineCooldown to MINE_COOLDOWN_TICKS, which counts down each tick like specialCooldown. A mine arms MINE_ARM_TICKS after it is laid. Each tick, an armed mine goes off under the first live, not airborne car other than its owner within MINE_TRIGGER_RADIUS. The blast goes through the same damage path as a gun or missile hit: one `hit` event with weapon "mine", the owner as playerId, the damage and the mine's x and z, then a `wrecked` event with byId the owner if the car is wrecked. The car's speed is multiplied by MINE_SLOW. The mine is removed when it goes off or after MINE_LIFETIME_TICKS, and restart() clears every mine. Bots never set `mine` in this slice, so no bot draws from the rng for it, and bot brains do not steer around mines. carriedCondition( is unchanged, so a mine and its cooldown never cross a World Drive square line. The new square's match starts with no mines.
+    3. src/input/intent.ts: InputIntent gains `mine: boolean`, a one-shot latch. IDLE_INTENT sets it false, and toCommand writes `mine: intent.mine`.
+    4. src/input/controls.ts: TouchButton gains "mine". The latch becomes `{ missile, special, mine }`, set, sampled, consumed and cleared exactly like missile. KEY_ACTIONS maps r and u to "mine". Gamepad button 13 (D-pad down) latches a mine on its rising edge.
+    5. src/game/TouchControls.tsx: the "Weapon controls" group gains a HoldButton labelled "Mine" with class `action action-mine`, pressing "mine" through controls.touch like Missile. src/styles.css places .action-mine in the weapon cluster, at least 44 px on each side, and it does not overlap the steering pad or the other buttons in portrait or landscape.
+    6. src/game/Hud.tsx: add a shared `MineStat` that reads "Mine: ready" when the player car's mineCooldown is absent or 0, and otherwise "Mine: <ceil(cooldown / TICK_RATE)>s". Render `<MineStat` in the stats row of both Hud and DriveHud, after the special. Nothing else in either HUD changes.
+    7. src/game/CityScene.tsx: add `Mines({ live })`, mounted as `<Mines live={live} />` beside Missiles. It is a fixed pool of (MAX_BOTS + 1) * MINE_MAX_LIVE flat discs at street height, read every frame from `live.current.mines ?? []`. An unarmed mine blinks and an armed one glows steadily, in the owner's fleet colour. Unused slots are hidden.
+    8. tests/unit/mines.test.tsx, on the pinned Midtown city, with these exact titles (the acceptance proofs name them):
+       - "WRECK-T40: a mine is laid behind the car only on a press and arms before it can go off": with no `mine` input, a match's snapshots have no `mines` key and no `mineCooldown`. One `mine: true` input lays exactly one mine MINE_DROP_BACK behind the car with its id and owner, sets mineCooldown to MINE_COOLDOWN_TICKS, and holding `mine: true` lays no second mine until the cooldown ends. A bot placed on the mine before MINE_ARM_TICKS takes no damage, and the owner driving back over its own armed mine takes none.
+       - "WRECK-T40: a car that drives over an armed mine takes the blast and is slowed": a bot driven onto an armed mine takes MINE_DAMAGE, its speed drops to MINE_SLOW of what it was, one `hit` event with weapon "mine" and the owner as playerId is emitted, and the mine is gone. A blast that wrecks a bot emits `wrecked` with byId PLAYER_ID. An airborne car passes over unharmed.
+       - "WRECK-T40: mines expire, cap per car and are cleared by a restart": a fourth mine is refused while MINE_MAX_LIVE are live. A mine with no victim is gone after MINE_LIFETIME_TICKS. restart() leaves no `mines` key. A mine dropped against cover is laid at the car's position.
+       - "WRECK-T40: the Mine button, the R key and the HUD lay a mine and show when the next is ready": a pointer press on the button named "Mine" and an R keydown each give one intent with `mine: true`, which consume() clears. A held press does not latch again. In the running app the HUD reads "Mine: ready", and after a press it reads "Mine: 4s" and counts down to "Mine: ready". DriveHud shows the same reading.
+  acceptance:
+    - claim: "invariant:skirmish-unchanged — a match in which no mine is laid replays the pinned WRECK-T26 trace on every level and in training"
+      kind: guard
+      proof: "unit test: WRECK-T26: a match without free drive replays exactly as before"
+    - claim: "invariant:combat-rules — a city match still starts on road spawns and keeps its combat rules"
+      kind: guard
+      proof: "unit test: WRECK-T12: a city match starts on road spawns and keeps the combat rules"
+    - claim: "invariant:one-intent — every device still reduces to one input intent"
+      kind: guard
+      proof: "unit test: WRECK-T16: one input intent for every device"
+    - claim: "invariant:missile-once-per-press — a held missile button still fires once per press"
+      kind: guard
+      proof: "unit test: WRECK-T16: a held missile button fires once per press"
+    - claim: "invariant:match-hud — the city match still runs with its HUD"
+      kind: guard
+      proof: "unit test: WRECK-T12: the app runs the city match with a HUD"
+    - claim: "invariant:drive-hud — a World Drive still shows health and missiles with no match clock"
+      kind: guard
+      proof: "unit test: WRECK-T36: World Drive shows health and missiles but no match clock"
+    - claim: "invariant:carried-condition — crossing keeps damage and missiles, and Drive on starts a fresh car"
+      kind: guard
+      proof: "unit test: WRECK-T34: crossing into the next square keeps the car's damage and missiles, and Drive on starts a fresh car"
+    - claim: "A mine is laid behind the car only on a press, with a cooldown, and arms before it can go off, and never hurts its owner"
+      proof: "unit test: WRECK-T40: a mine is laid behind the car only on a press and arms before it can go off"
+    - claim: "A car that drives over an armed mine takes the blast through the normal damage path and is slowed"
+      proof: "unit test: WRECK-T40: a car that drives over an armed mine takes the blast and is slowed"
+    - claim: "Mines expire, are capped per car, are cleared by a restart and are never laid inside cover"
+      proof: "unit test: WRECK-T40: mines expire, cap per car and are cleared by a restart"
+    - claim: "The Mine button and key lay one mine per press and the match and drive HUDs show when the next is ready"
+      proof: "unit test: WRECK-T40: the Mine button, the R key and the HUD lay a mine and show when the next is ready"
+    - claim: "The simulation exports the mine's blast damage as a rule constant of 35"
+      proof: "grep: export const MINE_DAMAGE = 35 in src/sim/combat.ts"
+    - claim: "The touch weapon group renders the Mine button"
+      proof: "grep: action-mine in src/game/TouchControls.tsx"
+    - claim: "The HUD renders the mine readiness (JSX render site)"
+      proof: "grep: <MineStat in src/game/Hud.tsx"
+    - claim: "The city scene draws the mines on the street (JSX render site)"
+      proof: "grep: <Mines live= in src/game/CityScene.tsx"
+  falsifier: |
+    Each of these should fail a test:
+    - Always put a `mines: []` key or a `mineCooldown: 0` field in the snapshot: the WRECK-T26 pinned hash changes and its guard fails.
+    - Let the mine go off before it arms, or under its owner: the laid-on-a-press test fails.
+    - Apply the blast without the `hit` event or without the wreck credit: the drives-over test fails.
+    - Drop MINE_MAX_LIVE or the lifetime: the expire-and-cap test fails.
+    - Latch the mine on every held frame, or leave it out of consume(): the button test fails, and so does the WRECK-T16 once-per-press guard if the missile latch is touched.
+  note: |
+    Filed by the architect (PLAN expand) as the first task for roadmap Proposed goal 6, after WRECK-T39 merged. Left for later goal-6 tasks: bots that lay or avoid mines (a bot change alters the pinned replay trace, so it needs its own task and a deliberate re-pin), and a new enemy. WRECK-T41 adds the mine's own blast and laying sound. WRECK-T42 adds its Training step. Both depend on this task and share no file with each other.
