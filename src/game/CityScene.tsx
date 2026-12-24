@@ -319,6 +319,25 @@ const placeCanopy = (i: number, p: Vec2, d: Object3D, c: Color) => {
 const placePole = (_: number, p: Vec2, d: Object3D, c: Color) => { d.position.set(p[0], 3.4, p[1]); c.set("#66707a"); };
 const placeLamp = (_: number, p: Vec2, d: Object3D, c: Color) => { d.position.set(p[0], 6.9, p[1]); c.set("#ffe7a8"); };
 
+/**
+ * Leaves that open up between the camera and the player's car, so a tree top never fills the screen. They thin out in
+ * a fine dot pattern, which needs no sorting and costs nothing extra on a phone. `reach` is how far away the car is.
+ */
+export function createLeaves(): { material: MeshLambertMaterial; reach: { value: number } } {
+  const reach = { value: 0 };
+  const material = new MeshLambertMaterial({ flatShading: true });
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.reach = reach;
+    shader.fragmentShader = shader.fragmentShader
+      .replace("#include <common>", "#include <common>\nuniform float reach;")
+      .replace("#include <clipping_planes_fragment>", `#include <clipping_planes_fragment>
+  // Interleaved gradient noise: an even spread of dots.
+  float dots = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+  if (smoothstep(reach * 0.5, reach * 0.9, vViewPosition.z) <= dots) discard;`);
+  };
+  return { material, reach };
+}
+
 /** A tree top of three clumps in one geometry. */
 function createCanopyGeometry(): BufferGeometry {
   const positions: number[] = [];
@@ -337,11 +356,17 @@ function createCanopyGeometry(): BufferGeometry {
 
 /* ---------------------------------------------------------------- the city */
 
-const CityMeshes = memo(function CityMeshes({ city, materials }: { city: CityData; materials: CityMaterials }) {
+const CityMeshes = memo(function CityMeshes({ city, materials, pose }: { city: CityData; materials: CityMaterials; pose: RefObject<ChaseTarget> }) {
   const geometry = useMemo(() => buildCityGeometry(city), [city]);
   useEffect(() => () => geometry.dispose(), [geometry]);
   const canopy = useMemo(createCanopyGeometry, []);
   useEffect(() => () => canopy.dispose(), [canopy]);
+  const leaves = useMemo(createLeaves, []);
+  useEffect(() => () => leaves.material.dispose(), [leaves]);
+  useFrame(({ camera }) => {
+    const car = pose.current;
+    if (car) leaves.reach.value = Math.hypot(camera.position.x - car.x, camera.position.y - 1, camera.position.z - car.z);
+  });
   const { bounds } = city;
   const size = Math.max(bounds.maxX - bounds.minX, bounds.maxZ - bounds.minZ) + 1600;
   return (
@@ -358,7 +383,7 @@ const CityMeshes = memo(function CityMeshes({ city, materials }: { city: CityDat
       {geometry.ground.map((g, i) => g && <mesh key={`g${i}`} geometry={g} material={materials.ground[i]} castShadow receiveShadow dispose={null} />)}
       {geometry.roof.map((g, i) => g && <mesh key={`r${i}`} geometry={g} material={materials.roof[i]} castShadow receiveShadow dispose={null} />)}
       <Instanced points={city.trees} build={placeTrunk}><cylinderGeometry args={[0.22, 0.32, 2.2, 6]} /><meshLambertMaterial /></Instanced>
-      <Instanced points={city.trees} build={placeCanopy}><primitive object={canopy} attach="geometry" dispose={null} /><meshLambertMaterial flatShading /></Instanced>
+      <Instanced points={city.trees} build={placeCanopy}><primitive object={canopy} attach="geometry" dispose={null} /><primitive object={leaves.material} attach="material" dispose={null} /></Instanced>
       <Instanced points={city.lamps} build={placePole}><cylinderGeometry args={[0.07, 0.1, 6.8, 6]} /><meshStandardMaterial roughness={0.6} metalness={0.5} /></Instanced>
       <Instanced points={city.lamps} build={placeLamp}><boxGeometry args={[0.7, 0.18, 0.35]} /><meshStandardMaterial emissive="#ffd88a" emissiveIntensity={1.2} /></Instanced>
     </group>
@@ -792,7 +817,7 @@ export function CityScene({ city, match, shift, bus, colors, maxSpeed }: CitySce
             <Sun pose={pose} shadowSize={QUALITY_LEVELS[level]!.shadow} />
             <Reflections onReady={setSheen} />
             <SkyDome materials={materials} />
-            <CityMeshes city={city} materials={materials} />
+            <CityMeshes city={city} materials={materials} pose={pose} />
             <Hub match={match} live={live} pose={pose} shift={shift} rebase={rebase} />
             {fleet.map((entry) => <Fighter key={entry.id} live={live} entry={entry} color={paints[entry.id]!} sheen={sheen} contact={materials.contact} />)}
             <Pickups match={match} live={live} />

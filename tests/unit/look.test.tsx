@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
 import { cleanup, render } from "@testing-library/react";
 import { readFileSync } from "node:fs";
-import { Mesh, type BufferGeometry, type InstancedBufferGeometry } from "three";
+import { Mesh, ShaderLib, type BufferGeometry, type InstancedBufferGeometry } from "three";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createCarGeometry, createWheelGeometry } from "../../src/game/carModel";
 import { cameraReach, chaseShot } from "../../src/game/ChaseCamera";
-import { buildCityGeometry, fleetPaint, hidesPlayer } from "../../src/game/CityScene";
+import { buildCityGeometry, createLeaves, fleetPaint, hidesPlayer } from "../../src/game/CityScene";
 import { CombatEffects } from "../../src/game/CombatEffects";
 import { createParticles, upClose } from "../../src/game/particles";
 import { createStreetMarks } from "../../src/game/streetMarks";
@@ -264,4 +264,21 @@ it("a car between the camera and the player turns see-through, and a car beside 
   expect(hidesPlayer(camera, me, { x: 2, z: 0 })).toBe(false);
   expect(hidesPlayer(camera, me, { x: 0, z: 6 })).toBe(false);
   expect(hidesPlayer(camera, me, { x: 0, z: -15 })).toBe(false);
+});
+
+it("leaves open up between the camera and the car, and the shader three ships still has the places we add to", () => {
+  const { material, reach } = createLeaves();
+  const { vertexShader, fragmentShader } = ShaderLib.lambert;
+  const shader = { uniforms: {} as Record<string, { value: unknown }>, vertexShader, fragmentShader };
+  material.onBeforeCompile(shader as never, null as never);
+  // The same object: the scene writes the car's distance into it every frame.
+  expect(shader.uniforms.reach).toBe(reach);
+  expect(shader.fragmentShader).toContain("uniform float reach;");
+  const rule = /smoothstep\(reach \* ([\d.]+), reach \* ([\d.]+), vViewPosition\.z\) <= dots\) discard;/.exec(shader.fragmentShader);
+  expect(rule).not.toBeNull();
+  // Gone up to half way to the car, whole again before a tree that stands beside it.
+  expect(Number(rule![1])).toBeGreaterThan(0.3);
+  expect(Number(rule![2])).toBeLessThan(1);
+  expect(shader.fragmentShader.indexOf("discard;")).toBeGreaterThan(shader.fragmentShader.indexOf("void main()"));
+  material.dispose();
 });
