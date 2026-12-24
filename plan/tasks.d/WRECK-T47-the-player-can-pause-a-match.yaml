@@ -15,6 +15,7 @@
   files:
     - src/game/lifecycle.ts
     - src/App.tsx
+    - src/game/Hud.tsx
     - src/game/WorldDrive.tsx
     - src/styles.css
     - tests/unit/player-pause.test.tsx
@@ -31,7 +32,7 @@
     INVARIANT tap-resume: a hidden page still pauses the match, and a tap resumes it with no burst of ticks (WRECK-T2).
     INVARIANT sound-passive: sound still never changes the match (WRECK-T23).
     1. src/game/lifecycle.ts: PageLifecycle gains `hold(): boolean`, for a player's own pause. It does what a hidden page does (loop held, audio suspended, controls cleared through onPause) and returns false, doing nothing, when the page is disposed, already paused or without graphics. `resume()` is unchanged and releases it.
-    2. src/App.tsx: the HUD row gets a button named "Pause" beside Sound, shown while the match runs and is not paused. It calls `runtimeRef.current?.hold()`. The existing panel "Paused — tap to resume" shows, and takes the focus when the player paused.
+    2. src/game/Hud.tsx and src/App.tsx: the HUD row gets a button named "Pause" beside Sound, shown while the match runs and is not paused. It calls `runtimeRef.current?.hold()`. The existing panel "Paused — tap to resume" shows, and takes the focus when the player paused.
     3. src/game/WorldDrive.tsx: the same button in `.world-drive-actions`, not shown while the wrecked panel shows.
     4. Both views listen for Escape and P (either case). The first press holds and the next resumes. A repeated keydown from a held key, a press with Ctrl, Alt or Meta, a press inside a text field, and a press after the match has ended do nothing.
     5. src/App.tsx: the help under the arena ends its keyboard sentence with "Escape or P pauses".

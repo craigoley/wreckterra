@@ -16,6 +16,7 @@
     - src/styles.css
     - src/App.tsx
     - src/game/WorldDrive.tsx
+    - src/game/CityScene.tsx
     - tests/unit/sideways-phone.test.tsx
   status: queued
   attempts: 0
@@ -31,7 +32,7 @@
     INVARIANT only-play-starts: only the Play button starts a match (WRECK-T15).
     1. src/styles.css: in the existing `@media (max-height: 480px) and (orientation: landscape)` block, `.drive` becomes `position: fixed; inset: 0; margin: 0; z-index: 5`, with a padding of the safe-area insets and the page background, so it covers the site header. `.drive-stage` and `.city-battle` fill it (`max-width: none; height: 100%; min-height: 0; max-height: none; aspect-ratio: auto`).
     2. In the same block the HUD (`.hud`) and World Drive's heading row, tally, HUD and edge message lie over the top of the arena in one compact strip, with a translucent background, above the touch layer. Restart, Sound, Leave and Retry in it stay tappable and at least 44 px high. The strip must not cover the weapon cluster: at 320 px of height the cluster (Fire, Missile, Special, Brake and Mine) still fits under it, so shrink the buttons in this block if needed, never below 44 px. The results panel and the paused button lie over the strip.
-    3. The map credit stays on the screen and its link stays tappable in every layout, because the map licence asks for it. In both upright and sideways views it sits where neither `.steer-hint` nor `.weapons` covers it.
+    3. src/game/CityScene.tsx draws the map credit. The credit stays on the screen and its link stays tappable in every layout, because the map licence asks for it. In both upright and sideways views it sits where neither `.steer-hint` nor `.weapons` covers it.
     4. Upright, `max-width: 600px`: in a Training match the arena is short enough that the checklist, the arena and the whole weapon cluster fit in 844 px of height.
     5. src/App.tsx and src/game/WorldDrive.tsx change only if a wrapper element or class is needed for the strip. No logic changes.
     6. tests/unit/sideways-phone.test.tsx reads src/styles.css with the same small rule reader that tests/unit/mines.test.tsx uses (copy it or move it to a shared test helper), with these exact titles:
