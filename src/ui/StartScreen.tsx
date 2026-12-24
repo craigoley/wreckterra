@@ -411,8 +411,8 @@ function ControlsCard({ mode }: { mode: Mode }) {
   return <section className="controls-card" aria-label="Controls">
     <h2>Controls</h2>
     {mode === "touch"
-      ? <p>Drag anywhere on the left half of the city to steer; drag down to reverse. Your right thumb fires: hold Fire for the gun, tap Missile and Special.</p>
-      : <p>WASD or arrows to drive, Space to fire, Q for a missile, E for your special, Shift for the handbrake, R to restart. A gamepad works too.</p>}
+      ? <p>Drag anywhere on the left half of the city to steer; drag down to reverse. Your right thumb fires: hold Fire for the gun, tap Missile, Special and Mine.</p>
+      : <p>WASD or arrows to drive, Space to fire, Q for a missile, E for your special, R for a mine, Shift for the handbrake. A gamepad works too.</p>}
   </section>;
 }
 

@@ -4,3 +4,6 @@ coverage/
 .vercel/
 .env*
 !.env.example
+# What the last `npm run play` saw
+/play-report/
+/test-results/
