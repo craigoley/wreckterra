@@ -83,6 +83,8 @@ export interface PageLifecycleOptions {
 
 export interface PageLifecycle {
   state(): LifecycleState;
+  /** The player's own pause: the match is held as it is for a hidden page. Refused when it is already held or cannot be drawn. */
+  hold(): boolean;
   /** Call only from a user gesture. Refused while the page is hidden or there is nothing to draw with. */
   resume(): boolean;
   /** The view could not be built at all: hold the match and offer the retry. */
@@ -154,6 +156,11 @@ export function bindPageLifecycle(options: PageLifecycleOptions): PageLifecycle 
 
   return {
     state: () => state,
+    hold() {
+      if (disposed || state.paused || state.graphics !== "ok") return false;
+      pause();
+      return true;
+    },
     resume() {
       if (disposed || doc.hidden || state.graphics !== "ok") return false;
       // This is the player's gesture, so audio may start here, on a restart during play too.

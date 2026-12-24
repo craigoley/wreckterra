@@ -1,6 +1,8 @@
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { memo, useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 import type { TouchButton } from "../input/controls";
 import { CONTROLS } from "../input/tuning";
+import { MINE_COOLDOWN_TICKS, SPECIAL_COOLDOWN_TICKS } from "../sim/combat";
+import { TICK_RATE, type CombatVehicleState } from "../sim/contracts";
 import type { DrivingControls } from "./input";
 
 /**
@@ -82,17 +84,48 @@ function SteerPad({ controls }: { controls: DrivingControls }) {
   );
 }
 
+/** What a weapon button shows about its weapon: a count or the seconds to wait, and how much of the wait is left (0 to 1). */
+interface Readiness { badge?: string; wait: number }
+
+/** The key that does the same as a button, shown on a computer. */
+const KEYS: Record<string, string> = { brake: "B", special: "E", mine: "R", missile: "Q", fire: "Space" };
+
+/** The shade drains in steps, so a waiting button is not drawn again on every frame. */
+const WAIT_STEPS = 60;
+
+const cooling = (ticks: number, full: number): Readiness => (ticks > 0 ? { badge: `${Math.ceil(ticks / TICK_RATE)}`, wait: Math.ceil((ticks / full) * WAIT_STEPS) / WAIT_STEPS } : { wait: 0 });
+
+/** Each weapon's state, read off the player's car, so the thumb's own button says when it is ready. */
+function readiness(car: CombatVehicleState | undefined): Partial<Record<TouchButton, Readiness>> {
+  if (!car) return {};
+  return {
+    missile: { badge: `${car.missiles}`, wait: car.missiles === 0 ? 1 : 0 },
+    special: cooling(car.specialCooldown, SPECIAL_COOLDOWN_TICKS),
+    mine: cooling(car.mineCooldown ?? 0, MINE_COOLDOWN_TICKS),
+  };
+}
+
+/** The same text means the same buttons: the car changes on every frame, what they show does not. */
+const shown = (car: CombatVehicleState | undefined) => JSON.stringify(readiness(car));
+
 /** A button held down by one or more pointers, each tracked on its own. */
-function HoldButton({ controls, name, label, press, lift }: { controls: DrivingControls; name: string; label: string; press: (id: number) => void; lift: (id: number) => void }) {
+function HoldButton({ controls, name, label, badge, wait }: { controls: DrivingControls; name: TouchButton | "brake"; label: string; badge?: string; wait?: number }) {
   const down = useRef<Set<number>>(new Set());
   useEffect(() => controls.onRelease(() => down.current.clear()), [controls]);
-  const hold = (id: number) => { down.current.add(id); press(id); };
-  const release = (id: number) => { if (down.current.delete(id)) lift(id); };
+  const hold = (id: number) => {
+    down.current.add(id);
+    if (name === "brake") controls.brake(true, id); else controls.touch.press(name, id);
+  };
+  const release = (id: number) => {
+    if (!down.current.delete(id)) return;
+    if (name === "brake") controls.brake(false, id); else controls.touch.release(name, id);
+  };
   const lose = (id: number) => { if (down.current.has(id)) controls.clear(); };
   return (
     <button
       type="button"
-      className={`action action-${name}`}
+      className={`action action-${name}${wait ? " action-waiting" : ""}`}
+      style={wait ? { "--wait": wait } as CSSProperties : undefined}
       onPointerDown={(event) => {
         event.currentTarget.setPointerCapture?.(event.pointerId);
         hold(event.pointerId);
@@ -104,7 +137,9 @@ function HoldButton({ controls, name, label, press, lift }: { controls: DrivingC
       onKeyDown={(event) => { if (event.key === "Enter" && !event.repeat) hold(-1); }}
       onKeyUp={(event) => { if (event.key === "Enter") release(-1); }}
     >
-      {label}
+      <span className="action-name">{label}</span>
+      {badge && <span className="action-badge" aria-hidden="true">{badge}</span>}
+      <kbd aria-hidden="true">{KEYS[name]}</kbd>
     </button>
   );
 }
@@ -123,15 +158,16 @@ function AssistToggle({ controls }: { controls: DrivingControls }) {
  * On-screen controls laid over the view: a steering pad on the left and big thumb buttons for the brake
  * and the weapons on the right. Pointers are independent, so one thumb steers while the other fires.
  */
-export function TouchControls({ controls }: { controls: DrivingControls }) {
+export const TouchControls = memo(function TouchControls({ controls, car }: { controls: DrivingControls; car?: CombatVehicleState }) {
+  const states = readiness(car);
   const weapon = (button: TouchButton, label: string) => (
-    <HoldButton controls={controls} name={button} label={label} press={(id) => controls.touch.press(button, id)} lift={(id) => controls.touch.release(button, id)} />
+    <HoldButton controls={controls} name={button} label={label} {...states[button]} />
   );
   return (
     <div className="touch-layer">
       <SteerPad controls={controls} />
       <div className="weapons" role="group" aria-label="Weapon controls">
-        <HoldButton controls={controls} name="brake" label="Brake" press={(id) => controls.brake(true, id)} lift={(id) => controls.brake(false, id)} />
+        <HoldButton controls={controls} name="brake" label="Brake" />
         {weapon("special", "Special")}
         {weapon("mine", "Mine")}
         {weapon("missile", "Missile")}
@@ -140,4 +176,4 @@ export function TouchControls({ controls }: { controls: DrivingControls }) {
       <AssistToggle controls={controls} />
     </div>
   );
-}
+}, (was, now) => was.controls === now.controls && shown(was.car) === shown(now.car));

@@ -1,10 +1,11 @@
-import { lazy, Suspense, useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
+import { lazy, memo, Suspense, useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import cityFile from "../public/maps/midtown/city.json";
 import { Garage, RewardSummary } from "./game/Garage";
-import { Hud } from "./game/Hud";
+import { Hud, PausePanel } from "./game/Hud";
 import { NO_TRAINING_DONE, trainingComplete, trainingSteps, type TrainingDone } from "./game/training";
 import type { DrivingControls } from "./game/input";
 import { RUNNING, type GraphicsState, type LifecycleState } from "./game/lifecycle";
+import { usePauseKeys } from "./game/pause";
 import { cuesFor, readSoundMuted, saveSoundMuted } from "./game/sound";
 import { TouchControls } from "./game/TouchControls";
 import { bindMatchRuntime, CityBattle, useDriverControls, VEHICLES, type MatchRuntimeHandle, type Vehicle } from "./game/VehicleScene";
@@ -29,6 +30,8 @@ import { StartScreen, SUGGESTED_PLACES, useStartFlow, type DriveCityLoader, type
 const MATCH_SEED = 20261124;
 /** Redraw the HUD this often (in ticks); the 3D view reads the match every frame regardless. */
 const HUD_EVERY_TICKS = 4;
+/** The HUD beside the 3D view redraws many times a second; the view itself only when its own props change. */
+const Battle = memo(CityBattle);
 const WorldDrive = lazy(() => import("./game/WorldDrive"));
 const offThreadBuild = createOffThreadCityBuild();
 
@@ -197,6 +200,10 @@ function CombatSurface({ city, place, vehicle, difficulty, training, challenge, 
 
   const rendererFailed = useCallback(() => runtimeRef.current?.rendererFailed(), []);
   const retryRenderer = useCallback(() => runtimeRef.current?.retry(), []);
+  // A finished match has nothing to hold. The runtime refuses the rest: a held match, or a view that is lost.
+  const pause = () => { if (match?.snapshot().match.status === "running") runtimeRef.current?.hold(); };
+  const resume = () => { runtimeRef.current?.resume(); };
+  usePauseKeys(() => (page.paused ? resume() : pause()));
 
   if (failure) return <section className="drive" aria-label="Combat city"><p role="alert" className="drive-error">The city fight could not start: {failure} <button type="button" onClick={onChangePlace}>Change place</button></p></section>;
   const player = snapshot?.vehicles.find((v) => v.playerId === PLAYER_ID);
@@ -219,13 +226,13 @@ function CombatSurface({ city, place, vehicle, difficulty, training, challenge, 
     onSoundChange(!muted);
   };
   return <section className="drive" aria-label="Combat city">
-    {snapshot && <Hud snapshot={snapshot} onRestart={() => restartRef.current()} muted={muted} onToggleSound={toggleSound} training={training ? trained : undefined} />}
-    <div ref={stageRef} className="drive-stage" style={{ position: "relative", maxWidth: "none" }}>
-      {match && <CityBattle city={city} match={match} bus={bus} vehicle={vehicle} page={page} onRendererFailed={rendererFailed} onRetry={retryRenderer} />}
-      <div aria-hidden="true" style={{ position: "absolute", inset: 0, borderRadius: 12, pointerEvents: "none", boxShadow: hurt ? "inset 0 0 70px 18px rgba(232,60,40,0.55)" : "inset 0 0 0 0 rgba(232,60,40,0)", transition: "box-shadow 120ms ease-out" }} />
-      <TouchControls controls={controls} />
-      {result && <div className="results" role="dialog" aria-label="Match results">
-        <p>{training ? (trainingComplete(trained) ? "Training complete" : "Training over") : won ? "Victory" : "Wrecked"}</p>
+    {snapshot && <Hud snapshot={snapshot} onRestart={() => restartRef.current()} muted={muted} onToggleSound={toggleSound} onPause={page.paused || result ? undefined : pause} training={training ? trained : undefined} />}
+    <div ref={stageRef} className="drive-stage">
+      {match && <Battle city={city} match={match} bus={bus} vehicle={vehicle} page={page} onRendererFailed={rendererFailed} onRetry={retryRenderer} />}
+      <div aria-hidden="true" style={{ position: "absolute", inset: 0, zIndex: 1, pointerEvents: "none", boxShadow: hurt ? "inset 0 0 70px 18px rgba(232,60,40,0.55)" : "inset 0 0 0 0 rgba(232,60,40,0)", transition: "box-shadow 120ms ease-out" }} />
+      <TouchControls controls={controls} car={player} />
+      {result && <div className={`results results-${training ? "training" : won ? "won" : "lost"}`} role="dialog" aria-label="Match results">
+        <p className="results-title">{training ? (trainingComplete(trained) ? "Training complete" : "Training over") : won ? "Victory" : "Wrecked"}</p>
         {!training && <p className="results-level">Difficulty: {levelLabel(result.difficulty)}</p>}
         {challenge && !training && <p className="results-challenge">{`Challenge time ${formatRaceTime(challenge.ticks)}`}</p>}
         {myTicks !== null && <p className="results-challenge">{challenge ? `Your time ${formatRaceTime(myTicks)} · ${VERDICT_LABEL[compareTimes(myTicks, challenge.ticks)]}` : `Your time ${formatRaceTime(myTicks)}`}</p>}
@@ -242,9 +249,9 @@ function CombatSurface({ city, place, vehicle, difficulty, training, challenge, 
           <button type="button" onClick={onChangePlace}>{training ? "Back to start" : "Change place"}</button>
         </div>
       </div>}
-      {page.paused && page.graphics === "ok" && <button type="button" className="resume" onClick={() => runtimeRef.current?.resume()}>Paused — tap to resume</button>}
+      {page.paused && page.graphics === "ok" && <PausePanel onResume={resume} onLeave={onChangePlace} leaveLabel="Leave the match" />}
     </div>
-    <p className="drive-hint">Tap the arena to activate sound. On a phone, drag the left side to steer (drag down to reverse) and use the buttons on the right to brake and fire; Auto gas keeps you driving. On a keyboard, WASD or arrows drive, Space fires, Q fires a missile, E uses your special, R drops a mine and Shift is the handbrake. A gamepad works too.</p>
+    <p className="drive-hint">Tap the arena to activate sound. On a phone, drag the left side to steer (drag down to reverse) and use the buttons on the right to brake and fire; Auto gas keeps you driving. On a keyboard, WASD or arrows drive, Space fires, Q fires a missile, E uses your special, R drops a mine and Shift is the handbrake. Escape or P pauses. A gamepad works too.</p>
   </section>;
 }
 

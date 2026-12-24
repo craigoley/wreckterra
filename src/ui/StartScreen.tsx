@@ -507,7 +507,12 @@ export function StartScreen({ flow, search, selected, onSelectVehicle, createMap
 
   const choose = (place: Place) => flow.pick(place, true);
   const isFavourite = flow.favourites.some((place) => samePlace(place, picked.place));
+  const level = DIFFICULTIES.find(({ id }) => id === flow.difficulty)?.label;
   return <section className="start" aria-label="Start screen">
+    <div className="play-bar">
+      <p className="play-choice">{`${picked.place.name} · ${vehicle.name} · ${level}`}</p>
+      <button type="button" className="play" onClick={() => flow.play(picked.place)}>Play</button>
+    </div>
     <section className="place-picker" aria-label="Choose a place">
       <h2>Where to?</h2>
       <PlacePicker picked={flow.mapPicked} createMap={factory} onPick={(point) => flow.pick({ ...point, name: describePoint(point) }, false)} />
@@ -529,10 +534,9 @@ export function StartScreen({ flow, search, selected, onSelectVehicle, createMap
     </section>
     <ControlsCard mode={mode} />
     <div className="start-buttons">
-      <button type="button" className="play" onClick={() => flow.play(picked.place)}>Play</button>
       <button type="button" className="start-drive" aria-describedby="world-drive-note" onClick={() => flow.drive(picked.place)}>World Drive</button>
-      <p id="world-drive-note" className="start-drive-note">Drive on past the edge into the real streets around it</p>
       <button type="button" className="train" disabled={!flow.pinnedAvailable} aria-describedby="train-note" onClick={flow.train}>Training</button>
+      <p id="world-drive-note" className="start-drive-note">Drive on past the edge into the real streets around it</p>
       <p id="train-note" className="train-note">{flow.pinnedAvailable ? "Learn the controls against targets that never shoot back" : "Training needs the pinned Midtown city, which could not be read."}</p>
       {flow.checkpoint && <>
         <button type="button" className="continue-drive" aria-describedby="continue-drive-note" onClick={() => flow.continueDrive()}>Continue World Drive</button>
