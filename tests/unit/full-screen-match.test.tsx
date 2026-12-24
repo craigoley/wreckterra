@@ -134,6 +134,37 @@ describe("the player's own pause", () => {
     runtime.dispose();
   });
 
+  it("a key held through the pause still drives, and one let go during it does not", () => {
+    const loop = { pause: vi.fn(), resume: vi.fn(), stop: vi.fn(), running: true };
+    const controls = createDrivingControls({ storage: null, getGamepads: () => [] });
+    const forget = vi.fn();
+    controls.onRelease(forget);
+    const runtime = bindMatchRuntime({ controls, match: createCityMatch(city, { seed: 1 }), loop, surface: null, onChange: vi.fn() });
+    for (const key of ["ArrowUp", " "]) fireEvent.keyDown(window, { key });
+    controls.touch.steerStart(1, 0, 0);
+    controls.brake(true, 2);
+    expect(controls.sample()).toMatchObject({ throttle: 1, fire: true, brake: true });
+
+    runtime.hold();
+    // The fingers are forgotten, the keys are not.
+    expect(forget).toHaveBeenCalledTimes(1);
+    fireEvent.keyUp(window, { key: " " });
+    fireEvent.keyDown(window, { key: "q" });
+    runtime.resume();
+    // Nor is a missile key pressed behind the panel a shot.
+    expect(controls.sample()).toMatchObject({ throttle: 1, fire: false, brake: false, missile: false });
+
+    // Leaving the page is different: it never reports the release, so everything goes.
+    runtime.hold();
+    fireEvent.blur(window);
+    runtime.resume();
+    expect(controls.sample().throttle).toBe(0);
+    fireEvent.keyDown(window, { key: "ArrowUp" });
+    runtime.rendererFailed();
+    expect(controls.sample().throttle).toBe(0);
+    runtime.dispose();
+  });
+
   it("World Drive pauses the same way", async () => {
     const never = () => new Promise<never>(() => undefined);
     await act(async () => {

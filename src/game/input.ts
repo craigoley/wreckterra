@@ -42,7 +42,7 @@ export interface DrivingControls extends Controls {
   /** On: a touch keeps the car driving. Off: it drives only while the steering thumb is down. */
   readonly assist: boolean;
   setAssist(on: boolean): void;
-  /** Hear every `clear`, so on-screen controls forget the fingers they were tracking. Returns the unsubscribe. */
+  /** Hear every `clear` and `rest`, so on-screen controls forget the fingers they were tracking. Returns the unsubscribe. */
   onRelease(listener: () => void): () => void;
   /** Listen to the keyboard. `bindDrivingInput` adds the interruptions that release every device. */
   attach(): () => void;
@@ -108,6 +108,14 @@ export function createDrivingControls(env: DrivingEnv = {}): DrivingControls {
     release: (button, id) => thumbs.touch.release(button, id),
   };
 
+  /** Forget the fingers and the stuck check, and tell the listeners that everything held on screen is released. */
+  const letGo = (): void => {
+    brakes.clear();
+    stuck.reset();
+    steering = null;
+    for (const listener of [...listeners]) listener();
+  };
+
   return {
     sample(dtSeconds = 1, motion) {
       const hard = devices.sample(dtSeconds);
@@ -137,10 +145,12 @@ export function createDrivingControls(env: DrivingEnv = {}): DrivingControls {
     clear() {
       devices.clear();
       thumbs.clear();
-      brakes.clear();
-      stuck.reset();
-      steering = null;
-      for (const listener of [...listeners]) listener();
+      letGo();
+    },
+    rest() {
+      devices.rest();
+      thumbs.clear();
+      letGo();
     },
     key: (down, key) => devices.key(down, key),
     touch,

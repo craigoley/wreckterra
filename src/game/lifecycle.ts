@@ -73,8 +73,8 @@ export interface PageLifecycleOptions {
   /** The element the 3D canvas is drawn inside; its context events are heard in the capture phase. */
   surface?: EventTarget | null;
   audio?: AudioPort;
-  /** Called every time the page interrupts the match. */
-  onPause?: () => void;
+  /** Called every time the match is held: by the player's own pause, or by the page interrupting it. */
+  onPause?: (byPlayer: boolean) => void;
   onChange?: (state: LifecycleState) => void;
   /** Defaults to the global window. */
   window?: Window;
@@ -120,11 +120,11 @@ export function bindPageLifecycle(options: PageLifecycleOptions): PageLifecycle 
     if (timer !== undefined) timers.clear(timer);
     timer = undefined;
   };
-  const pause = (next: Partial<LifecycleState> = {}): void => {
+  const pause = (next: Partial<LifecycleState> = {}, byPlayer = false): void => {
     if (disposed) return;
     options.loop.pause();
     if (options.audio) quietly(options.audio.suspend());
-    options.onPause?.();
+    options.onPause?.(byPlayer);
     change({ ...next, paused: true });
   };
 
@@ -158,7 +158,7 @@ export function bindPageLifecycle(options: PageLifecycleOptions): PageLifecycle 
     state: () => state,
     hold() {
       if (disposed || state.paused || state.graphics !== "ok") return false;
-      pause();
+      pause({}, true);
       return true;
     },
     resume() {

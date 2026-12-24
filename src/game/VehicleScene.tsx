@@ -40,6 +40,7 @@ export interface MatchRuntimeHandle extends PageLifecycle {
 /**
  * Wire one running match to the page: every interruption releases the held controls in the simulation
  * as well as on screen, and a hidden page or lost graphics holds the match until the player resumes.
+ * The player's own pause keeps the keys that are down, so the car drives on when the match does.
  */
 export function bindMatchRuntime({ controls, match, loop, surface, onChange, muted = false }: MatchRuntime): MatchRuntimeHandle {
   const playerId = match.snapshot().vehicles[0]!.playerId;
@@ -48,7 +49,17 @@ export function bindMatchRuntime({ controls, match, loop, surface, onChange, mut
     onRelease: () => { match.submitInput(toCommand(IDLE_INTENT, match.snapshot().tick, playerId)); },
   });
   const audio = createAudioPort();
-  const lifecycle = bindPageLifecycle({ loop, surface, audio, onChange, onPause: () => controls.clear() });
+  const lifecycle = bindPageLifecycle({
+    loop,
+    surface,
+    audio,
+    onChange(state) {
+      // A weapon key pressed during the pause was not a shot.
+      if (!state.paused) controls.consume();
+      onChange(state);
+    },
+    onPause: (byPlayer) => { if (byPlayer) controls.rest(); else controls.clear(); },
+  });
   const sound = createMatchSound({ context: audio.context, muted });
   const activateAudio = (event: Event) => {
     const { pointerType, button } = event as PointerEvent;
