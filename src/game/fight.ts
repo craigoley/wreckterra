@@ -95,6 +95,11 @@ export function followFight(previous: FightLog, events: readonly SimEvent[], sna
   return log;
 }
 
+/** The call on the screen now. It plays out in full, also when the wreck that earned it ended the match. */
+export function currentCall(log: FightLog, tick: number): FightLog["callout"] {
+  return log.callout && tick - log.callout.tick < FIGHT.calloutTicks ? log.callout : null;
+}
+
 /** Shots that hit, as a whole percentage; null before the first shot. */
 export function accuracy(log: FightLog): number | null {
   return log.shots === 0 ? null : Math.min(100, Math.round((log.shotsHit / log.shots) * 100));

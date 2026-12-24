@@ -76,6 +76,10 @@ describe("the story of a fight", () => {
     view.rerender(hud(100 + FIGHT.calloutTicks));
     expect(screen.queryByText("Long shot")).toBeNull();
     expect(view.container.querySelector(".hurt-ring")).toBeNull();
+    // The wreck that ends the match on its own tick is called like any other.
+    const over = (tick: number) => ({ ...scene(tick), match: { ...scene(tick).match, status: "won" as const, reason: "last-car-running" as const, endedTick: 100 } });
+    view.rerender(<Hud snapshot={over(100)} fight={log} onRestart={vi.fn()} muted onToggleSound={vi.fn()} />);
+    expect(screen.getByText("Long shot")).toBeTruthy();
   });
 
   it("the results show wrecks, accuracy, damage and each medal once", () => {

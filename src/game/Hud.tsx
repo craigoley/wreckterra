@@ -3,7 +3,7 @@ import type { CombatSnapshot, CombatVehicleState, SpecialKind } from "../sim/con
 import { MINE_MAX_LIVE, PLAYER_ID } from "../sim/combat";
 import { TICK_RATE } from "../sim/contracts";
 import { minesOut } from "./TouchControls";
-import { accuracy, FIGHT, hurtMarks, MEDALS, NO_FIGHT, type FightLog } from "./fight";
+import { accuracy, currentCall, hurtMarks, MEDALS, NO_FIGHT, type FightLog } from "./fight";
 import { TRAINING_STEPS, type TrainingDone } from "./training";
 
 const SPECIAL_NAMES: Record<SpecialKind, string> = { repair: "Repair kit", shockwave: "Shockwave", afterburner: "Afterburner" };
@@ -170,8 +170,7 @@ const Callout = memo(function Callout({ text, medal }: { text: string | null; me
 });
 
 function FightOverlay({ snapshot, fight }: { snapshot: CombatSnapshot; fight: FightLog }) {
-  const { callout } = fight;
-  const shown = callout && snapshot.tick - callout.tick < FIGHT.calloutTicks ? callout : null;
+  const shown = currentCall(fight, snapshot.tick);
   return <>
     <HurtRing snapshot={snapshot} fight={fight} />
     <Callout text={shown?.text ?? null} medal={shown?.medal ?? false} />
@@ -259,7 +258,7 @@ export function Hud({ snapshot, fight = NO_FIGHT, onRestart, muted, onToggleSoun
         <button type="button" className="restart" onClick={onRestart}>Restart</button>
       </div>
       <ScanPanel snapshot={snapshot} player={player} />
-      {match.status === "running" && <FightOverlay snapshot={snapshot} fight={fight} />}
+      <FightOverlay snapshot={snapshot} fight={fight} />
       {training && <TrainingChecklist done={training} />}
       {match.status !== "running" && (
         <p className={`banner banner-${match.status}`} role="status">

@@ -1,7 +1,7 @@
 import { lazy, memo, Suspense, useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import cityFile from "../public/maps/midtown/city.json";
 import { Garage, RewardSummary } from "./game/Garage";
-import { followFight, NO_FIGHT, type FightLog } from "./game/fight";
+import { currentCall, followFight, NO_FIGHT, type FightLog } from "./game/fight";
 import { FightSummary, Hud, PausePanel } from "./game/Hud";
 import { NO_TRAINING_DONE, trainingComplete, trainingSteps, type TrainingDone } from "./game/training";
 import type { DrivingControls } from "./game/input";
@@ -235,6 +235,8 @@ function CombatSurface({ city, place, vehicle, difficulty, training, challenge, 
   const hurt = snapshot && player && player.alive && snapshot.tick - player.lastHitTick < 12 && snapshot.match.status === "running";
   const result = snapshot && snapshot.match.status !== "running" ? snapshot.match : null;
   const won = result?.status === "won";
+  // The wreck that ends a match gets its call too: the results wait for it, but never while the match is held.
+  const lastCall = !!snapshot && !page.paused && currentCall(fight, snapshot.tick) !== null;
   const onClock = !training && result?.reason === "time-limit";
   const retryLevel = result && !training && stepDifficulty(result.difficulty, won ? "harder" : "easier");
   const retry = DIFFICULTIES.find(({ id }) => id === retryLevel);
@@ -257,7 +259,7 @@ function CombatSurface({ city, place, vehicle, difficulty, training, challenge, 
       {match && <Battle city={city} match={match} bus={bus} vehicle={vehicle} page={page} onRendererFailed={rendererFailed} onRetry={retryRenderer} />}
       <div aria-hidden="true" style={{ position: "absolute", inset: 0, zIndex: 1, pointerEvents: "none", boxShadow: hurt ? "inset 0 0 70px 18px rgba(232,60,40,0.55)" : "inset 0 0 0 0 rgba(232,60,40,0)", transition: "box-shadow 120ms ease-out" }} />
       <TouchControls controls={controls} car={player} mines={minesOut(snapshot)} />
-      {result && <div className={`results results-${training ? "training" : won ? "won" : "lost"}`} role="dialog" aria-label="Match results">
+      {result && !lastCall && <div className={`results results-${training ? "training" : won ? "won" : "lost"}`} role="dialog" aria-label="Match results">
         <p className="results-title">{training ? (trainingComplete(trained) ? "Training complete" : "Training over") : won ? "Victory" : onClock ? "Time's up" : "Wrecked"}</p>
         {onClock && <p className="results-reason">{won ? "Time ran out and your car was the healthiest." : `The healthiest car wins when time runs out. Yours had ${healthPercent(player)}%, the healthiest bot ${healthPercent(snapshot ? bestBot(snapshot) : undefined)}%.`}</p>}
         {!training && <p className="results-level">Difficulty: {levelLabel(result.difficulty)}</p>}
