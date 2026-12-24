@@ -73,8 +73,8 @@ export interface PageLifecycleOptions {
   /** The element the 3D canvas is drawn inside; its context events are heard in the capture phase. */
   surface?: EventTarget | null;
   audio?: AudioPort;
-  /** Called every time the page interrupts the match. */
-  onPause?: () => void;
+  /** Called every time the match is held: by the player's own pause, or by the page interrupting it. */
+  onPause?: (byPlayer: boolean) => void;
   onChange?: (state: LifecycleState) => void;
   /** Defaults to the global window. */
   window?: Window;
@@ -83,6 +83,8 @@ export interface PageLifecycleOptions {
 
 export interface PageLifecycle {
   state(): LifecycleState;
+  /** The player's own pause: the match is held as it is for a hidden page. Refused when it is already held or cannot be drawn. */
+  hold(): boolean;
   /** Call only from a user gesture. Refused while the page is hidden or there is nothing to draw with. */
   resume(): boolean;
   /** The view could not be built at all: hold the match and offer the retry. */
@@ -118,11 +120,11 @@ export function bindPageLifecycle(options: PageLifecycleOptions): PageLifecycle 
     if (timer !== undefined) timers.clear(timer);
     timer = undefined;
   };
-  const pause = (next: Partial<LifecycleState> = {}): void => {
+  const pause = (next: Partial<LifecycleState> = {}, byPlayer = false): void => {
     if (disposed) return;
     options.loop.pause();
     if (options.audio) quietly(options.audio.suspend());
-    options.onPause?.();
+    options.onPause?.(byPlayer);
     change({ ...next, paused: true });
   };
 
@@ -154,6 +156,11 @@ export function bindPageLifecycle(options: PageLifecycleOptions): PageLifecycle 
 
   return {
     state: () => state,
+    hold() {
+      if (disposed || state.paused || state.graphics !== "ok") return false;
+      pause({}, true);
+      return true;
+    },
     resume() {
       if (disposed || doc.hidden || state.graphics !== "ok") return false;
       // This is the player's gesture, so audio may start here, on a restart during play too.

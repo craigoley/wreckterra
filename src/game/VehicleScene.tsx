@@ -40,6 +40,7 @@ export interface MatchRuntimeHandle extends PageLifecycle {
 /**
  * Wire one running match to the page: every interruption releases the held controls in the simulation
  * as well as on screen, and a hidden page or lost graphics holds the match until the player resumes.
+ * The player's own pause keeps the keys that are down, so the car drives on when the match does.
  */
 export function bindMatchRuntime({ controls, match, loop, surface, onChange, muted = false }: MatchRuntime): MatchRuntimeHandle {
   const playerId = match.snapshot().vehicles[0]!.playerId;
@@ -48,7 +49,17 @@ export function bindMatchRuntime({ controls, match, loop, surface, onChange, mut
     onRelease: () => { match.submitInput(toCommand(IDLE_INTENT, match.snapshot().tick, playerId)); },
   });
   const audio = createAudioPort();
-  const lifecycle = bindPageLifecycle({ loop, surface, audio, onChange, onPause: () => controls.clear() });
+  const lifecycle = bindPageLifecycle({
+    loop,
+    surface,
+    audio,
+    onChange(state) {
+      // A weapon key pressed during the pause was not a shot.
+      if (!state.paused) controls.consume();
+      onChange(state);
+    },
+    onPause: (byPlayer) => { if (byPlayer) controls.rest(); else controls.clear(); },
+  });
   const sound = createMatchSound({ context: audio.context, muted });
   const activateAudio = (event: Event) => {
     const { pointerType, button } = event as PointerEvent;
@@ -119,8 +130,8 @@ class SceneBoundary extends Component<{ onFailed: () => void; children: ReactNod
 }
 
 const noteStyle: CSSProperties = { margin: 0, padding: "1rem", textAlign: "center", color: "#d8e0d0" };
-/** Size lives in styles.css (.city-battle) so a portrait phone can give the city most of the screen. */
-const stageStyle: CSSProperties = { position: "relative", width: "100%", background: "#b9c7d4", borderRadius: 12, overflow: "hidden", border: "2px solid #47604c" };
+/** Size lives in styles.css (.city-battle) where the city fills the whole screen. */
+const stageStyle: CSSProperties = { position: "relative", width: "100%", background: "#b9c7d4", overflow: "hidden" };
 
 const COLORS: Record<string, string> = Object.fromEntries(VEHICLES.map((v) => [v.id, v.color]));
 
