@@ -376,7 +376,8 @@ describe("WRECK-T13: a fast city match with bots on the streets", () => {
     const nav = createStreetNav(city, geometry);
     const match = createCityMatch(city, { seed: 17 });
     const brain = createBotBrain(99);
-    const started = performance.now();
+    // Processor time, not clock time: a busy machine makes the clock run on while the simulation waits for its turn.
+    const started = process.threadCpuUsage();
     let ticks = 0;
     let restarts = 0;
     while (ticks < MATCH_TICKS) {
@@ -389,7 +390,8 @@ describe("WRECK-T13: a fast city match with bots on the streets", () => {
       match.drainEvents();
       ticks += 1;
     }
-    const elapsedMs = performance.now() - started;
+    const used = process.threadCpuUsage(started);
+    const elapsedMs = (used.user + used.system) / 1000;
     expect(ticks).toBe(MATCH_TICKS);
     expect(restarts).toBeLessThan(5);
     expect(elapsedMs, `five simulated minutes took ${Math.round(elapsedMs)} ms`).toBeLessThan(2000);
