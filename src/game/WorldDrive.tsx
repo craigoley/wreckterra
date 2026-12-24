@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from "react";
 import { toCommand } from "../input/intent";
 import type { CityData } from "../maps/city-compiler";
 import { OPENMAPTILES_ATTRIBUTION } from "../maps/tile-city";
@@ -18,12 +18,15 @@ import type { DriveCityLoader } from "../ui/StartScreen";
 import type { FrameShift } from "./ChaseCamera";
 import type { DrivingControls } from "./input";
 import { RUNNING, type LifecycleState } from "./lifecycle";
+import { DriveHud } from "./Hud";
 import { cuesFor } from "./sound";
 import { TouchControls } from "./TouchControls";
 import { bindMatchRuntime, CityBattle, type MatchRuntimeHandle, type Vehicle } from "./VehicleScene";
 
 const PREFETCH_M = 120;
 const LOADING = { message: "Loading the next streets…" };
+/** How many ticks pass between HUD snapshots, as in a match. */
+const HUD_EVERY_TICKS = 4;
 
 interface WorldDriveProps {
   place: Place;
@@ -40,6 +43,20 @@ interface WorldDriveProps {
 
 interface Scene { city: CityData; match: CityMatchAuthority; key: number; shift: FrameShift | null }
 interface Edge { message: string; retry?: WorldCell }
+
+/** The snapshot the HUD shows, outside React state so a HUD update re-renders only the HUD, not the 3D view beside it. */
+interface HudFeed {
+  snapshot: CombatSnapshot | null;
+  listeners: Set<() => void>;
+}
+
+function LiveDriveHud({ feed }: { feed: HudFeed }) {
+  const snapshot = useSyncExternalStore(
+    (listener) => { feed.listeners.add(listener); return () => { feed.listeners.delete(listener); }; },
+    () => feed.snapshot,
+  );
+  return snapshot && <DriveHud snapshot={snapshot} />;
+}
 
 function prefetchDirection(position: { x: number; z: number }, stepMetres: { x: number; z: number }) {
   const eastWest = stepMetres.x / 2 + HANDOFF_HYSTERESIS_M - Math.abs(position.x);
@@ -250,14 +267,25 @@ export default function WorldDrive(props: WorldDriveProps) {
   const [wrecked, setWrecked] = useState(false);
   const [wrecks, setWrecks] = useState(0);
   const [failure, setFailure] = useState<string | null>(null);
+  const hudFeed = useRef<HudFeed>({ snapshot: null, listeners: new Set() });
   const notifyEntered = useEffectEvent((city: CityData) => props.onEnterCity(city));
 
   const startDrive = useEffectEvent(() => {
+    // The snapshot the HUD last showed: a new scene's match starts a fresh cadence.
+    let shownTick = 0;
+    let shownAlive = true;
+    const showHud = (snapshot: CombatSnapshot) => {
+      shownTick = snapshot.tick;
+      shownAlive = snapshot.vehicles[0]!.alive;
+      hudFeed.current.snapshot = snapshot;
+      for (const listener of hudFeed.current.listeners) listener();
+    };
     let drive: ReturnType<typeof createDrive>;
     try {
       drive = createDrive(props, setEdge, (next, crossed) => {
         bus.current.events.length = 0;
         setScene(next);
+        showHud(next.match.snapshot());
         if (crossed) notifyEntered(next.city);
       });
     } catch (error) {
@@ -287,6 +315,8 @@ export default function WorldDrive(props: WorldDriveProps) {
         }
         if (credited > 0) setWrecks((count) => count + credited);
         const player = snapshot.vehicles[0]!;
+        // Before streaming: a square handoff enters a new scene, whose own snapshot must be the one left showing.
+        if (snapshot.tick - shownTick >= HUD_EVERY_TICKS || snapshot.tick < shownTick || player.alive !== shownAlive) showHud(snapshot);
         if (player.alive) drive.stream(player);
       },
     });
@@ -325,6 +355,7 @@ export default function WorldDrive(props: WorldDriveProps) {
     </div>
     {failure && <p role="alert" className="drive-error">{failure}</p>}
     <p className="world-drive-tally" aria-live="polite">Wrecked on this drive: {wrecks}</p>
+    <LiveDriveHud feed={hudFeed.current} />
     <div ref={stageRef} className="drive-stage world-drive-stage">
       {scene && <CityBattle city={scene.city} match={scene.match} shift={scene.shift} bus={bus} vehicle={vehicle} page={page} onRendererFailed={rendererFailed} onRetry={retryRenderer} />}
       {scene && !wrecked && <TouchControls controls={controls} />}
