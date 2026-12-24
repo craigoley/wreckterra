@@ -307,6 +307,7 @@ const CityMeshes = memo(function CityMeshes({ city, materials }: { city: CityDat
 
 const DARK = "#1d2126";
 const STEEL = "#8b949b";
+const RAM_YELLOW = "#ffc21a";
 const WHEELS: [number, number][] = [[-1.0, 1.45], [1.0, 1.45], [-1.0, -1.45], [1.0, -1.45]];
 
 /**
@@ -314,7 +315,7 @@ const WHEELS: [number, number][] = [[-1.0, 1.45], [1.0, 1.45], [-1.0, -1.45], [1
  * missile rack. Three builds share one chassis and differ in stance and kit: Voltage is low and
  * winged, Switchback is the balanced all-rounder, Rivet is a wide bruiser with a plough and plates.
  */
-function CombatCar({ kind, color, accent }: { kind: string; color: string; accent: string }) {
+function CombatCar({ kind, color, accent, rammer = false }: { kind: string; color: string; accent: string; rammer?: boolean }) {
   const scale: [number, number, number] = kind === "voltage" ? [0.92, 0.9, 1.04] : kind === "rivet" ? [1.18, 1.15, 1] : [1, 1, 1];
   return (
     <group scale={scale}>
@@ -336,7 +337,14 @@ function CombatCar({ kind, color, accent }: { kind: string; color: string; accen
       {kind === "voltage" && [-1.1, 1.1].map((x) => <mesh key={`f${x}`} position={[x, 1.6, -2.0]} castShadow><boxGeometry args={[0.08, 0.5, 0.7]} /><meshStandardMaterial color={accent} roughness={0.4} /></mesh>)}
       {kind === "rivet" && (
         <>
-          <mesh position={[0, 0.9, 3.0]} rotation-x={-0.35} castShadow><boxGeometry args={[2.5, 0.8, 0.18]} /><meshStandardMaterial color={STEEL} metalness={0.8} roughness={0.35} /></mesh>
+          {rammer
+            ? (
+              <group position={[0, 0.9, 3.0]}>
+                <mesh castShadow><boxGeometry args={[3.2, 0.8, 0.3]} /><meshStandardMaterial color={DARK} metalness={0.5} roughness={0.5} /></mesh>
+                {[-1.2, -0.4, 0.4, 1.2].map((x) => <mesh key={`y${x}`} position={[x, 0, 0.17]}><boxGeometry args={[0.4, 0.8, 0.06]} /><meshStandardMaterial color={RAM_YELLOW} roughness={0.5} /></mesh>)}
+              </group>
+            )
+            : <mesh position={[0, 0.9, 3.0]} rotation-x={-0.35} castShadow><boxGeometry args={[2.5, 0.8, 0.18]} /><meshStandardMaterial color={STEEL} metalness={0.8} roughness={0.35} /></mesh>}
           <mesh position={[0, 1.78, 0.5]} castShadow><boxGeometry args={[1.7, 0.1, 1.2]} /><meshStandardMaterial color={DARK} metalness={0.6} roughness={0.4} /></mesh>
           {[-0.75, 0.75].map((x) => <mesh key={`e${x}`} position={[x, 1.7, -1.7]} castShadow><cylinderGeometry args={[0.1, 0.12, 0.9, 8]} /><meshStandardMaterial color="#555c61" metalness={0.8} roughness={0.4} /></mesh>)}
         </>
@@ -408,7 +416,7 @@ function Hub({ match, live, pose, shift, rebase }: {
   return null;
 }
 
-export interface FleetEntry { id: string; kind: string; bot: boolean }
+export interface FleetEntry { id: string; kind: string; bot: boolean; role?: "rammer" }
 
 function Fighter({ live, entry, color }: { live: MutableRefObject<CombatSnapshot>; entry: FleetEntry; color: string }) {
   const root = useRef<Group>(null);
@@ -445,7 +453,7 @@ function Fighter({ live, entry, color }: { live: MutableRefObject<CombatSnapshot
     <group ref={root}>
       <group ref={body}>
         <group ref={intact}>
-          <CombatCar kind={entry.kind} color={color} accent={entry.bot ? "#e0442f" : "#35b6ff"} />
+          <CombatCar kind={entry.kind} color={color} accent={entry.bot ? "#e0442f" : "#35b6ff"} rammer={entry.role === "rammer"} />
           <mesh ref={flash} position={[0, 1.1, 0]} visible={false}>
             <boxGeometry args={[2.3, 1.7, 4.8]} /><meshBasicMaterial color="#ffffff" transparent opacity={0.55} depthWrite={false} />
           </mesh>
@@ -673,7 +681,7 @@ export function CityScene({ city, match, shift, bus, colors, maxSpeed }: CitySce
   const pose = useRef<ChaseTarget>({ x: start.x, z: start.z, heading: start.heading, speed: 0 });
   const live = useRef<CombatSnapshot>(match.snapshot());
   const rebase = useRef<CameraRebase | null>(null);
-  const fleet = useMemo<FleetEntry[]>(() => match.snapshot().vehicles.map((v) => ({ id: v.playerId, kind: v.kind, bot: v.bot })), [match]);
+  const fleet = useMemo<FleetEntry[]>(() => match.snapshot().vehicles.map((v) => ({ id: v.playerId, kind: v.kind, bot: v.bot, ...(v.role ? { role: v.role } : {}) })), [match]);
   const materials = useMemo(() => createCityMaterials(), []);
   useEffect(() => () => materials.dispose(), [materials]);
   return (

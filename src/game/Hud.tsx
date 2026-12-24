@@ -14,7 +14,7 @@ function clock(seconds: number): string {
 const RADAR_METRES = 160;
 const RADAR_RADIUS = 46;
 
-interface RadarMark { id: string; pickup: "health" | "other" | null; x: number; y: number; far: boolean; locked: boolean }
+interface RadarMark { id: string; pickup: "health" | "other" | null; x: number; y: number; far: boolean; locked: boolean; rammer?: boolean }
 
 /** Where each ready pickup and living bot sits on the radar, relative to the car; null with no player car. */
 function radarMarks(snapshot: CombatSnapshot): RadarMark[] | null {
@@ -35,7 +35,7 @@ function radarMarks(snapshot: CombatSnapshot): RadarMark[] | null {
   };
   return [
     ...snapshot.pickups.filter((p) => p.ready).map((p) => ({ id: p.id, pickup: p.kind === "health" ? "health" as const : "other" as const, ...place(p.x, p.z), locked: false })),
-    ...snapshot.vehicles.filter((v) => v.bot && v.alive).map((v) => ({ id: v.playerId, pickup: null, ...place(v.x, v.z), locked: me.lockId === v.playerId })),
+    ...snapshot.vehicles.filter((v) => v.bot && v.alive).map((v) => ({ id: v.playerId, pickup: null, ...place(v.x, v.z), locked: me.lockId === v.playerId, ...(v.role === "rammer" ? { rammer: true } : {}) })),
   ];
 }
 
@@ -48,7 +48,9 @@ const RadarView = memo(function RadarView({ marks }: { marks: RadarMark[] }) {
       {marks.filter((m) => m.pickup).map((m) => (
         <rect key={m.id} x={m.x - 2} y={m.y - 2} width="4" height="4" fill={m.pickup === "health" ? "#53e08a" : "#ffb340"} opacity={m.far ? 0.4 : 0.9} />
       ))}
-      {marks.filter((m) => !m.pickup).map((m) => (
+      {marks.filter((m) => !m.pickup).map((m) => m.rammer ? (
+        <polygon key={m.id} role="img" aria-label="Rammer" points={`${m.x},${m.y - 6} ${m.x + 5},${m.y} ${m.x},${m.y + 6} ${m.x - 5},${m.y}`} fill="#ffc21a" stroke={m.locked ? "#ffffff" : "#1d2126"} strokeWidth="1.5" opacity={m.far ? 0.7 : 1} />
+      ) : (
         <circle key={m.id} cx={m.x} cy={m.y} r={m.far ? 3 : 4} fill="#e8553f" stroke={m.locked ? "#ffffff" : "none"} strokeWidth="1.5" />
       ))}
       <polygon points="0,-6 4,5 0,3 -4,5" fill="#35b6ff" />
@@ -56,13 +58,32 @@ const RadarView = memo(function RadarView({ marks }: { marks: RadarMark[] }) {
   );
 }, (before, after) => before.marks.length === after.marks.length && before.marks.every((m, i) => {
   const n = after.marks[i]!;
-  return m.id === n.id && m.pickup === n.pickup && m.x === n.x && m.y === n.y && m.far === n.far && m.locked === n.locked;
+  return m.id === n.id && m.pickup === n.pickup && m.x === n.x && m.y === n.y && m.far === n.far && m.locked === n.locked && m.rammer === n.rammer;
 }));
 
 /** Bots and pickups around you, in the direction you are facing, so a fight in the streets is never lost behind a block. */
 function Radar({ snapshot }: { snapshot: CombatSnapshot }) {
   const marks = radarMarks(snapshot);
   return marks && <RadarView marks={marks} />;
+}
+
+const RAM_WARNING_RANGE_M = 40;
+const RAM_WARNING_CONE = 0.5;
+
+/** "Rammer charging!" while a live Rammer burns its afterburner within range and heading at the player's car. */
+function RamWarning({ snapshot }: { snapshot: CombatSnapshot }) {
+  const me = snapshot.vehicles.find((v) => v.playerId === PLAYER_ID);
+  const charging = !!me && me.alive && snapshot.vehicles.some((v) => {
+    if (v.role !== "rammer" || !v.alive || v.boost <= 0) return false;
+    const dx = me.x - v.x;
+    const dz = me.z - v.z;
+    if (Math.hypot(dx, dz) > RAM_WARNING_RANGE_M) return false;
+    let off = Math.atan2(dx, dz) - v.heading;
+    while (off > Math.PI) off -= Math.PI * 2;
+    while (off < -Math.PI) off += Math.PI * 2;
+    return Math.abs(off) <= RAM_WARNING_CONE;
+  });
+  return <p className="ram-warning" aria-live="assertive" hidden={!charging}>{charging ? "Rammer charging!" : ""}</p>;
 }
 
 /** The moves to learn in a training run, each with its done state for assistive tech. */
@@ -165,6 +186,7 @@ export function Hud({ snapshot, onRestart, muted, onToggleSound, training }: {
           <button type="button" className="restart" onClick={onRestart}>Restart</button>
         </div>
       </div>
+      <RamWarning snapshot={snapshot} />
       <div className="hud-row hud-stats">
         <MissilesStat missiles={player.missiles} maxMissiles={player.maxMissiles} />
         <LockStat locked={!!player.lockId} />

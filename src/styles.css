@@ -16,6 +16,10 @@
 .hud { max-width: 32rem; margin: 0 auto .5rem; padding: .5rem .75rem; border: 1px solid #324534; border-radius: 12px; background: #131c16; }
 .hud-critical { border-color: #e8553f; }
 .hud-row { display: flex; align-items: center; justify-content: space-between; gap: .75rem; }
+.ram-warning { margin: .4rem 0 0; padding: .3rem .6rem; border-radius: 8px; background: #ffc21a; color: #1d2126; font-weight: 800; letter-spacing: .04em; text-align: center; animation: ram-flash .5s steps(2, end) infinite; }
+.ram-warning[hidden] { display: none; }
+@keyframes ram-flash { 50% { background: #e8553f; color: #fff; } }
+@media (prefers-reduced-motion: reduce) { .ram-warning { animation: none; } }
 .hud-stats { margin-top: .4rem; flex-wrap: wrap; font-size: .8rem; color: #bcc7b8; }
 .hud-health { display: flex; align-items: center; gap: .5rem; flex: 1; min-width: 0; }
 .hud-label { font-size: .7rem; letter-spacing: .12em; text-transform: uppercase; color: #a9b99f; }
