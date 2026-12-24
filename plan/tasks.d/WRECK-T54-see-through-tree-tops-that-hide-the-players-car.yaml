@@ -1,0 +1,66 @@
+- id: WRECK-T54
+  title: Draw a tree top see-through while it stands between the chase camera and the player's car, so a drive past park trees never hides the car and the fight
+  repo: wreckterra
+  depends_on: []
+  priority: 1
+  type: implement
+  verify: auto
+  principles:
+    tdd: strict
+  budget_usd: 18
+  risk: high
+  band_meaning: span
+  origin: architect
+  files:
+    - src/game/clear-shot.ts
+    - src/game/CityScene.tsx
+    - tests/unit/clear-shot.test.ts
+  status: queued
+  attempts: 0
+  rationale: |
+    note-b5a817347addbd12 (fleet play of craigoley/wreckterra at 820717b32, report play-17793765851/report.json).
+    What was seen: in picture phone-on-its-side-touch-4-the-match-after-5-seconds.jpg a large dark-green shape (a tree top seen from inside or right behind it) covers the middle third of the screen from top to bottom. The player's orange car shows only as a sliver at its right edge. In phone-on-its-side-touch-5-the-match-after-20-seconds.jpg, with health at 50 / 100 and a red "LOCKED" box on a bot, the top two-thirds of the screen is tree tops and the car is seen only between trunks. The road, the bot and where to steer are hidden while the player is being shot. The pictures from the other two sessions taken on open streets show the car clearly.
+    What I conclude: when the car drives past or among street and park trees, the chase camera ends up level with or inside the tree tops, and they block the shot of the car and of what is ahead of it. A new player loses sight of the car in the middle of a fight. The pictures came from a program driving, but a person who steers onto a plaza or a tree-lined street gets the same view.
+    Cause in the code: src/game/CityScene.tsx draws every tree as an instanced trunk plus an instanced canopy (`placeCanopy`: an icosahedron of radius 2.3 x s, centred at height 3.6 x s + 0.6 with s from 0.8 to about 1.36, so a top spans roughly 1.5 m to 8 m above the street). src/input/tuning.ts CAMERA puts the chase camera 8.5-12 m behind the car at a height of 3.6-4.8 m, right at canopy height. src/game/ChaseCamera.tsx only places and smooths the camera. It never checks what lies between the camera and the car, and the canopy material is opaque, so any tree top on that line hides the car.
+    Settled by lookup: is this already filed or decided? -> no. No shard in plan/tasks.d mentions the camera being blocked, trees hiding the car, or fading props. WRECK-T11 set the chase camera and the trees, and WRECK-T33 kept one view across World Drive handoffs. Neither deals with what blocks the shot. Open PR #184 (new cars, smoke and fire, afternoon light, shop fronts, crosswalks) does not list trees or the camera, but it edits src/game/CityScene.tsx, so this task should be built after it merges.
+    Settled by lookup: does it change the look of the game? -> no. Every tree keeps its shape, place, size and colour. Only a top that is blocking the shot right now is drawn see-through, and it turns solid again once it no longer blocks. Buildings are out of scope: the car drives on streets between them, and the pictures do not show a building hiding the car.
+    Settled by lookup: does it touch the rules? -> no. Trees have no collision in src/sim. This is drawing only, so seeded replays are unchanged.
+    Why risk high with band_meaning span (Rule 19 merits test): one cross-file invariant cannot be met piecewise. The tree top that placeCanopy draws in src/game/CityScene.tsx and the shot test in src/game/clear-shot.ts must share one centre and size (canopyOf). The test "WRECK-T54: the drawn tree top and the shot test agree on its centre and size" needs both files changed together, so splitting the task would leave each half unprovable.
+  design: |
+    INVARIANT camera-trails: the camera still trails the car, quality still adapts to frame time and controls still map to input (WRECK-T11).
+    INVARIANT few-draw-calls: the 3D city still merges into few draw calls with outward walls and upward roofs (WRECK-T11).
+    INVARIANT effects-visible: combat events still become visible effects (WRECK-T12).
+    1. New src/game/clear-shot.ts:
+       - `export function canopyOf(i: number, p: Vec2): { x: number; y: number; z: number; radius: number }` returns the centre and radius that `placeCanopy` uses today (s = 0.8 + ((i * 37) % 11) / 18, y = 3.6 x s + 0.6, radius = 2.3 x s).
+       - `export function canopiesInShot(trees: readonly Vec2[], camera: [number, number, number], car: [number, number, number]): number[]` returns, in ascending order, the indices of every canopy whose sphere (radius + 0.4 m margin) touches the segment from the camera to the car's roof point, or contains the camera. It skips any tree more than 16 m (horizontally) from the segment's midpoint before the exact test, so a frame checks only nearby trees.
+    2. src/game/CityScene.tsx:
+       - `placeCanopy` takes its position and scale from `canopyOf(` so the drawing and the test cannot drift apart. Its colour stays as it is.
+       - CityMeshes takes the `pose` ref. A small `ClearShot` component inside the Canvas uses useFrame, after the ChaseCamera, to call `canopiesInShot(` with the camera position and [pose.x, 1.2, pose.z]. When the returned set changes, it zero-scales those instances in the solid canopy mesh and draws the same canopies in a second instanced mesh of at most 12 instances. That mesh uses the same geometry with a transparent material (opacity 0.3, depthWrite false) and the canopy's instance colour. Instances that leave the set get their solid matrices back. Matrices are only re-uploaded when the set changes.
+       - The trunks, lamps, buildings and every other mesh are unchanged.
+    3. tests/unit/clear-shot.test.ts, with these exact titles:
+       - "WRECK-T54: a tree top between the camera and the car is found and one beside the street is not": with a camera 10 m behind and 4 m above a car, a tree at the midpoint of the line is returned, a tree 6 m to the side is not, a tree whose top contains the camera is returned, and a tree 30 m away is not.
+       - "WRECK-T54: the drawn tree top and the shot test agree on its centre and size": for several indices, the matrix `placeCanopy` writes has the position and scale that `canopyOf(` returns.
+  acceptance:
+    - claim: "invariant:camera-trails — the camera still trails the car, quality adapts and controls map to input"
+      kind: guard
+      proof: "unit test: WRECK-T11: the camera trails the car, quality adapts to frame time and controls map to input"
+    - claim: "invariant:few-draw-calls — the 3D city still merges into few draw calls"
+      kind: guard
+      proof: "unit test: WRECK-T11: the 3D city merges into few draw calls with outward walls and upward roofs"
+    - claim: "invariant:effects-visible — combat events still become visible effects"
+      kind: guard
+      proof: "unit test: WRECK-T12: combat events become visible effects"
+    - claim: "A tree top on the line from the camera to the car, or around the camera, is found, and trees off that line are not"
+      proof: "unit test: WRECK-T54: a tree top between the camera and the car is found and one beside the street is not"
+    - claim: "The drawn tree top and the shot test use the same centre and size"
+      proof: "unit test: WRECK-T54: the drawn tree top and the shot test agree on its centre and size"
+    - claim: "The city view runs the shot test each frame"
+      proof: "grep: canopiesInShot( in src/game/CityScene.tsx"
+  falsifier: |
+    Each of these should fail a test:
+    - Test only the camera's own position and not the line to the car: the midpoint tree is not found.
+    - Use a wider margin that catches roadside trees: the 6 m-to-the-side tree is found.
+    - Keep separate size numbers in placeCanopy and clear-shot.ts and change one: the agree-on-centre-and-size test fails.
+    - Never call canopiesInShot( from the scene: the grep proof fails.
+  note: |
+    Filed by the architect (PLAN create) from the fleet play note note-b5a817347addbd12. It edits src/game/CityScene.tsx, which open PR #184 also edits, so build it after #184 merges. Moving the camera closer or higher would also clear the view, but that changes how the game feels and is left to the owner.

@@ -1,0 +1,68 @@
+- id: WRECK-T52
+  title: When the clock ends a match, the results say "Time's up" and why the player lost or won, instead of "Wrecked" over a car that still runs
+  repo: wreckterra
+  depends_on: []
+  priority: 1
+  type: implement
+  verify: auto
+  principles:
+    tdd: strict
+  budget_usd: 12
+  risk: medium
+  origin: architect
+  files:
+    - src/App.tsx
+    - tests/unit/result-reason.test.tsx
+  status: queued
+  attempts: 0
+  rationale: |
+    note-b5a817347addbd12 (fleet play of craigoley/wreckterra at 820717b32, report play-17793765851/report.json).
+    What was seen: picture phone-upright-touch-6-the-result.jpg shows the clock at 0:00, "Bots left 1/4", the health bar at 13 / 100 with the player's car still on the street, and over it the big results title "WRECKED". report.json, session "phone upright, touch", gives "seconds the match lasted": 297 and "own health at the end": "13 / 100", and its `changes` line says 297 s is far outside the 35-57 s of the last five plays. The other two sessions (computer-keyboard-6-the-result.jpg, phone-on-its-side-touch-6-the-result.jpg) ended at 0 / 100 health with time left, and "WRECKED" is right for them.
+    What I conclude: the car was not wrecked. The clock ran out, and the player lost by the time rule. The screen tells the player something false and does not say why they lost. A new player who survived five minutes with a running car sees "Wrecked" and has no idea what to do differently.
+    Cause in the code: src/sim/combat.ts finishes a match at the time limit with finish("won" | "lost", "time-limit"). The player wins only if their health share is greater than the healthiest bot still running ("Time is up: the player wins only by being the healthiest car still running"). src/App.tsx line ~235 picks the results title from `won` alone: `won ? "Victory" : "Wrecked"`, and never reads `result.reason`. src/game/Hud.tsx does tell the cases apart ("Defeat — time ran out.", "Victory — you held out the clock."), but that `.banner` is visually hidden in src/styles.css (`.banner { position: absolute; width: 1px; height: 1px; ... clip-path: inset(50%) }`), so only a screen reader hears it.
+    Settled by lookup: is this already filed or decided? -> no. No shard in plan/tasks.d mentions "time ran out", "results-title" or a time-limit result title. WRECK-T21 and W1-T15938 changed only the results buttons. The roadmap's goal 7 names "the numbers after a match" as December work, but no title or reason line for a time-limit end exists on main (src/App.tsx results dialog has the title, the level line, the challenge lines, RewardSummary and the buttons only).
+    Settled by lookup: does this change the rules or the scoring? -> no. The time rule in src/sim/combat.ts, the won/lost status, the saved record (src/progress/profile.ts outcome) and the reward (src/progress/rewards.ts) stay exactly as they are. Only the words on the results screen change, and they state the rule that is already there.
+    Settled by lookup: does it change the look? -> no. It reuses the existing `.results-title` and `.results-lost` and `.results-won` styles and the existing plain results paragraph. src/styles.css is not touched.
+  design: |
+    INVARIANT wrecked-title: a match the player lost by being wrecked still shows the title "Wrecked".
+    INVARIANT retry-offer: after a loss on Normal the results still offer "Retry on Easy", which starts a fresh match on it (WRECK-T21).
+    INVARIANT one-reward: a finished match is still rewarded once and a retried match is a new result (WRECK-T21, WRECK-T5).
+    INVARIANT time-rule: a city match still ends within five minutes and restarts, by the same rule (WRECK-T12).
+    INVARIANT challenge-time: the results screen still compares the player's time with a challenge (WRECK-T39).
+    1. src/App.tsx, results dialog in CombatSurface: when `result.reason === "time-limit"` and the match is lost (not training), the title is "Time's up" (keep the `results-lost` class). Under it, one paragraph: "The healthiest car wins when time runs out. Yours had <p>%, the healthiest bot <b>%." where p is the player's health / maxHealth and b is the highest health / maxHealth of a bot still alive in the snapshot, both rounded to whole percent.
+    2. When `result.reason === "time-limit"` and the match is won, the title stays "Victory" and the same paragraph reads "Time ran out and your car was the healthiest."
+    3. A loss with reason "wrecked" keeps the title "Wrecked" and gets no new paragraph. A win with reason "last-car-running" is unchanged. Training titles are unchanged. Keep the literal "Wrecked" and the literal "Time's up" in src/App.tsx (the grep proofs read them there).
+    4. Nothing in src/sim, src/progress, src/game/Hud.tsx or src/styles.css changes.
+    5. tests/unit/result-reason.test.tsx, using the same mocked-snapshot pattern as tests/unit/difficulty-step.test.tsx (CityScene mocked, the match snapshot overridden with status, reason and vehicle health), with these exact titles:
+       - "WRECK-T52: a match lost on the clock says Time's up and why": status lost, reason time-limit, player health 13/100, the best live bot 40/100. The results dialog title is "Time's up", the text "Wrecked" is not in the dialog, and the paragraph names 13% and 40%.
+       - "WRECK-T52: a match won on the clock says the player's car was the healthiest": status won, reason time-limit. The title is "Victory" and the paragraph "Time ran out and your car was the healthiest." is shown.
+  acceptance:
+    - claim: "invariant:wrecked-title — a loss by being wrecked still shows the title Wrecked"
+      kind: guard
+      proof: "grep: \\bWrecked\\b in src/App.tsx"
+    - claim: "invariant:retry-offer — after a loss the results still offer a retry one level easier that starts a fresh match"
+      kind: guard
+      proof: "unit test: WRECK-T21: retry on an easier level starts a fresh match on it"
+    - claim: "invariant:one-reward — a finished match is still rewarded once and a retried match is a new result"
+      kind: guard
+      proof: "unit test: WRECK-T21: a retried match is a new result"
+    - claim: "invariant:time-rule — a city match still ends within five minutes and restarts"
+      kind: guard
+      proof: "unit test: WRECK-T12: a city match ends within five minutes and restarts"
+    - claim: "invariant:challenge-time — the results screen still compares the player's time with the challenge"
+      kind: guard
+      proof: "unit test: WRECK-T39: the results screen compares the player's time with the challenge"
+    - claim: "A match lost when the clock runs out is titled Time's up, never Wrecked, and names both health shares"
+      proof: "unit test: WRECK-T52: a match lost on the clock says Time's up and why"
+    - claim: "A match won when the clock runs out says the player's car was the healthiest"
+      proof: "unit test: WRECK-T52: a match won on the clock says the player's car was the healthiest"
+    - claim: "The results dialog carries the Time's up title"
+      proof: "grep: Time's up in src/App.tsx"
+  falsifier: |
+    Each of these should fail a test:
+    - Keep `won ? "Victory" : "Wrecked"`: the lost-on-the-clock test still finds "Wrecked".
+    - Remove the "Wrecked" title for a real wreck: the wrecked-title guard fails.
+    - Compare with all bots, alive or not: the 40% in the lost-on-the-clock test changes.
+    - Touch the time rule in combat.ts: the WRECK-T12 guard fails.
+  note: |
+    Filed by the architect (PLAN create) from the fleet play note note-b5a817347addbd12. It changes words only, not the time rule or the reward. Whether the time rule itself should change (for example a draw, or a sudden-death minute) is for the owner.

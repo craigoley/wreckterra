@@ -1,0 +1,56 @@
+- id: WRECK-T53
+  title: After Play, scroll the "Building" and "Could not load" panel into view and focus it, so a phone held sideways does not show only the title
+  repo: wreckterra
+  depends_on: []
+  priority: 1
+  type: implement
+  verify: auto
+  principles:
+    tdd: strict
+  budget_usd: 10
+  risk: medium
+  origin: architect
+  files:
+    - src/ui/StartScreen.tsx
+    - tests/unit/start-panel-in-view.test.tsx
+  status: queued
+  attempts: 0
+  rationale: |
+    note-b5a817347addbd12 (fleet play of craigoley/wreckterra at 820717b32, report play-17793765851/report.json).
+    What was seen: picture phone-on-its-side-touch-2-no-map-to-load.jpg (844 x 390) shows only "← OleyArcade", "PICK A PLACE", the WRECKTERRA title and "Take the scenic route. Leave a wreck." The bottom Play bar from phone-on-its-side-touch-1-the-start-screen.jpg is gone, and at the very bottom edge only the top border of a box shows. Nothing on screen says what happened or what to tap. The same moment in phone-upright-touch-2-no-map-to-load.jpg and computer-keyboard-2-no-map-to-load.jpg shows the panel "COULD NOT LOAD MIDTOWN MANHATTAN, NEW YORK" with "Try again", "Choose another place" and "Play pinned Midtown" right under the title.
+    What I conclude: on a phone held sideways, a player who taps Play sees the Play bar vanish and the page stand still. The panel with the reason and the three ways on is below the fold, and nothing moves the view to it. The map servers were kept out by the fleet player on purpose (the report says so), so the failure is expected. The fault is that the player cannot see it. Any real failed load (offline, a busy tile server) puts a sideways phone in the same place.
+    Cause in the code: src/App.tsx keeps the `.intro` section (eyebrow, h1 at clamp(48px, 14vw, 110px), lede) above <StartScreen> in every phase but "playing". In src/ui/StartScreen.tsx, the "loading" phase returns `<section className="start-loading">` and the "refused" phase returns `<section className="start-refused">`. Neither scrolls itself into view or takes focus, so the page keeps its scroll position and the panel starts below a 390 px tall view. The "loading" panel ("Building <place>", Cancel) is rendered in the same place by the same code, so a sideways phone also shows nothing while the city builds. This is inferred from the code, because no picture caught that phase.
+    Settled by lookup: is this already filed or decided? -> no. No shard in plan/tasks.d mentions scrolling or focusing the loading or refused panel. WRECK-T15, WRECK-T19 and WRECK-T22 set what the refused panel says and offers. WRECK-T31 set the start page copy. None of them places the panel in view.
+    Settled by lookup: does it change the look? -> no. The panel, its words and its buttons stay as they are, and so do the title and src/styles.css. Only the scroll position and the keyboard focus move.
+  design: |
+    INVARIANT refused-offers-midtown: a refused place still shows its reason and offers Midtown (WRECK-T15).
+    INVARIANT retry-only-retryable: the refused screen still offers Try again only for a retryable failure (WRECK-T22).
+    INVARIANT play-only-starts: only the Play button still starts a match (WRECK-T15).
+    1. src/ui/StartScreen.tsx: the "loading" and "refused" sections each get a ref, and their h2 gets tabIndex={-1}. A layout effect, keyed on the phase name and the place, runs when either panel first shows: it calls the section's `scrollIntoView({ block: "start" })` when the browser has it, then focuses the h2 with `{ preventScroll: true }`. A new message inside the same loading phase does not scroll or refocus again.
+    2. Nothing else in the start flow changes: the same buttons, words, order and handlers.
+    3. tests/unit/start-panel-in-view.test.tsx renders <App> with a loadCity that stays pending, then one that resolves to a retryable failure, and stubs Element.prototype.scrollIntoView with a spy. Exact titles:
+       - "WRECK-T53: pressing Play brings the Building panel into view and focuses its heading": after Play, the spy was called once, on the section named "Loading the city", and document.activeElement is its "Building …" heading. A later progress message from loadCity's report callback does not call the spy again.
+       - "WRECK-T53: a failed load brings the Could not load panel into view and focuses its heading": after the load fails, the spy was called on the section named "Place refused", and document.activeElement is its "Could not load …" heading.
+  acceptance:
+    - claim: "invariant:refused-offers-midtown — a refused place still shows its reason and offers Midtown"
+      kind: guard
+      proof: "unit test: WRECK-T15: a refused place shows its reason and offers Midtown"
+    - claim: "invariant:retry-only-retryable — the refused screen still offers Try again only for a retryable failure"
+      kind: guard
+      proof: "unit test: WRECK-T22: the refused screen offers Try again only for a retryable failure"
+    - claim: "invariant:play-only-starts — only the Play button still starts a match"
+      kind: guard
+      proof: "unit test: WRECK-T15: only the Play button starts a match"
+    - claim: "Pressing Play scrolls the Building panel into view and focuses its heading"
+      proof: "unit test: WRECK-T53: pressing Play brings the Building panel into view and focuses its heading"
+    - claim: "A failed load scrolls the Could not load panel into view and focuses its heading"
+      proof: "unit test: WRECK-T53: a failed load brings the Could not load panel into view and focuses its heading"
+    - claim: "The start screen scrolls its status panel into view"
+      proof: "grep: scrollIntoView( in src/ui/StartScreen.tsx"
+  falsifier: |
+    Each of these should fail a test:
+    - Do nothing on the phase change: both WRECK-T53 tests find no scrollIntoView call and focus still on the Play button or body.
+    - Scroll on every loading message: the Building test's single-call check fails.
+    - Drop the Midtown offer or show Try again for an unsupported place while editing: the WRECK-T15 or WRECK-T22 guard fails.
+  note: |
+    Filed by the architect (PLAN create) from the fleet play note note-b5a817347addbd12. Hiding or shrinking the title on short screens would also work, but it changes the look, so it is left to the owner.
