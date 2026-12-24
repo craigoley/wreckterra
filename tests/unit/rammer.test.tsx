@@ -207,7 +207,7 @@ it("WRECK-T43: a rammer never fires and charges only after the grace period", ()
   const lit = all.filter((e) => e.kind === "special" && e.playerId === RAMMER_ID);
   expect(lit.length).toBeGreaterThan(0);
   expect(lit[0]!.tick).toBeGreaterThanOrEqual(difficultyRules("hard").botGraceTicks);
-}, 60_000);
+});
 
 function hud(snapshot: CombatSnapshot) {
   return render(createElement(Hud, { snapshot, onRestart: () => undefined, muted: false, onToggleSound: () => undefined }));
