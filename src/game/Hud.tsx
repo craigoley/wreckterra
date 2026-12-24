@@ -1,4 +1,5 @@
-import type { CombatSnapshot, SpecialKind } from "../sim/contracts";
+import { memo } from "react";
+import type { CombatSnapshot, CombatVehicleState, SpecialKind } from "../sim/contracts";
 import { PLAYER_ID } from "../sim/combat";
 import { TICK_RATE } from "../sim/contracts";
 import { TRAINING_STEPS, type TrainingDone } from "./training";
@@ -13,8 +14,10 @@ function clock(seconds: number): string {
 const RADAR_METRES = 160;
 const RADAR_RADIUS = 46;
 
-/** Bots and pickups around you, in the direction you are facing, so a fight in the streets is never lost behind a block. */
-function Radar({ snapshot }: { snapshot: CombatSnapshot }) {
+interface RadarMark { id: string; pickup: "health" | "other" | null; x: number; y: number; far: boolean; locked: boolean }
+
+/** Where each ready pickup and living bot sits on the radar, relative to the car; null with no player car. */
+function radarMarks(snapshot: CombatSnapshot): RadarMark[] | null {
   const me = snapshot.vehicles.find((v) => v.playerId === PLAYER_ID);
   if (!me) return null;
   const fx = Math.sin(me.heading);
@@ -30,21 +33,36 @@ function Radar({ snapshot }: { snapshot: CombatSnapshot }) {
     if (far) { px = (px / length) * RADAR_RADIUS; py = (py / length) * RADAR_RADIUS; }
     return { x: px, y: py, far };
   };
+  return [
+    ...snapshot.pickups.filter((p) => p.ready).map((p) => ({ id: p.id, pickup: p.kind === "health" ? "health" as const : "other" as const, ...place(p.x, p.z), locked: false })),
+    ...snapshot.vehicles.filter((v) => v.bot && v.alive).map((v) => ({ id: v.playerId, pickup: null, ...place(v.x, v.z), locked: me.lockId === v.playerId })),
+  ];
+}
+
+/** Draws the marks; skipped while every mark is exactly where it was, so a steady drive does not redraw the radar. */
+const RadarView = memo(function RadarView({ marks }: { marks: RadarMark[] }) {
   return (
     <svg className="radar" viewBox="-50 -50 100 100" role="img" aria-label="Radar" style={{ width: 84, height: 84, flex: "none" }}>
       <circle r="49" fill="#0d1510" stroke="#324534" strokeWidth="1.5" />
       <circle r="24" fill="none" stroke="#243428" strokeWidth="0.8" />
-      {snapshot.pickups.filter((p) => p.ready).map((p) => {
-        const at = place(p.x, p.z);
-        return <rect key={p.id} x={at.x - 2} y={at.y - 2} width="4" height="4" fill={p.kind === "health" ? "#53e08a" : "#ffb340"} opacity={at.far ? 0.4 : 0.9} />;
-      })}
-      {snapshot.vehicles.filter((v) => v.bot && v.alive).map((v) => {
-        const at = place(v.x, v.z);
-        return <circle key={v.playerId} cx={at.x} cy={at.y} r={at.far ? 3 : 4} fill="#e8553f" stroke={me.lockId === v.playerId ? "#ffffff" : "none"} strokeWidth="1.5" />;
-      })}
+      {marks.filter((m) => m.pickup).map((m) => (
+        <rect key={m.id} x={m.x - 2} y={m.y - 2} width="4" height="4" fill={m.pickup === "health" ? "#53e08a" : "#ffb340"} opacity={m.far ? 0.4 : 0.9} />
+      ))}
+      {marks.filter((m) => !m.pickup).map((m) => (
+        <circle key={m.id} cx={m.x} cy={m.y} r={m.far ? 3 : 4} fill="#e8553f" stroke={m.locked ? "#ffffff" : "none"} strokeWidth="1.5" />
+      ))}
       <polygon points="0,-6 4,5 0,3 -4,5" fill="#35b6ff" />
     </svg>
   );
+}, (before, after) => before.marks.length === after.marks.length && before.marks.every((m, i) => {
+  const n = after.marks[i]!;
+  return m.id === n.id && m.pickup === n.pickup && m.x === n.x && m.y === n.y && m.far === n.far && m.locked === n.locked;
+}));
+
+/** Bots and pickups around you, in the direction you are facing, so a fight in the streets is never lost behind a block. */
+function Radar({ snapshot }: { snapshot: CombatSnapshot }) {
+  const marks = radarMarks(snapshot);
+  return marks && <RadarView marks={marks} />;
 }
 
 /** The moves to learn in a training run, each with its done state for assistive tech. */
@@ -66,6 +84,57 @@ function SoundSwitch({ muted, onToggle }: { muted: boolean; onToggle: () => void
   </button>;
 }
 
+/** The health label, the meter and the value, shared by the match and the World Drive. */
+const HealthBlock = memo(function HealthBlock({ health, maxHealth }: { health: number; maxHealth: number }) {
+  return (
+    <div className="hud-health">
+      <span className="hud-label">Health</span>
+      <div className="meter" role="meter" aria-label="Your health" aria-valuemin={0} aria-valuemax={maxHealth} aria-valuenow={Math.round(health)}>
+        <div className="meter-fill" style={{ width: `${Math.round((health / maxHealth) * 100)}%` }} />
+      </div>
+      <span className="hud-value">{Math.round(health)} / {maxHealth}</span>
+    </div>
+  );
+});
+
+const MissilesStat = memo(function MissilesStat({ missiles, maxMissiles }: { missiles: number; maxMissiles: number }) {
+  return <span>Missiles {missiles}/{maxMissiles}</span>;
+});
+
+const LockStat = memo(function LockStat({ locked }: { locked: boolean }) {
+  return <span className={locked ? "lock lock-on" : "lock"} aria-live="polite">{locked ? "LOCKED" : "No lock"}</span>;
+});
+
+const SpecialStat = memo(function SpecialStat({ special, cooldown }: { special: SpecialKind; cooldown: number }) {
+  return <span>{SPECIAL_NAMES[special]}: {cooldown === 0 ? "ready" : `${Math.ceil(cooldown / TICK_RATE)}s`}</span>;
+});
+
+const SpeedStat = memo(function SpeedStat({ speed }: { speed: number }) {
+  return <span>{Math.round(Math.abs(speed) * 3.6)} km/h</span>;
+});
+
+const isCritical = (player: CombatVehicleState) => player.health / player.maxHealth < 0.3 && player.alive;
+
+/** The car's health, missiles, lock, special, speed and radar for a World Drive: no clock, Restart, sound switch, bot count or banner. */
+export function DriveHud({ snapshot }: { snapshot: CombatSnapshot }) {
+  const player = snapshot.vehicles.find((v) => v.playerId === PLAYER_ID);
+  if (!player) return null;
+  return (
+    <div className={`hud${isCritical(player) ? " hud-critical" : ""}`}>
+      <div className="hud-row">
+        <HealthBlock health={player.health} maxHealth={player.maxHealth} />
+      </div>
+      <div className="hud-row hud-stats">
+        <MissilesStat missiles={player.missiles} maxMissiles={player.maxMissiles} />
+        <LockStat locked={!!player.lockId} />
+        <SpecialStat special={player.special} cooldown={player.specialCooldown} />
+        <SpeedStat speed={player.speed} />
+        <Radar snapshot={snapshot} />
+      </div>
+    </div>
+  );
+}
+
 /** Always-visible health, ammo, special, lock and match state, with a one-tap restart. */
 export function Hud({ snapshot, onRestart, muted, onToggleSound, training }: {
   snapshot: CombatSnapshot;
@@ -79,19 +148,11 @@ export function Hud({ snapshot, onRestart, muted, onToggleSound, training }: {
   if (!player) return null;
   const { match } = snapshot;
   const elapsed = Math.min(snapshot.tick, match.endedTick ?? snapshot.tick);
-  const fraction = player.health / player.maxHealth;
   const bots = snapshot.vehicles.filter((v) => v.bot).length;
-  const ready = player.specialCooldown === 0;
   return (
-    <div className={`hud${fraction < 0.3 && player.alive ? " hud-critical" : ""}`}>
+    <div className={`hud${isCritical(player) ? " hud-critical" : ""}`}>
       <div className="hud-row">
-        <div className="hud-health">
-          <span className="hud-label">Health</span>
-          <div className="meter" role="meter" aria-label="Your health" aria-valuemin={0} aria-valuemax={player.maxHealth} aria-valuenow={Math.round(player.health)}>
-            <div className="meter-fill" style={{ width: `${Math.round(fraction * 100)}%` }} />
-          </div>
-          <span className="hud-value">{Math.round(player.health)} / {player.maxHealth}</span>
-        </div>
+        <HealthBlock health={player.health} maxHealth={player.maxHealth} />
         <div className="hud-clock" aria-label="Time left">{clock((match.timeLimitTicks - elapsed) / TICK_RATE)}</div>
         <div className="hud-actions">
           <SoundSwitch muted={muted} onToggle={onToggleSound} />
@@ -99,11 +160,11 @@ export function Hud({ snapshot, onRestart, muted, onToggleSound, training }: {
         </div>
       </div>
       <div className="hud-row hud-stats">
-        <span>Missiles {player.missiles}/{player.maxMissiles}</span>
-        <span className={player.lockId ? "lock lock-on" : "lock"} aria-live="polite">{player.lockId ? "LOCKED" : "No lock"}</span>
-        <span>{SPECIAL_NAMES[player.special]}: {ready ? "ready" : `${Math.ceil(player.specialCooldown / TICK_RATE)}s`}</span>
+        <MissilesStat missiles={player.missiles} maxMissiles={player.maxMissiles} />
+        <LockStat locked={!!player.lockId} />
+        <SpecialStat special={player.special} cooldown={player.specialCooldown} />
         <span>Bots left {match.botsAlive}/{bots}</span>
-        <span>{Math.round(Math.abs(player.speed) * 3.6)} km/h</span>
+        <SpeedStat speed={player.speed} />
         <Radar snapshot={snapshot} />
       </div>
       {training && <TrainingChecklist done={training} />}
