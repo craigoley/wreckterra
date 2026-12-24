@@ -1,0 +1,107 @@
+- id: WRECK-T44
+  title: Make two cars that slam together thud, spark where they met and shake the player's camera, so a bump in a match is felt and not a silent nudge
+  repo: wreckterra
+  depends_on:
+    - WRECK-T43
+  priority: 1
+  type: implement
+  verify: auto
+  principles:
+    tdd: strict
+  budget_usd: 20
+  risk: high
+  band_meaning: span
+  origin: architect
+  files:
+    - src/sim/contracts.ts
+    - src/sim/combat.ts
+    - src/game/sound.ts
+    - src/game/CombatEffects.tsx
+    - tests/unit/car-bumps.test.tsx
+    - tests/unit/world-drive.test.tsx
+  status: queued
+  attempts: 0
+  rationale: |
+    Research: the roadmap (https://github.com/craigoley/wreckterra/blob/HEAD/plan/roadmap.md) lists Decided goal 2, "Every match feels good on a phone", with plan/feel-checklist.md (https://github.com/craigoley/wreckterra/blob/HEAD/plan/feel-checklist.md) as the bar. This task is for Decided goal 2. The checklist's handling line asks for collisions that feel solid, and its feedback line asks that every hit gives visual, audio or screen feedback. Decided goal 2 comes before Proposed goal 6, which WRECK-T40 to WRECK-T43 have been working on.
+    What the player notices: today, when the player's car drives into a bot, or a bot drives into the player, nothing happens on screen and nothing is heard. `separate()` in src/sim/combat.ts pushes the two cars apart and keeps 90% of their speed, and it emits no event. Only a hit on a building or the map edge emits `impact`, which shakes the camera (shakeFromEvents in src/game/CombatEffects.tsx) and plays a thud at 8 m/s or more (src/game/sound.ts). In a car-wrecking game, slamming into a bot feels like driving through a ghost. After this task a car-to-car crash at speed plays one thud, throws sparks at the point where the cars met and shakes the camera when the player's car is in it. A slow touch or two cars resting against each other stay quiet. The cars move exactly as before. Only the feedback is new.
+    Settled by lookup: is this already filed or decided? -> not filed. No shard in plan/tasks.d mentions car-to-car bumps or feedback from `separate()`. WRECK-T43 adds damage for the Rammer only, in the same function, and states "two cars that are not Rammers still only push apart". WRECK-T29's rationale said goal 2 had "no line known to be missing" and checked hits, pickups and effects, but not car-to-car contact. src/sim/combat.ts on main emits `impact` only in `driveCity()` (walls) and `drive()` (arena walls and boxes).
+    Settled by lookup: which goal comes first? -> Decided goal 2. Goal 1's open item (rewards for encounters) and goal 4 need the owner, and goal 3's parts merged (WRECK-T5, T20, T22, T30, T38), as WRECK-T40 recorded. Goal 2 says "A line that a real device misses is the next task". This line is missed in the code itself, so it shows on any device.
+    Settled by lookup: does it need a new event kind or a contract bump? -> no. The `impact` variant of SimEvent in src/sim/contracts.ts is `{ kind: "impact"; playerId; speed }`. Optional `otherId`, `x` and `z` fields, set only on a car-to-car impact, keep every wall impact byte-identical. That keeps the free-drive traces (one car, walls only) unchanged, and CONTRACT_VERSION stays 1, as with WRECK-T40's optional `mine`.
+    Settled by lookup: which pinned traces change? -> only "WRECK-T26: a match without free drive replays exactly as before" in tests/unit/world-drive.test.tsx, which hashes every event of seeded Midtown matches on every level and in training. Bots that touch cars add impact events there, so this task re-pins it on purpose, after WRECK-T43's re-pin. "WRECK-T28: a free drive without an encounter replays exactly as before" has one car and no contact, so it is a guard. "WRECK-T24: a match without training replays exactly as before" and WRECK-T35's replay test compare two runs with each other, so they stay green.
+    Settled by lookup: does it collide with other work? -> yes, with WRECK-T43 (queued), which edits src/sim/contracts.ts, src/sim/combat.ts (`separate()`) and re-pins the same hash in tests/unit/world-drive.test.tsx. This task depends on WRECK-T43 so the two build one after the other. A Rammer's ram also counts as a bump here. It plays its `hit` as WRECK-T43 says, and its impact as this task says. No README or docs line describes collisions, so no docs edit is needed.
+    Settled by lookup: is it copied from an existing game? -> no. The thud is the existing synthesized `impact` voice from WRECK-T23, and the sparks are the existing "sparks" effect from WRECK-T12.
+    Sizing (Rule 19): risk high, band_meaning span. The sim event (contracts.ts, combat.ts), the cue (sound.ts), the sparks (CombatEffects.tsx) and the re-pin (world-drive.test.tsx) have to land together. An event that nothing plays changes nothing the player sees, and without the re-pin CI goes red.
+  design: |
+    INVARIANT free-drive-unchanged: a free drive with no encounter still replays exactly as WRECK-T28 pinned it (WRECK-T28).
+    INVARIANT seeded-replay: a seeded match without training still replays identically when run twice (WRECK-T24).
+    INVARIANT combat-rules: a city match still starts on road spawns with four bots and keeps its combat rules (WRECK-T12).
+    INVARIANT bots-on-streets: bots still keep to the streets at least ninety percent of the time (WRECK-T13).
+    INVARIANT fast-sim: a five-minute city match still simulates in under two seconds (WRECK-T13).
+    INVARIANT sound-passive: sound still never changes the match (WRECK-T23).
+    INVARIANT capped-cues: every combat event and a new lock still get their own capped cue (WRECK-T23).
+    INVARIANT effects-visible: combat events still become visible effects (WRECK-T12).
+    0. Literal forms the grep proofs pin: contracts.ts declares the field as `otherId?: string`; combat.ts writes the key explicitly as `otherId: ` in the emitted event object (not the `{ otherId }` shorthand); sound.ts reads it as `event.otherId` inside its existing `for (const event of events)` loop.
+    1. src/sim/contracts.ts: the `impact` variant of SimEvent gains optional `otherId?: string`, `x?: number` and `z?: number`, with a comment saying they are set only when the impact is with another car. A wall impact has none of these keys. CONTRACT_VERSION, InputCommand and the other variants stay as they are.
+    2. src/sim/combat.ts: `separate()` keeps its push and its 0.9 speed damping exactly as today. For each overlapping pair of live cars it now also works out the closing speed: the relative velocity along the line between the two centres, measured before the damping. The match keeps an internal set of touching pairs, keyed by the two playerIds in loop order and never put in the snapshot. When a pair starts to overlap and its closing speed is at least IMPACT_MIN_SPEED (3), it emits two `impact` events in loop order. The first has playerId a and otherId b, the second has playerId b and otherId a. Both carry speed = the closing speed and x and z = the midpoint of the two centres. A pair that stays overlapping emits nothing more until it has parted. A pair is dropped from the set when the cars part or either is wrecked. Wall impacts in `driveCity()` and `drive()` do not change. No rng draw is added.
+    3. src/game/sound.ts: a car-to-car impact (one with `otherId`) plays the existing `impact` voice once per bump, under the same IMPACT_SPEED threshold and own/remote routing as a wall impact. The player's own event plays it as an own cue. The paired event whose `otherId` is the player is skipped. For a bump between two bots, only the event whose playerId sorts first plays. Wall impacts play exactly as before.
+    4. src/game/CombatEffects.tsx: add `export const BUMP_SPARK_SPEED = 8;`. effectsFromEvents( turns a car-to-car impact with speed at least BUMP_SPARK_SPEED into one "sparks" effect at its x and z, only for the event whose playerId sorts before its otherId, so a bump draws one burst. shakeFromEvents( is unchanged. It already shakes on the player's own impact, so a bump the player is in shakes the camera.
+    5. tests/unit/world-drive.test.tsx: re-pin the hash in "WRECK-T26: a match without free drive replays exactly as before" to the new trace. Beside it, add a comment that names WRECK-T44 and says car-to-car impacts added events to the level and training matches. Change nothing else in that file.
+    6. tests/unit/car-bumps.test.tsx, on the pinned Midtown city, with these exact titles (the acceptance proofs name them):
+       - "WRECK-T44: two cars that meet at speed each get one impact naming the other car": drive the player into a bot on a straight street at a closing speed above IMPACT_MIN_SPEED. Exactly two `impact` events are emitted on the tick the cars first overlap, one per car. Each names the other car as otherId, both carry the closing speed and the midpoint x and z, and the cars' positions and speeds after `separate()` match a run of main's push and damping.
+       - "WRECK-T44: a slow touch, a contact that stays and a wrecked car give no new impact": contact below IMPACT_MIN_SPEED emits no car impact. Cars kept pressed together for many ticks emit only the first pair. They emit a new pair only after they part and meet again at speed. A wrecked car emits none. A wall hit still emits an impact with no otherId, x or z key.
+       - "WRECK-T44: a bump plays one thud and shows sparks where the cars met": for a player-and-bot bump at 8 m/s or more, cuesFor( returns one impact cue, as an own cue, and effectsFromEvents( returns one "sparks" effect at the midpoint. A bot-and-bot bump gives one remote impact cue and one sparks effect. A bump below BUMP_SPARK_SPEED gives no sparks.
+       - "WRECK-T44: a bump shakes the camera only when the player's car is in it": shakeFromEvents( for the player gives a shake for a bump the player is in and none for a bump between two bots.
+  acceptance:
+    - claim: "invariant:free-drive-unchanged — a free drive without an encounter still replays exactly as WRECK-T28 pinned it"
+      kind: guard
+      proof: "unit test: WRECK-T28: a free drive without an encounter replays exactly as before"
+    - claim: "invariant:seeded-replay — a seeded match without training still replays identically when run twice"
+      kind: guard
+      proof: "unit test: WRECK-T24: a match without training replays exactly as before"
+    - claim: "invariant:combat-rules — a city match still starts on road spawns and keeps its combat rules"
+      kind: guard
+      proof: "unit test: WRECK-T12: a city match starts on road spawns and keeps the combat rules"
+    - claim: "invariant:bots-on-streets — bots still keep to the streets at least ninety percent of the time"
+      kind: guard
+      proof: "unit test: WRECK-T13: bots keep to the streets at least ninety percent of the time"
+    - claim: "invariant:fast-sim — a five-minute city match still simulates in under two seconds"
+      kind: guard
+      proof: "unit test: WRECK-T13: a five-minute city match simulates in under two seconds"
+    - claim: "invariant:sound-passive — sound still never changes the match"
+      kind: guard
+      proof: "unit test: WRECK-T23: sound never changes the match"
+    - claim: "invariant:capped-cues — every combat event and a new lock still get their own capped cue"
+      kind: guard
+      proof: "unit test: WRECK-T23: every combat event and a new lock get their own capped cue"
+    - claim: "invariant:effects-visible — combat events still become visible effects"
+      kind: guard
+      proof: "unit test: WRECK-T12: combat events become visible effects"
+    - claim: "Two cars meeting above the impact speed each get one impact that names the other car, with the closing speed and the contact point"
+      proof: "unit test: WRECK-T44: two cars that meet at speed each get one impact naming the other car"
+    - claim: "A slow touch, a contact that stays and a wrecked car give no new car impact"
+      proof: "unit test: WRECK-T44: a slow touch, a contact that stays and a wrecked car give no new impact"
+    - claim: "A bump at speed plays one thud and shows one burst of sparks where the cars met"
+      proof: "unit test: WRECK-T44: a bump plays one thud and shows sparks where the cars met"
+    - claim: "A bump shakes the camera only when the player's car is in it"
+      proof: "unit test: WRECK-T44: a bump shakes the camera only when the player's car is in it"
+    - claim: "The impact event carries the other car's id (the contract field)"
+      proof: "grep: otherId?: string in src/sim/contracts.ts"
+    - claim: "The car-contact code emits impacts that name the other car (the emit site, not a bare type)"
+      proof: "grep: otherId: in src/sim/combat.ts"
+    - claim: "The effects module exports the bump spark speed as 8"
+      proof: "grep: export const BUMP_SPARK_SPEED = 8 in src/game/CombatEffects.tsx"
+    - claim: "The sound module plays a car-to-car impact once per bump"
+      proof: "grep: event.otherId in src/game/sound.ts"
+    - claim: "The pinned replay trace is re-pinned on purpose, with a note naming this task"
+      proof: "grep: WRECK-T44 in tests/unit/world-drive.test.tsx"
+  falsifier: |
+    Each of these should fail a test:
+    - Emit an impact on every tick that two cars overlap: the contact-that-stays check fails.
+    - Emit with no closing-speed threshold: the slow-touch check fails.
+    - Add otherId, x or z keys to wall impacts: the wall-shape check fails, and so does the WRECK-T28 free-drive guard.
+    - Change the push or the 0.9 damping: the positions-and-speeds check of the meet-at-speed test fails.
+    - Play both halves of a bump: the one-thud check fails.
+    - Draw sparks for both halves: the one-sparks check fails.
+    - Re-pin the hash with no car impacts in the trace: the meet-at-speed test fails.
+  note: |
+    Filed by the architect (PLAN expand) for roadmap Decided goal 2, the collisions and feedback lines of plan/feel-checklist.md. It depends on WRECK-T43, which edits the same `separate()` and re-pins the same trace. Bump damage for ordinary cars is left out on purpose, because it would change how matches are balanced and would need its own task. Physical-device receipts stay with WRECK-T6.
