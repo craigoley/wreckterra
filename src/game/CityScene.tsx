@@ -468,7 +468,7 @@ function Hub({ match, live, pose, shift, rebase }: {
   return null;
 }
 
-export interface FleetEntry { id: string; kind: string; bot: boolean; role?: "rammer" }
+export interface FleetEntry { id: string; kind: string; bot: boolean; role?: "rammer" | "minelayer" }
 
 /** Paint for a rival that drives the player's own kind of car. */
 const RIVAL_PAINT = "#8a5cc4";
@@ -492,6 +492,44 @@ export function hidesPlayer(camera: { x: number; z: number }, me: { x: number; z
   const along = ((car.x - camera.x) * dx + (car.z - camera.z) * dz) / length;
   const aside = Math.abs((car.x - camera.x) * dz - (car.z - camera.z) * dx) / length;
   return aside < IN_THE_WAY_M && along > -IN_THE_WAY_M && along < length - 1.5;
+}
+
+/** How often (per second) a Minelayer's beacon goes on and off: it blinks about twice a second. */
+const BEACON_HZ = 2;
+/** The Minelayer's amber: the mine discs on its rack and the beacon above them. */
+const MINELAYER_AMBER = "#ffb000";
+const RACK_DARK = "#23282e";
+const RACK_STEEL = "#9aa4ac";
+
+/**
+ * A Minelayer's tall mine rack over its rear deck, loaded with amber discs, and the beacon on top that
+ * blinks while the car lives and is dark on a wreck. It follows the car and turns with its heading.
+ */
+function MineRack({ minelayer, live, id, calm }: { minelayer: boolean; live: MutableRefObject<CombatSnapshot>; id: string; calm: boolean }) {
+  const rack = useRef<Group>(null);
+  const light = useRef<Mesh>(null);
+  useFrame(({ clock }) => {
+    const car = live.current.vehicles.find((v) => v.playerId === id);
+    if (!rack.current || !car) return;
+    rack.current.rotation.y = car.heading;
+    if (light.current) light.current.visible = car.alive && (calm || Math.floor(clock.elapsedTime * BEACON_HZ * 2) % 2 === 0);
+  });
+  if (!minelayer) return null;
+  return (
+    <group ref={rack}>
+      <group position={[0, 0, -1.95]}>
+        <mesh position={[0, 1.3, 0]}><boxGeometry args={[1.7, 0.1, 0.8]} /><meshStandardMaterial color={RACK_DARK} /></mesh>
+        {[-0.78, 0.78].flatMap((x) => [-0.35, 0.35].map((z) => (
+          <mesh key={`${x}:${z}`} position={[x, 2.2, z]}><boxGeometry args={[0.08, 1.8, 0.08]} /><meshStandardMaterial color={RACK_STEEL} metalness={0.5} /></mesh>
+        )))}
+        <mesh position={[0, 3.1, 0]}><boxGeometry args={[1.7, 0.08, 0.8]} /><meshStandardMaterial color={RACK_DARK} /></mesh>
+        {[1.5, 2.0, 2.5].map((y) => (
+          <mesh key={y} position={[0, y, 0]}><cylinderGeometry args={[0.5, 0.5, 0.14, 12]} /><meshStandardMaterial color={MINELAYER_AMBER} /></mesh>
+        ))}
+        <mesh ref={light} position={[0, 3.4, 0]} renderOrder={2}><sphereGeometry args={[0.28, 10, 8]} /><meshBasicMaterial color={MINELAYER_AMBER} toneMapped={false} fog={false} /></mesh>
+      </group>
+    </group>
+  );
 }
 
 function Fighter({ live, entry, color, sheen, contact }: { live: MutableRefObject<CombatSnapshot>; entry: FleetEntry; color: string; sheen: Texture | null; contact: Material }) {
@@ -562,6 +600,7 @@ function Fighter({ live, entry, color, sheen, contact }: { live: MutableRefObjec
     <group ref={root}>
       <mesh rotation-x={-Math.PI / 2} position={[0, MINE_DISC_Y - 0.02, 0]} material={contact} renderOrder={1} dispose={null}><planeGeometry args={[4.6, 4.6]} /></mesh>
       <primitive object={model.car} dispose={null} />
+      <MineRack minelayer={entry.role === "minelayer"} live={live} id={entry.id} calm={calm} />
       <group ref={bar} position={[0, 3.9, 0]}>
         <mesh renderOrder={8}><planeGeometry args={[2.5, 0.3]} /><meshBasicMaterial color="#1a1210" transparent opacity={0.75} depthTest={false} fog={false} /></mesh>
         <mesh ref={fill} position={[0, 0, 0.01]} renderOrder={9}><planeGeometry args={[2.4, 0.2]} /><meshBasicMaterial color="#ff5a3c" transparent depthTest={false} fog={false} toneMapped={false} /></mesh>

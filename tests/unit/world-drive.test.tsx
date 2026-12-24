@@ -66,7 +66,9 @@ it("WRECK-T26: a match without free drive replays exactly as before", () => {
   // WRECK-T43 re-pinned this on purpose: the Rammer joined the level matches and changed their part of
   // the trace; training has no Rammer, so training's part is unchanged.
   // WRECK-T44 re-pinned this on purpose: car-to-car impacts added events to the level and training matches.
-  expect(createHash("sha256").update(trace).digest("hex")).toBe("7f712aaa751903149c6f0f35922fde12d9bdcc2ee1138cb5aadbe77f9e447f24");
+  // WRECK-T51 re-pinned this on purpose: the Minelayer joined the level matches and changed their part of
+  // the trace; training has no Minelayer, so training's part is unchanged.
+  expect(createHash("sha256").update(trace).digest("hex")).toBe("bd05b25da3e9780b8ea98d01c3e0e1a29f9cb9d23fb4baa6720a8b6a2717ffa8");
 }, 30_000);
 
 function cell(lattice: ReturnType<typeof createCellLattice>, i: number, j: number) {
