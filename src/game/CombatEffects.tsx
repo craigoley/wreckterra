@@ -80,6 +80,8 @@ interface Fx {
   chunks: Chunk[];
   nextChunk: number;
   rand: () => number;
+  /** The player asked the device for less motion: no flash of light and no camera jolt. */
+  calm: boolean;
   shake: number;
   beat: number;
   missiles: Map<number, { x: number; z: number }>;
@@ -102,6 +104,7 @@ function createFx(): Fx {
     chunks: Array.from({ length: DEBRIS_COUNT }, () => ({ life: 0, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, turn: 0, spin: 0, size: 0 })),
     nextChunk: 0,
     rand: lcg(20261124),
+    calm: typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches,
     shake: 0,
     beat: 0,
     missiles: new Map(),
@@ -135,7 +138,7 @@ function sparks(fx: Fx, x: number, y: number, z: number, count: number, speed: n
 /** A blast: a flash, a ball of fire that rolls up into black smoke, sparks, torn metal and a scorched street. */
 function explode(fx: Fx, x: number, z: number, big: boolean): void {
   const scale = big ? 1.5 : 1;
-  fx.fire.spawn({ life: 0.13, x, y: 1.4, z, size: 6.5 * scale, r: 3.2, g: 2.3, b: 1.3, soft: true });
+  if (!fx.calm) fx.fire.spawn({ life: 0.13, x, y: 1.4, z, size: 6.5 * scale, r: 3.2, g: 2.3, b: 1.3, soft: true });
   fx.fire.spawn({ life: 0.45, x, y: 1.2, z, size: 5 * scale, grow: 5, r: 1.1, g: 0.42, b: 0.1, a: 0.6, soft: true });
   for (let i = 0; i < 16 * scale; i += 1) {
     const a = fx.rand() * Math.PI * 2;
@@ -253,7 +256,7 @@ export function CombatEffects({ live, bus }: { live: MutableRefObject<CombatSnap
       emit(fx, effect);
       if (effect.kind === "explosion") placed.push(effect);
     }
-    fx.shake = Math.max(fx.shake, shakeFromEvents(events));
+    if (!fx.calm) fx.shake = Math.max(fx.shake, shakeFromEvents(events));
 
     // Missile trails, and a burst where a missile ended that no hit already announced.
     const flying = new Set<number>();
@@ -275,8 +278,8 @@ export function CombatEffects({ live, bus }: { live: MutableRefObject<CombatSnap
     if (onBeat) fx.beat %= 0.05;
     for (const car of snapshot.vehicles) carEffects(fx, car, snapshot.tick, dt, onBeat);
 
-    fx.smoke.update(dt);
-    fx.fire.update(dt);
+    fx.smoke.update(dt, camera.position);
+    fx.fire.update(dt, camera.position);
     fx.marks.update();
 
     let count = 0;

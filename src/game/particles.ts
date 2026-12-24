@@ -37,21 +37,50 @@ export interface ParticleLayer {
   spawn(p: Spawn): void;
   /** A straight line that fades: a tracer. */
   streak(p: Streak): void;
-  update(dt: number): void;
+  /** `eye` is where the camera is; without it nothing counts as close. */
+  update(dt: number, eye?: { x: number; y: number; z: number }): void;
   clear(): void;
   dispose(): void;
 }
 
+/** The most a glow may span: its radius for each metre between it and the camera. */
+const GLOW_SPAN = 0.22;
+
+/** How a particle is drawn once it would cover a good part of the view, so nothing that burns close by blinds the driver. */
+export interface UpClose {
+  size: number;
+  /** Multiplies its colour. */
+  dim: number;
+  /** Multiplies its opacity. */
+  thin: number;
+  /** 0 to 1: how far fire covers what is behind it instead of adding light to it. Smoke always covers. */
+  big: number;
+}
+
+/**
+ * Smoke thins out. Fire loses its glare, or a wreck beside the car would turn a phone's whole screen white: it is
+ * a deep orange, and its clouds cover each other instead of adding up. A glow is a light and not a
+ * wall, so it also stays small on the screen. `brightest` is the strongest of its three colours.
+ */
+export function upClose(kind: "smoke" | "fire", glow: boolean, size: number, brightest: number, away: number): UpClose {
+  const span = size / Math.max(0.1, away);
+  const [from, to] = kind === "smoke" ? [0.12, 0.4] : [0.08, 0.26];
+  const t = Math.max(0, Math.min(1, (span - from) / (to - from)));
+  const big = t * t * (3 - 2 * t);
+  if (kind === "smoke") return { size, dim: 1, thin: 1 - 0.8 * big, big: 0 };
+  return { size: glow ? Math.min(size, GLOW_SPAN * away) : size, dim: 1 + (1 / Math.max(1, brightest) - 1) * big, thin: 1 - 0.35 * big, big };
+}
+
 const VERTEX = /* glsl */ `
-uniform float lit;
 attribute vec4 place;
 attribute vec4 tint;
 attribute vec3 along;
-attribute vec2 look;
+attribute vec3 look;
 varying vec2 vUv;
 varying vec4 vTint;
 varying float vSoft;
 varying float vHeight;
+varying float vBig;
 void main() {
   vUv = uv;
   vSoft = look.y;
@@ -70,9 +99,8 @@ void main() {
   }
   // Fade out what is about to fly through the lens: it would hide the street and fill the screen.
   float near = smoothstep(1.0, 5.0, -centre.z);
-  // Smoke that would cover a good part of the view thins out, so a car burning close by never blinds the driver.
-  float thin = mix(1.0, 1.0 - 0.8 * smoothstep(0.12, 0.4, place.w / max(0.1, -centre.z)), lit);
-  vTint = vec4(tint.rgb, tint.a * near * thin);
+  vTint = vec4(tint.rgb, tint.a * near);
+  vBig = look.z;
   // How high this corner is above the street.
   vHeight = dot(viewMatrix[1].xyz, centre.xyz - viewMatrix[3].xyz);
   gl_Position = near <= 0.0 ? vec4(2.0, 2.0, 2.0, 1.0) : projectionMatrix * centre;
@@ -86,6 +114,7 @@ varying vec2 vUv;
 varying vec4 vTint;
 varying float vSoft;
 varying float vHeight;
+varying float vBig;
 void main() {
   float away = length(vUv - 0.5) * 2.0;
   float glow = max(0.0, 1.0 - away);
@@ -95,9 +124,12 @@ void main() {
   float a = shape * vTint.a * smoothstep(0.0, 0.7, vHeight);
   if (a < 0.004) discard;
   vec3 colour = vTint.rgb * mix(1.0, 0.62 + puff * 0.3 + vUv.y * 0.25, lit);
-  gl_FragColor = vec4(colour * a, a * cover);
+  // Up close the colour is made ready for the screen before it is thinned: the other way round every layer comes
+  // out too bright, and a stack of orange clouds adds up to a glaring yellow.
+  gl_FragColor = vec4(colour * mix(a, 1.0, vBig), a * mix(cover, 1.0, vBig));
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
+  gl_FragColor.rgb *= mix(1.0, a, vBig);
 }`;
 
 /** A cloud that fades to nothing at its edge: overlapping soft discs, drawn once. */
@@ -148,7 +180,7 @@ export function createParticles(count: number, kind: "smoke" | "fire"): Particle
   const place = attribute("place", 4);
   const tint = attribute("tint", 4);
   const along = attribute("along", 3);
-  const look = attribute("look", 2);
+  const look = attribute("look", 3);
   geometry.instanceCount = 0;
   const cloud = cloudTexture();
   const material = new ShaderMaterial({
@@ -176,7 +208,7 @@ export function createParticles(count: number, kind: "smoke" | "fire"): Particle
       const slot = put({ life: p.life, x: (p.x + p.toX) / 2, y: (p.y + p.toY) / 2, z: (p.z + p.toZ) / 2, size: p.size, r: p.r, g: p.g, b: p.b, soft: true });
       slot.dx = p.toX - p.x; slot.dy = p.toY - p.y; slot.dz = p.toZ - p.z;
     },
-    update(dt) {
+    update(dt, eye) {
       let live = 0;
       for (const p of list) {
         if (p.life <= 0) continue;
@@ -194,16 +226,23 @@ export function createParticles(count: number, kind: "smoke" | "fire"): Particle
         // In quickly, out slowly.
         const fade = Math.min(1, left * 1.7) * (p.max > 0.3 ? Math.min(1, (1 - left) * 9 + 0.3) : 1);
         const heat = p.cool ? left : 1;
-        place.setXYZW(live, p.x, p.y, p.z, p.size);
-        tint.setXYZW(live, p.r * (0.45 + 0.55 * heat), p.g * (0.22 + 0.78 * heat), p.b * heat * heat, p.a * fade);
+        const red = p.r * (0.45 + 0.55 * heat);
+        const green = p.g * (0.22 + 0.78 * heat);
+        const blue = p.b * heat * heat;
+        // A streak is thin however near it is.
+        const line = p.stretch > 0 || p.dx !== 0 || p.dy !== 0 || p.dz !== 0;
+        const near = upClose(kind, p.soft && !line, p.size, Math.max(red, green, blue), eye && !line ? Math.hypot(p.x - eye.x, p.y - eye.y, p.z - eye.z) : Infinity);
+        place.setXYZW(live, p.x, p.y, p.z, near.size);
+        // Yellow is almost as bright as white, so fire up close is a deep orange.
+        tint.setXYZW(live, red * near.dim, green * near.dim * (1 - 0.55 * near.big), blue * near.dim * (1 - 0.7 * near.big), p.a * fade * near.thin);
         along.setXYZ(live, p.dx + p.vx * p.stretch, p.dy + p.vy * p.stretch, p.dz + p.vz * p.stretch);
-        look.setXY(live, p.turn, p.soft || p.stretch > 0 ? 1 : 0);
+        look.setXYZ(live, p.turn, p.soft || p.stretch > 0 ? 1 : 0, near.big);
         live += 1;
       }
       geometry.instanceCount = live;
       mesh.visible = live > 0;
       if (live === 0) return;
-      for (const [attributeToSend, width] of [[place, 4], [tint, 4], [along, 3], [look, 2]] as const) {
+      for (const [attributeToSend, width] of [[place, 4], [tint, 4], [along, 3], [look, 3]] as const) {
         attributeToSend.clearUpdateRanges();
         attributeToSend.addUpdateRange(0, live * width);
         attributeToSend.needsUpdate = true;

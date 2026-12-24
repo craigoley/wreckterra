@@ -5,9 +5,9 @@ import { Mesh, type BufferGeometry, type InstancedBufferGeometry } from "three";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createCarGeometry, createWheelGeometry } from "../../src/game/carModel";
 import { cameraReach, chaseShot } from "../../src/game/ChaseCamera";
-import { buildCityGeometry } from "../../src/game/CityScene";
+import { buildCityGeometry, fleetPaint, hidesPlayer } from "../../src/game/CityScene";
 import { CombatEffects } from "../../src/game/CombatEffects";
-import { createParticles } from "../../src/game/particles";
+import { createParticles, upClose } from "../../src/game/particles";
 import { createStreetMarks } from "../../src/game/streetMarks";
 import { parseCity } from "../../src/maps/midtown";
 import { createCityMatch, PLAYER_ID } from "../../src/sim/combat";
@@ -197,4 +197,71 @@ it("a missile that ends without a hit still bursts, and hurt or boosting cars sh
   const before = fx.fire();
   fx.frame();
   expect(fx.fire()).toBeGreaterThan(before + 8);
+});
+
+it("a blast close to the camera loses its glare and one far away keeps it", () => {
+  const far = upClose("fire", false, 2, 2.1, 60);
+  expect(far).toEqual({ size: 2, dim: 1, thin: 1, big: 0 });
+  const near = upClose("fire", false, 2, 2.1, 6);
+  // No brighter than plain orange, and it covers the fire behind it instead of adding to it.
+  expect(near.dim * 2.1).toBeCloseTo(1, 5);
+  expect(near.big).toBe(1);
+  expect(near.thin).toBeLessThan(1);
+  // The first flash is a light: from any distance it spans no more than a fixed part of the view.
+  for (const away of [2, 6, 12]) expect(upClose("fire", true, 9.75, 3.2, away).size / away).toBeLessThanOrEqual(0.22);
+  // What reaches the screen follows the rule: the same fire, near and far.
+  const strength = (eye: number) => {
+    const layer = createParticles(1, "fire");
+    layer.spawn({ life: 1, x: 0, y: 1, z: 0, size: 2, r: 2.1, g: 1, b: 0.2 });
+    layer.update(0.3, { x: 0, y: 1, z: eye });
+    const tint = (layer.mesh.geometry as InstancedBufferGeometry).getAttribute("tint");
+    layer.dispose();
+    return tint.getX(0);
+  };
+  expect(strength(100)).toBeCloseTo(2.1, 5);
+  expect(strength(6)).toBeCloseTo(1, 5);
+});
+
+it("a player who asked for less motion gets no flash and no camera jolt, and still sees the wreck", () => {
+  const wreck = () => {
+    made.particles.length = 0;
+    made.marks.length = 0;
+    const fx = effects();
+    const before = { ...stage.camera.position };
+    fx.bus.current.events.push({ v: CONTRACT_VERSION, kind: "wrecked", tick: 1, playerId: PLAYER_ID, byId: null, x: fx.me.x, z: fx.me.z });
+    fx.frame();
+    const seen = { fire: fx.fire(), marks: fx.marks(), jolted: stage.camera.position.x !== before.x };
+    cleanup();
+    return seen;
+  };
+  const usual = wreck();
+  vi.stubGlobal("matchMedia", (query: string) => ({ matches: query.includes("prefers-reduced-motion") }));
+  try {
+    const calm = wreck();
+    expect(usual.jolted).toBe(true);
+    expect(calm).toEqual({ fire: usual.fire - 1, marks: 1, jolted: false });
+  } finally { vi.unstubAllGlobals(); }
+});
+
+it("no rival wears the player's paint, whatever car the player picks", () => {
+  const colors = { switchback: "#e88b43", rivet: "#9dad88", voltage: "#b2cfde" };
+  for (const playerVehicle of ["switchback", "rivet", "voltage"] as const) {
+    for (const seed of [1, 7, 23]) {
+      const fleet = createCityMatch(city, { seed, playerVehicle }).snapshot().vehicles.map((car) => ({ id: car.playerId, kind: car.kind, bot: car.bot }));
+      const paints = fleetPaint(fleet, colors);
+      expect(paints[PLAYER_ID]).toBe(colors[playerVehicle]);
+      expect(fleet.filter((entry) => entry.bot && paints[entry.id] === paints[PLAYER_ID])).toEqual([]);
+    }
+  }
+});
+
+it("a car between the camera and the player turns see-through, and a car beside or ahead does not", () => {
+  const camera = { x: 0, z: -9 };
+  const me = { x: 0, z: 0 };
+  expect(hidesPlayer(camera, me, { x: 0.5, z: -5 })).toBe(true);
+  expect(hidesPlayer(camera, me, { x: 0, z: -10 })).toBe(true);
+  expect(hidesPlayer(camera, me, { x: 3.2, z: -4 })).toBe(false);
+  expect(hidesPlayer(camera, me, { x: 2, z: 0 })).toBe(false);
+  expect(hidesPlayer(camera, me, { x: 0, z: 6 })).toBe(false);
+  expect(hidesPlayer(camera, me, { x: 0, z: -15 })).toBe(false);
 });

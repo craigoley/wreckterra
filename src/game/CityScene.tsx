@@ -438,6 +438,30 @@ function Hub({ match, live, pose, shift, rebase }: {
 
 export interface FleetEntry { id: string; kind: string; bot: boolean; role?: "rammer" }
 
+/** Paint for a rival that drives the player's own kind of car. */
+const RIVAL_PAINT = "#8a5cc4";
+
+/** Every car's paint. A rival never wears the player's: in a fight you know your own car by its colour. */
+export function fleetPaint(fleet: readonly FleetEntry[], colors: Record<string, string>): Record<string, string> {
+  const mine = fleet.find((entry) => !entry.bot)?.kind;
+  return Object.fromEntries(fleet.map((entry) => [entry.id, entry.bot && entry.kind === mine ? RIVAL_PAINT : colors[entry.kind] ?? "#cccccc"]));
+}
+
+const SEE_THROUGH = 0.22;
+/** A car this near the line from the camera to the player's car is in the way, in metres, and so is one this near the camera. */
+const IN_THE_WAY_M = 2.6;
+
+/** Whether a car stands between the camera and the player's car, and so hides it. */
+export function hidesPlayer(camera: { x: number; z: number }, me: { x: number; z: number }, car: { x: number; z: number }): boolean {
+  const dx = me.x - camera.x;
+  const dz = me.z - camera.z;
+  const length = Math.hypot(dx, dz);
+  if (length < 1e-6) return false;
+  const along = ((car.x - camera.x) * dx + (car.z - camera.z) * dz) / length;
+  const aside = Math.abs((car.x - camera.x) * dz - (car.z - camera.z) * dx) / length;
+  return aside < IN_THE_WAY_M && along > -IN_THE_WAY_M && along < length - 1.5;
+}
+
 const LAMPS = new MeshBasicMaterial({ vertexColors: true });
 
 function Fighter({ live, entry, color, sheen, contact }: { live: MutableRefObject<CombatSnapshot>; entry: FleetEntry; color: string; sheen: Texture | null; contact: Material }) {
@@ -454,8 +478,10 @@ function Fighter({ live, entry, color, sheen, contact }: { live: MutableRefObjec
     wheel: createWheelGeometry(),
   }), [entry.kind, entry.bot, entry.role, color]);
   useEffect(() => () => { parts.car.dispose(); parts.wheel.dispose(); }, [parts]);
-  const paint = useMemo(() => new MeshStandardMaterial({ vertexColors: true, roughness: 0.42, metalness: 0.35 }), []);
-  const tyre = useMemo(() => new MeshLambertMaterial({ vertexColors: true }), []);
+  // Only a rival can stand in the way, so only a rival's materials can turn see-through. They are made that way
+  // from the start: switching it on during a fight would build a new shader and drop a frame.
+  const paint = useMemo(() => new MeshStandardMaterial({ vertexColors: true, roughness: 0.42, metalness: 0.35, transparent: entry.bot }), [entry.bot]);
+  const tyre = useMemo(() => new MeshLambertMaterial({ vertexColors: true, transparent: entry.bot }), [entry.bot]);
   useEffect(() => () => { paint.dispose(); tyre.dispose(); }, [paint, tyre]);
   useEffect(() => { paint.envMap = sheen; paint.envMapIntensity = 1; paint.needsUpdate = true; }, [paint, sheen]);
   useFrame(({ camera }, delta) => {
@@ -488,7 +514,11 @@ function Fighter({ live, entry, color, sheen, contact }: { live: MutableRefObjec
       wheel.rotation.y = i < 2 ? m.steer : 0;
       wheel.children[0]!.rotation.x += (car.speed * dt) / WHEEL_RADIUS;
     });
-    if (lamps.current) lamps.current.visible = car.alive;
+    if (entry.bot) {
+      const seen = hidesPlayer(camera.position, snapshot.vehicles[0]!, car) ? SEE_THROUGH : 1;
+      paint.opacity = tyre.opacity = paint.opacity + (seen - paint.opacity) * settle;
+    }
+    if (lamps.current) lamps.current.visible = car.alive && paint.opacity > 0.8;
     // A burnt car keeps its shape and loses its colour. A hit car flares for a moment.
     paint.color.set(car.alive ? "#ffffff" : "#5c524b");
     paint.roughness = car.alive ? 0.42 : 1;
@@ -559,7 +589,7 @@ function Missiles({ live }: { live: MutableRefObject<CombatSnapshot> }) {
 const MINE_SLOTS = (MAX_BOTS + 1) * MINE_MAX_LIVE;
 
 /** Mines on the street: a flat disc in the owner's colour that blinks until it arms and then glows steadily; unused slots are hidden. */
-function Mines({ live, fleet, colors }: { live: MutableRefObject<CombatSnapshot>; fleet: readonly FleetEntry[]; colors: Record<string, string> }) {
+function Mines({ live, paints }: { live: MutableRefObject<CombatSnapshot>; paints: Record<string, string> }) {
   const slots = useRef<(Mesh | null)[]>([]);
   useFrame(({ clock }) => {
     const laid = live.current.mines ?? [];
@@ -571,8 +601,7 @@ function Mines({ live, fleet, colors }: { live: MutableRefObject<CombatSnapshot>
       if (!mine) continue;
       slot.position.set(mine.x, MINE_DISC_Y, mine.z);
       const material = slot.material as MeshBasicMaterial;
-      const kind = fleet.find((f) => f.id === mine.ownerId)?.kind ?? "";
-      material.color.set(colors[kind] ?? "#cccccc");
+      material.color.set(paints[mine.ownerId] ?? "#cccccc");
       material.opacity = mine.armed ? 0.95 : Math.sin(clock.elapsedTime * 14) > 0 ? 0.9 : 0.25;
     }
   });
@@ -743,6 +772,7 @@ export function CityScene({ city, match, shift, bus, colors, maxSpeed }: CitySce
   const live = useRef<CombatSnapshot>(match.snapshot());
   const rebase = useRef<CameraRebase | null>(null);
   const fleet = useMemo<FleetEntry[]>(() => match.snapshot().vehicles.map((v) => ({ id: v.playerId, kind: v.kind, bot: v.bot, ...(v.role ? { role: v.role } : {}) })), [match]);
+  const paints = useMemo(() => fleetPaint(fleet, colors), [fleet, colors]);
   const materials = useMemo(() => createCityMaterials(), []);
   useEffect(() => () => materials.dispose(), [materials]);
   return (
@@ -764,10 +794,10 @@ export function CityScene({ city, match, shift, bus, colors, maxSpeed }: CitySce
             <SkyDome materials={materials} />
             <CityMeshes city={city} materials={materials} />
             <Hub match={match} live={live} pose={pose} shift={shift} rebase={rebase} />
-            {fleet.map((entry) => <Fighter key={entry.id} live={live} entry={entry} color={colors[entry.kind] ?? "#cccccc"} sheen={sheen} contact={materials.contact} />)}
+            {fleet.map((entry) => <Fighter key={entry.id} live={live} entry={entry} color={paints[entry.id]!} sheen={sheen} contact={materials.contact} />)}
             <Pickups match={match} live={live} />
             <Missiles live={live} />
-            <Mines live={live} fleet={fleet} colors={colors} />
+            <Mines live={live} paints={paints} />
             <LockReticle live={live} />
             <ChaseCamera car={pose} maxSpeed={maxSpeed} rebase={rebase} />
             <CombatEffects live={live} bus={bus} />
