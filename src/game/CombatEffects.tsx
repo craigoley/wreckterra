@@ -304,8 +304,8 @@ export function CombatEffects({ live, bus }: { live: MutableRefObject<CombatSnap
     if (onBeat) fx.beat %= 0.05;
     for (const car of snapshot.vehicles) carEffects(fx, car, snapshot.tick, onBeat);
 
-    fx.smoke.update(dt, camera.position);
-    fx.fire.update(dt, camera.position);
+    fx.smoke.update(dt, camera.position, me);
+    fx.fire.update(dt, camera.position, me);
     fx.marks.update();
 
     let count = 0;

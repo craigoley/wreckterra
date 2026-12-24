@@ -84,6 +84,7 @@ describe("the story of a fight", () => {
 
   it("the results show wrecks, accuracy, damage and each medal once", () => {
     render(<FightSummary fight={{ ...NO_FIGHT, shots: 4, shotsHit: 1, damage: 61.6, wrecks: 3, medals: ["trap", "double", "trap"] }} />);
+    expect(screen.getByText("Wrecks").nextElementSibling!.textContent).toBe("3");
     expect(screen.getByText("25%")).toBeTruthy();
     expect(screen.getByText("62")).toBeTruthy();
     expect([...screen.getByRole("list", { name: "Medals" }).children].map((item) => item.textContent)).toEqual(["Mine trap ×2", "Double wreck"]);
