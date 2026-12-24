@@ -1,0 +1,90 @@
+- id: WRECK-T56
+  title: Give Chicago, San Francisco and Shibuya their own sky, light and building colours, so a picture from one World Tour city can be told from another
+  repo: wreckterra
+  depends_on: []
+  priority: 1
+  type: implement
+  verify: auto
+  principles:
+    tdd: strict
+  budget_usd: 22
+  risk: high
+  band_meaning: span
+  origin: architect
+  files:
+    - src/game/cityLook.ts
+    - src/game/cityMaterials.ts
+    - src/game/CityScene.tsx
+    - tests/unit/city-look.test.tsx
+  status: queued
+  attempts: 0
+  rationale: |
+    Research: the roadmap (https://github.com/craigoley/wreckterra/blob/HEAD/plan/roadmap.md) lists Decided goal 8, "Each city looks like itself": "Someone who sees a picture from two tour cities can tell which is which, by light, colour, streets and buildings. The new cars, smoke, fire, afternoon light, shop fronts and crosswalks are the work of December 2026; do not redo those. The streets and the shapes of the buildings stay real, and a phone keeps its steady frame rate." This task is for Decided goal 8.
+    What the player notices: today every city is drawn with the same late-afternoon sky, the same warm haze, the same sun and the same six building colour sets, so a picture of The Loop looks like a picture of Shibuya with other streets. After this task, each World Tour city has its own look. Midtown keeps today's afternoon. The Loop, Chicago gets a clear, cool lakefront light with dark steel, granite and terracotta walls. Downtown San Francisco gets a pale marine haze that closes in sooner, a soft white sun and pastel stucco walls. Shibuya, Tokyo gets a dusk sky that runs from deep blue to orange, a low warm sun, far more lit windows and pink, cyan and yellow neon awnings. A player who has won one city and starts the next sees at once that they are somewhere else. A World Drive keeps the look of the city it started from across every square. Every other place, and Training, look exactly as they do today.
+    Settled by lookup: is this already filed or decided? -> not filed. No shard in plan/tasks.d gives a city its own light or colours. The December 2026 work that the roadmap says not to redo (merged PR #184) added one afternoon light, shop fronts and crosswalks for every city. It did not make cities differ. On main, src/game/CityScene.tsx draws every city with `<color attach="background" args={[HAZE]} />`, `<fog attach="fog" args={[HAZE, 110, 620]} />`, `<hemisphereLight args={["#d2dcec", "#b5a48e", 2.2]} />` and one Sun of colour #ffe2b4. src/game/cityMaterials.ts paints every city with the same FACADE_PALETTES, HAZE, SKY_TOP and sky texture. Nothing reads the city's origin to choose a look.
+    Settled by lookup: which goal comes first? -> goal 8. Goal 1 (World Drive) is reached: WRECK-T26 and T28 to T37 are merged. Goal 2 says "A line that a real device misses is the next task", and the one device report's findings are filed (WRECK-T52 and WRECK-T53 merged, WRECK-T54 closed because PR #184 opened the leaves). Goal 3 is merged (WRECK-T5, T20, T22, T30, T38). Goal 4 is "last". Goal 5 is live (WRECK-T39). Goal 6's last bot kind is filed as WRECK-T51 (queued). Goal 7's remaining work (bots taking turns on Easy, marks that point to an attacker, named wrecks) is open PR #193, and calm mode already drops the flashes and camera jolt for a player who asked for less motion (wantsCalm in src/game/CombatEffects.tsx). Goal 8 has no task beyond the December 2026 work. Goal 9's first slice is WRECK-T55 (open PR #195).
+    Settled by lookup: does the scene know which city it is drawing? -> yes. CityData carries `origin: { lat, lon }` (src/maps/city-compiler.ts), and the tour cities' coordinates are in SUGGESTED_PLACES and MIDTOWN (src/ui/StartScreen.tsx: Midtown 40.758, -73.9855; The Loop 41.8819, -87.6278; Downtown San Francisco 37.7879, -122.4075; Shibuya 35.6595, 139.7005). A look is chosen from the origin, so a live build and a pinned copy (WRECK-T19) of the same city get the same look.
+    Settled by lookup: does it keep the phone's frame rate? -> yes. Each look keeps exactly six facade palettes, so buildCityGeometry still merges buildings into FACADE_PALETTES.length groups and the WRECK-T11 draw-call bound holds. No light, mesh, texture or shader is added: the same hemisphere light, sun, fog and sky dome take other colours.
+    Settled by lookup: does it break the one 3D view across World Drive squares? -> no, if the look is fixed for the scene's life. WRECK-T33's test "a city scene given a new square keeps its canvas, materials and graphics level" requires createCityMaterials to run once per scene. The scene takes its look from the first city it is given and keeps it, so a new square neither rebuilds the materials nor changes the sky.
+    Settled by lookup: does it touch the rules or a replay? -> no. Nothing in src/sim changes, so seeded matches replay exactly as before.
+    Settled by lookup: does it clash with queued or open work? -> WRECK-T51 (queued) also edits src/game/CityScene.tsx, for the Minelayer's rack and beacon, so the dispatcher builds the two one after the other. Neither needs the other. WRECK-T55 (PR #195) edits src/App.tsx and src/progress, which this task does not touch.
+    Settled by lookup: is any look copied from an existing game? -> no. The colours are plain descriptions of each city's light and building stock, drawn by this repository's own canvas painter.
+    Docs: README.md does not describe how a city is lit or coloured, so it needs no change.
+    Sizing (Rule 19): risk high, band_meaning span. The look table (cityLook.ts), the painter that uses it (cityMaterials.ts) and the scene that lights with it (CityScene.tsx) must land together. A table that nothing paints or lights changes nothing a player sees, and a scene with no table has no look to use. The scene test that checks the lights and materials needs all three.
+  design: |
+    INVARIANT few-draw-calls: the 3D city still merges into few draw calls with outward walls and upward roofs (WRECK-T11).
+    INVARIANT one-view-handoff: a city scene given a new World Drive square still keeps its canvas, materials and graphics level (WRECK-T33).
+    INVARIANT quality-adapts: render resolution still stays bounded and quality still adapts from sustained frame times (WRECK-T2).
+    INVARIANT replay-unchanged: a seeded match still replays exactly as before, because nothing in src/sim changes (WRECK-T26).
+    INVARIANT default-look: Midtown, Training and every place that is not a World Tour city keep today's sky, haze, light and facade colours.
+    1. New src/game/cityLook.ts exports:
+       - `export interface CityLook { name: string; skyTop: string; skyMid: string; skyLow: string; haze: string; fogNear: number; fogFar: number; hemiSky: string; hemiGround: string; hemiIntensity: number; sunColor: string; sunIntensity: number; sunOffset: readonly [number, number, number]; cloud: string; litChance: number; palettes: readonly FacadePalette[] }`.
+       - `export const DEFAULT_LOOK: CityLook` with today's values exactly: name "Midtown Manhattan, New York", skyTop SKY_TOP, skyMid "#6fa6dc", skyLow "#b4cbdc", haze HAZE, fogNear 110, fogFar 620, hemiSky "#d2dcec", hemiGround "#b5a48e", hemiIntensity 2.2, sunColor "#ffe2b4", sunIntensity 3.1, sunOffset [45, 80, 30], cloud "255,246,232", litChance 0.14, palettes FACADE_PALETTES.
+       - Three more looks, each with six palettes, named exactly as the SUGGESTED_PLACES entry: "The Loop, Chicago" (clear cool light: haze "#c8d2dc", skyTop "#2f6db5", sun "#f6f2e6" high and from the south-east; walls of dark steel, grey granite, terracotta, limestone and brown brick), "Downtown San Francisco" (marine haze "#e4e2dc" with fogNear 70 and fogFar 420, soft white sun "#fff4e2", pastel stucco walls in cream, pink, pale blue, white, sage and yellow) and "Shibuya, Tokyo" (dusk: skyTop "#1f2b5c", skyMid "#6a4f8c", skyLow "#f0a070", haze "#c7a29f", hemiIntensity 1.5, a low warm sun "#ffae74" of intensity 2.2 with sunOffset [70, 32, 10], litChance 0.45, concrete and white-tile walls with "#ff3d8b", "#27d3ff" and "#ffd23f" awnings).
+       - `export function cityLook(origin: { lat: number; lon: number }): CityLook` returns the look of the tour city whose centre is within 25 km (great-circle) of the origin, and DEFAULT_LOOK otherwise. Midtown's centre returns DEFAULT_LOOK.
+       It imports from cityMaterials.ts only FACADE_PALETTES, HAZE, SKY_TOP and the FacadePalette type.
+    2. src/game/cityMaterials.ts: `createCityMaterials(look?: CityLook)` paints the facades and roofs from `look.palettes` and the sky texture from the look's skyTop, skyMid, skyLow, haze and cloud. With no look it paints exactly what it paints today. `makeUpperFacade` takes a third parameter `litChance = 0.14` in place of the fixed 0.14. It imports CityLook with `import type`, so there is no runtime import cycle. FACADE_PALETTES, HAZE, SKY_TOP, the road, sidewalk, grass and contact textures, and buildCityGeometry's palette count are unchanged.
+    3. src/game/CityScene.tsx: CityScene takes `const [look] = useState(() => cityLook(city.origin))`, so the look is fixed for the scene's life and a World Drive square keeps it. `createCityMaterials(look)` stays in a useMemo that runs once. The background colour and fog take look.haze, look.fogNear and look.fogFar. The hemisphere light takes look.hemiSky, look.hemiGround and look.hemiIntensity. Sun takes the look and uses its sunColor, sunIntensity and sunOffset relative to the car. Reflections takes look.skyTop in place of SKY_TOP. Nothing else in the scene changes.
+    4. tests/unit/city-look.test.tsx, using the mocked Canvas and createCityMaterials pattern of tests/unit/world-drive-seamless-handoff.test.tsx, with these exact titles (the acceptance proofs name them):
+       - "WRECK-T56: each World Tour city has its own look": for each SUGGESTED_PLACES entry other than Midtown, cityLook(place) has that entry's name. A point 2 km from The Loop's centre gets Chicago's look. Every two of the four tour looks differ in haze, skyTop and sunColor, and in at least four of their six wall colours.
+       - "WRECK-T56: Midtown, Training and other places keep today's look": cityLook of MIDTOWN and of Paris (48.8566, 2.3522) is DEFAULT_LOOK, and DEFAULT_LOOK's haze, skyTop, fog distances, hemisphere and sun values and palettes equal today's literals (HAZE, SKY_TOP, 110, 620, "#d2dcec", "#b5a48e", 2.2, "#ffe2b4", 3.1, FACADE_PALETTES).
+       - "WRECK-T56: every look keeps six palettes of valid colours": every look has palettes.length equal to FACADE_PALETTES.length, every colour is a six-digit hex, and litChance is between 0 and 1.
+       - "WRECK-T56: the city scene lights and paints a tour city with its own look and keeps it across a square": a CityScene given the pinned Midtown city with its origin set to The Loop's centre calls createCityMaterials once with Chicago's look, and its background, fog and hemisphere light carry Chicago's colours. Given a new square whose origin is 700 m away, it does not call createCityMaterials again and its colours stay Chicago's. A CityScene given the pinned Midtown city as it is uses DEFAULT_LOOK's colours.
+  acceptance:
+    - claim: "invariant:few-draw-calls — the 3D city still merges into few draw calls"
+      kind: guard
+      proof: "unit test: WRECK-T11: the 3D city merges into few draw calls with outward walls and upward roofs"
+    - claim: "invariant:one-view-handoff — a city scene given a new square still keeps its canvas, materials and graphics level"
+      kind: guard
+      proof: "unit test: WRECK-T33: a city scene given a new square keeps its canvas, materials and graphics level"
+    - claim: "invariant:quality-adapts — render resolution still stays bounded and quality still adapts from frame times"
+      kind: guard
+      proof: "unit test: WRECK-T2: render resolution stays bounded and quality adapts from sustained frame times"
+    - claim: "invariant:replay-unchanged — a seeded match still replays exactly as before"
+      kind: guard
+      proof: "unit test: WRECK-T26: a match without free drive replays exactly as before"
+    - claim: "invariant:default-look — Midtown, Training and places that are not tour cities keep today's sky, light and colours"
+      kind: guard
+      proof: "unit test: WRECK-T56: Midtown, Training and other places keep today's look"
+    - claim: "Chicago, San Francisco and Shibuya each get their own look, chosen from where the city is"
+      proof: "unit test: WRECK-T56: each World Tour city has its own look"
+    - claim: "Every look keeps six palettes of valid colours, so the city still merges the same way"
+      proof: "unit test: WRECK-T56: every look keeps six palettes of valid colours"
+    - claim: "The city scene lights and paints a tour city with its look and keeps it across a World Drive square"
+      proof: "unit test: WRECK-T56: the city scene lights and paints a tour city with its own look and keeps it across a square"
+    - claim: "The look chooser is exported from its own module"
+      proof: "grep: export function cityLook( in src/game/cityLook.ts"
+    - claim: "The city scene chooses its look from the city's origin (the runtime call site)"
+      proof: "grep: cityLook(city.origin) in src/game/CityScene.tsx"
+    - claim: "The materials are painted with the chosen look"
+      proof: "grep: createCityMaterials(look) in src/game/CityScene.tsx"
+  falsifier: |
+    Each of these should fail a test:
+    - Give every tour city DEFAULT_LOOK, or two tour cities the same haze or sun: the own-look test fails.
+    - Choose the look by exact coordinates instead of a radius: the 2 km-from-The-Loop check fails.
+    - Change any of today's values while adding the looks: the keep-today's-look guard fails.
+    - Give a look five or seven palettes: the six-palettes test fails, and the WRECK-T11 draw-call guard may fail.
+    - Re-choose the look on every new square, or rebuild the materials: the scene test and the WRECK-T33 guard fail.
+    - Paint the materials with the look but leave the fog and lights at today's colours: the scene test fails on the colours.
+  note: |
+    Filed by the architect (PLAN expand) as the first slice of roadmap Decided goal 8 after the December 2026 work. It changes light and colour only. Left for later goal-8 tasks: street details of each city (such as road paint and signs) and building details beyond colour, which would need the real OpenStreetMap tags of each city. Physical-device frame-rate receipts stay with WRECK-T6.
