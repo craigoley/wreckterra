@@ -3,7 +3,7 @@
  * lane markings, sidewalk slabs and grass. Everything is drawn into small canvases at start-up, so
  * the game ships no image files and every texture is original to this repository.
  */
-import { BackSide, CanvasTexture, Color, Float32BufferAttribute, LinearMipmapLinearFilter, MeshBasicMaterial, MeshStandardMaterial, RepeatWrapping, SRGBColorSpace, SphereGeometry, type Texture } from "three";
+import { BackSide, CanvasTexture, Color, LinearMipmapLinearFilter, MeshBasicMaterial, MeshLambertMaterial, RepeatWrapping, SRGBColorSpace, SphereGeometry, type Texture } from "three";
 
 export interface FacadePalette {
   wall: string;
@@ -24,10 +24,11 @@ export const FACADE_PALETTES: readonly FacadePalette[] = [
   { wall: "#5d6168", trim: "#8c9199", glass: "#1a252e", lit: "#bfe1ff", storefront: "#12191f", awning: "#9b7bb1", roof: "#3f4347" },
 ];
 
-/** Metres of wall one texture tile covers: two window bays wide, one storey tall. */
+/** Metres of wall one texture tile covers: four window bays wide, four storeys tall, so lit windows do not line up. */
 export const BAY_WIDTH_M = 3.2;
-export const TILE_WIDTH_M = BAY_WIDTH_M * 2;
+export const TILE_WIDTH_M = BAY_WIDTH_M * 4;
 export const FLOOR_HEIGHT_M = 3.2;
+export const TILE_HEIGHT_M = FLOOR_HEIGHT_M * 4;
 /** Height of the storefront band at street level. */
 export const GROUND_FLOOR_M = 4.5;
 
@@ -76,65 +77,142 @@ function speckle(ctx: CanvasRenderingContext2D, w: number, h: number, rng: () =>
   }
 }
 
-/** Upper storeys: a wall with two window bays per tile. Tile is TILE_WIDTH_M by FLOOR_HEIGHT_M. */
+/** Upper storeys: a wall of windows, no two rows alike. Tile is TILE_WIDTH_M by TILE_HEIGHT_M. */
 export function makeUpperFacade(p: FacadePalette, seed: number): Texture {
-  const [canvas, ctx] = makeCanvas(256, 128);
+  const [canvas, ctx] = makeCanvas(512, 512);
   const rng = noise(seed);
+  const bay = 128;
   ctx.fillStyle = p.wall;
-  ctx.fillRect(0, 0, 256, 128);
-  speckle(ctx, 256, 128, rng, 500, 0.05);
-  ctx.fillStyle = p.trim;
-  ctx.fillRect(0, 0, 256, 6);
-  for (let bay = 0; bay < 2; bay += 1) {
-    const x = bay * 128 + 28;
+  ctx.fillRect(0, 0, 512, 512);
+  speckle(ctx, 512, 512, rng, 2600, 0.05);
+  for (let floor = 0; floor < 4; floor += 1) {
+    const top = floor * bay;
+    // A string course, and the line of shade under it.
     ctx.fillStyle = p.trim;
-    ctx.fillRect(x - 5, 22, 82, 86);
-    const lit = rng() < 0.28;
-    const glass = ctx.createLinearGradient(0, 28, 0, 104);
-    glass.addColorStop(0, lit ? p.lit : "#4a6577");
-    glass.addColorStop(1, lit ? "#c9a85e" : p.glass);
-    ctx.fillStyle = glass;
-    ctx.fillRect(x, 27, 72, 76);
-    ctx.fillStyle = "rgba(0,0,0,0.55)";
-    ctx.fillRect(x + 35, 27, 3, 76);
-    ctx.fillRect(x, 62, 72, 3);
+    ctx.fillRect(0, top, 512, 6);
+    ctx.fillStyle = "rgba(0,0,0,0.28)";
+    ctx.fillRect(0, top + 6, 512, 4);
+    for (let i = 0; i < 4; i += 1) {
+      const x = i * bay + 28;
+      const y = top + 27;
+      ctx.fillStyle = "rgba(0,0,0,0.3)";
+      ctx.fillRect(x - 3, y - 2, 82, 86);
+      ctx.fillStyle = p.trim;
+      ctx.fillRect(x - 5, y - 5, 82, 84);
+      const lit = rng() < 0.14;
+      const glass = ctx.createLinearGradient(x, y, x + 40, y + 76);
+      // Unlit glass mirrors the sky: brighter at the top, each pane a little different.
+      const mirror = 0.55 + rng() * 0.45;
+      glass.addColorStop(0, lit ? p.lit : `rgb(${Math.round(150 * mirror)},${Math.round(186 * mirror)},${Math.round(214 * mirror)})`);
+      glass.addColorStop(0.55, lit ? "#d9b366" : p.glass);
+      glass.addColorStop(1, lit ? "#a57c3c" : p.glass);
+      ctx.fillStyle = glass;
+      ctx.fillRect(x, y, 72, 76);
+      if (rng() < 0.45) {
+        // A blind, drawn part of the way down.
+        ctx.fillStyle = lit ? "rgba(255,240,205,0.75)" : "rgba(196,190,176,0.6)";
+        ctx.fillRect(x, y, 72, 12 + rng() * 34);
+      }
+      ctx.fillStyle = "rgba(0,0,0,0.5)";
+      ctx.fillRect(x, y, 72, 4);
+      ctx.fillRect(x + 35, y, 3, 76);
+      ctx.fillRect(x, y + 35, 72, 3);
+      ctx.fillStyle = p.trim;
+      ctx.fillRect(x - 8, y + 77, 88, 6);
+      ctx.fillStyle = "rgba(0,0,0,0.25)";
+      ctx.fillRect(x - 6, y + 83, 86, 4);
+      if (rng() < 0.12) {
+        // An air conditioner on the sill.
+        ctx.fillStyle = "#8d9297";
+        ctx.fillRect(x + 20, y + 52, 36, 26);
+        ctx.fillStyle = "rgba(0,0,0,0.45)";
+        for (let k = 0; k < 4; k += 1) ctx.fillRect(x + 23, y + 56 + k * 5, 30, 2);
+      }
+    }
   }
   return finish(canvas);
 }
 
-/** Street level: a glazed storefront with an awning. Tile is TILE_WIDTH_M by GROUND_FLOOR_M. */
+const SIGNS = ["#e4574a", "#f2b13c", "#49a7c9", "#e9ecdf", "#66b36a", "#d77bb0"];
+
+/** Street level: shop fronts with awnings, signs, doors and lit displays. Tile is TILE_WIDTH_M by GROUND_FLOOR_M. */
 export function makeGroundFacade(p: FacadePalette, seed: number): Texture {
-  const [canvas, ctx] = makeCanvas(256, 180);
+  const [canvas, ctx] = makeCanvas(512, 180);
   const rng = noise(seed ^ 0x5bd1e995);
   ctx.fillStyle = p.storefront;
-  ctx.fillRect(0, 0, 256, 180);
-  speckle(ctx, 256, 180, rng, 300, 0.06);
-  ctx.fillStyle = p.awning;
-  ctx.fillRect(0, 22, 256, 26);
-  ctx.fillStyle = "rgba(0,0,0,0.25)";
-  for (let x = 0; x < 256; x += 16) ctx.fillRect(x, 22, 8, 26);
-  const glass = ctx.createLinearGradient(0, 56, 0, 170);
-  glass.addColorStop(0, "#5c7f94");
-  glass.addColorStop(1, "#22333e");
-  ctx.fillStyle = glass;
-  ctx.fillRect(10, 56, 108, 114);
-  ctx.fillRect(138, 56, 108, 114);
+  ctx.fillRect(0, 0, 512, 180);
+  speckle(ctx, 512, 180, rng, 600, 0.06);
   ctx.fillStyle = p.trim;
-  ctx.fillRect(0, 0, 256, 8);
-  ctx.fillRect(124, 56, 8, 124);
-  ctx.fillStyle = "rgba(255,230,160,0.35)";
-  ctx.fillRect(18, 96, 92, 44);
+  ctx.fillRect(0, 0, 512, 9);
+  for (let shop = 0; shop < 2; shop += 1) {
+    const x = shop * 256;
+    ctx.fillStyle = shop === 0 ? p.awning : SIGNS[Math.floor(rng() * SIGNS.length)]!;
+    ctx.fillRect(x + 6, 40, 244, 26);
+    ctx.fillStyle = "rgba(255,255,255,0.22)";
+    for (let k = 0; k < 244; k += 28) ctx.fillRect(x + 6 + k, 40, 14, 26);
+    ctx.fillStyle = "rgba(0,0,0,0.4)";
+    ctx.fillRect(x + 6, 66, 244, 6);
+    // The sign: blocks of light that read as lettering from the street.
+    ctx.fillStyle = "#14181b";
+    ctx.fillRect(x + 40, 13, 176, 24);
+    ctx.fillStyle = SIGNS[Math.floor(rng() * SIGNS.length)]!;
+    for (let at = x + 50; at < x + 200;) { const w = 6 + rng() * 14; ctx.fillRect(at, 19, w, 12); at += w + 5; }
+    const glass = ctx.createLinearGradient(0, 72, 0, 168);
+    const open = rng() < 0.7;
+    glass.addColorStop(0, open ? "#f3d9a0" : "#7f9db0");
+    glass.addColorStop(1, open ? "#8f6a3a" : "#263844");
+    ctx.fillStyle = glass;
+    ctx.fillRect(x + 12, 72, 150, 94);
+    ctx.fillRect(x + 184, 72, 56, 104);
+    ctx.fillStyle = "rgba(10,14,18,0.55)";
+    for (let at = x + 20; at < x + 150; at += 18 + rng() * 14) { const h = 18 + rng() * 34; ctx.fillRect(at, 166 - h, 9 + rng() * 8, h); }
+    ctx.fillStyle = p.trim;
+    for (const bar of [x + 60, x + 110, x + 168, x + 178, x + 242]) ctx.fillRect(bar, 72, 5, 108);
+    ctx.fillStyle = "#e8e2cf";
+    ctx.fillRect(x + 228, 122, 4, 14);
+  }
+  // Grime where the wall meets the sidewalk.
+  const grime = ctx.createLinearGradient(0, 140, 0, 180);
+  grime.addColorStop(0, "rgba(0,0,0,0)");
+  grime.addColorStop(1, "rgba(0,0,0,0.5)");
+  ctx.fillStyle = grime;
+  ctx.fillRect(0, 140, 512, 40);
   return finish(canvas);
 }
 
 /** Asphalt across the road (u: 0..1) with markings along it; v repeats every ROAD_TILE_M. */
 export const ROAD_TILE_M = 12;
+const ASPHALT = "#67686a";
 export function makeRoadTexture(lanes: number, oneway: boolean): Texture {
   const [canvas, ctx] = makeCanvas(256, 256);
   const rng = noise(lanes * 31 + (oneway ? 7 : 0));
-  ctx.fillStyle = "#34373a";
+  ctx.fillStyle = ASPHALT;
   ctx.fillRect(0, 0, 256, 256);
   speckle(ctx, 256, 256, rng, 2400, 0.07);
+  // Darker where tyres run, then tar over old cracks.
+  const total = Math.max(1, lanes);
+  for (let lane = 0; lane < total; lane += 1) {
+    for (const side of [0.28, 0.72]) {
+      const x = ((lane + side) / total) * 256;
+      const w = 40 / total;
+      const worn = ctx.createLinearGradient(x - w, 0, x + w, 0);
+      worn.addColorStop(0, "rgba(0,0,0,0)");
+      worn.addColorStop(0.5, "rgba(0,0,0,0.11)");
+      worn.addColorStop(1, "rgba(0,0,0,0)");
+      ctx.fillStyle = worn;
+      ctx.fillRect(x - w, 0, w * 2, 256);
+    }
+  }
+  ctx.strokeStyle = "rgba(30,30,32,0.5)";
+  ctx.lineWidth = 1.5;
+  for (let i = 0; i < 3; i += 1) {
+    let x = rng() * 256;
+    let y = 20 + rng() * 60;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    for (let k = 0; k < 7; k += 1) { x += (rng() - 0.5) * 26; y += 8 + rng() * 14; ctx.lineTo(x, y); }
+    ctx.stroke();
+  }
   ctx.fillStyle = "#d9d9cf";
   ctx.fillRect(7, 0, 4, 256);
   ctx.fillRect(245, 0, 4, 256);
@@ -179,22 +257,26 @@ export function makeGrassTexture(): Texture {
 }
 
 export interface CityMaterials {
-  upper: MeshStandardMaterial[];
-  ground: MeshStandardMaterial[];
-  roof: MeshStandardMaterial[];
+  upper: MeshLambertMaterial[];
+  ground: MeshLambertMaterial[];
+  roof: MeshLambertMaterial[];
   /** Road material for a lane count and direction, drawn on first use. */
-  road(lanes: number, oneway: boolean): MeshStandardMaterial;
-  junction: MeshStandardMaterial;
-  sidewalk: MeshStandardMaterial;
-  grass: MeshStandardMaterial;
-  base: MeshStandardMaterial;
+  road(lanes: number, oneway: boolean): MeshLambertMaterial;
+  junction: MeshLambertMaterial;
+  /** White road paint for the crosswalks. */
+  paint: MeshLambertMaterial;
+  sidewalk: MeshLambertMaterial;
+  /** The soft dark patch under a car, which stays when shadows are off. */
+  contact: MeshBasicMaterial;
+  grass: MeshLambertMaterial;
+  base: MeshLambertMaterial;
   sky: MeshBasicMaterial;
   dispose(): void;
 }
 
 /** Fog and sky colours shared by the scene so the horizon blends into the haze. */
-export const HAZE = "#b9c7d4";
-export const SKY_TOP = "#5f8fc4";
+export const HAZE = "#dccfbd";
+export const SKY_TOP = "#3f7cc4";
 
 export function roadKey(lanes: number, oneway: boolean): string {
   return `${Math.max(1, lanes)}-${oneway ? 1 : 0}`;
@@ -203,40 +285,79 @@ export function roadKey(lanes: number, oneway: boolean): string {
 export function createCityMaterials(): CityMaterials {
   const textures: Texture[] = [];
   const keep = <T extends Texture>(t: T): T => { textures.push(t); return t; };
-  const upper = FACADE_PALETTES.map((p, i) => new MeshStandardMaterial({ map: keep(makeUpperFacade(p, i + 1)), roughness: 0.85, metalness: 0.02 }));
-  const ground = FACADE_PALETTES.map((p, i) => new MeshStandardMaterial({ map: keep(makeGroundFacade(p, i + 1)), roughness: 0.7, metalness: 0.05 }));
-  const roof = FACADE_PALETTES.map((p) => new MeshStandardMaterial({ color: new Color(p.roof), roughness: 0.95 }));
-  const roads = new Map<string, MeshStandardMaterial>();
-  const road = (lanes: number, oneway: boolean): MeshStandardMaterial => {
+  const upper = FACADE_PALETTES.map((p, i) => new MeshLambertMaterial({ map: keep(makeUpperFacade(p, i + 1)) }));
+  const ground = FACADE_PALETTES.map((p, i) => new MeshLambertMaterial({ map: keep(makeGroundFacade(p, i + 1)) }));
+  const roof = FACADE_PALETTES.map((p) => new MeshLambertMaterial({ color: new Color(p.roof) }));
+  const roads = new Map<string, MeshLambertMaterial>();
+  const road = (lanes: number, oneway: boolean): MeshLambertMaterial => {
     const key = roadKey(lanes, oneway);
     let material = roads.get(key);
     if (!material) {
-      material = new MeshStandardMaterial({ map: keep(makeRoadTexture(Math.max(1, lanes), oneway)), roughness: 0.92, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
+      material = new MeshLambertMaterial({ map: keep(makeRoadTexture(Math.max(1, lanes), oneway)), polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
       roads.set(key, material);
     }
     return material;
   };
-  const junction = new MeshStandardMaterial({ color: "#34373a", roughness: 0.92, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
-  const sidewalk = new MeshStandardMaterial({ map: keep(makeSidewalkTexture()), roughness: 0.95 });
-  const grass = new MeshStandardMaterial({ map: keep(makeGrassTexture()), roughness: 1, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
-  const base = new MeshStandardMaterial({ color: "#6d706b", roughness: 1 });
-  const sky = new MeshBasicMaterial({ vertexColors: true, side: BackSide, fog: false, depthWrite: false });
-  const fixed = [...upper, ...ground, ...roof, junction, sidewalk, grass, base, sky];
-  return { upper, ground, roof, road, junction, sidewalk, grass, base, sky, dispose() { for (const t of textures) t.dispose(); for (const m of [...fixed, ...roads.values()]) m.dispose(); } };
+  const junction = new MeshLambertMaterial({ color: ASPHALT, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+  const paint = new MeshLambertMaterial({ color: "#d6d5ca", polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 });
+  const contact = new MeshBasicMaterial({ map: keep(makeContactTexture()), transparent: true, depthWrite: false, color: "#000000", fog: false });
+  const sidewalk = new MeshLambertMaterial({ map: keep(makeSidewalkTexture()) });
+  const grass = new MeshLambertMaterial({ map: keep(makeGrassTexture()), polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
+  const base = new MeshLambertMaterial({ color: "#6d706b" });
+  const sky = new MeshBasicMaterial({ map: keep(makeSkyTexture()), side: BackSide, fog: false, depthWrite: false });
+  const fixed = [...upper, ...ground, ...roof, junction, paint, contact, sidewalk, grass, base, sky];
+  return { upper, ground, roof, road, junction, paint, contact, sidewalk, grass, base, sky, dispose() { for (const t of textures) t.dispose(); for (const m of [...fixed, ...roads.values()]) m.dispose(); } };
 }
 
-/** A gradient dome: deep blue overhead, haze at the horizon, matching the fog. */
+/** The dome the sky is painted on. */
 export function createSkyGeometry(): SphereGeometry {
-  const geometry = new SphereGeometry(700, 24, 12);
-  const top = new Color(SKY_TOP);
-  const haze = new Color(HAZE);
-  const position = geometry.getAttribute("position");
-  const colors: number[] = [];
-  for (let i = 0; i < position.count; i += 1) {
-    const t = Math.max(0, Math.min(1, position.getY(i) / 500));
-    const c = haze.clone().lerp(top, Math.pow(t, 0.7));
-    colors.push(c.r, c.g, c.b);
+  return new SphereGeometry(700, 32, 16);
+}
+
+/** Late afternoon: deep blue overhead, warm haze at the horizon to match the fog, and banks of cloud. */
+function makeSkyTexture(): Texture {
+  const [canvas, ctx] = makeCanvas(1024, 512);
+  const rng = noise(404);
+  const sky = ctx.createLinearGradient(0, 0, 0, 256);
+  sky.addColorStop(0, SKY_TOP);
+  sky.addColorStop(0.6, "#6fa6dc");
+  sky.addColorStop(0.88, "#b4cbdc");
+  sky.addColorStop(1, HAZE);
+  ctx.fillStyle = sky;
+  ctx.fillRect(0, 0, 1024, 256);
+  ctx.fillStyle = HAZE;
+  ctx.fillRect(0, 256, 1024, 256);
+  for (let bank = 0; bank < 15; bank += 1) {
+    const x = rng() * 1024;
+    const y = 120 + rng() * 105;
+    const wide = 40 + rng() * 80;
+    for (let i = 0; i < 26; i += 1) {
+      const px = x + (rng() - 0.5) * wide * 2;
+      const py = y - rng() * wide * 0.22;
+      const radius = 6 + rng() * wide * 0.2;
+      // Wrapped at the seam, so no cloud is cut in half.
+      for (const shift of [-1024, 0, 1024]) {
+        const puff = ctx.createRadialGradient(px + shift, py, 0, px + shift, py, radius);
+        puff.addColorStop(0, "rgba(255,246,232,0.34)");
+        puff.addColorStop(1, "rgba(255,240,222,0)");
+        ctx.fillStyle = puff;
+        ctx.fillRect(px + shift - radius, py - radius, radius * 2, radius * 2);
+      }
+    }
   }
-  geometry.setAttribute("color", new Float32BufferAttribute(colors, 3));
-  return geometry;
+  return finish(canvas, false);
+}
+
+function makeContactTexture(): Texture {
+  const [canvas, ctx] = makeCanvas(64, 64);
+  ctx.save();
+  ctx.translate(32, 32);
+  const patch = ctx.createRadialGradient(0, 0, 0, 0, 0, 31);
+  patch.addColorStop(0, "rgba(255,255,255,0.75)");
+  patch.addColorStop(0.45, "rgba(255,255,255,0.5)");
+  patch.addColorStop(1, "rgba(255,255,255,0)");
+  ctx.fillStyle = patch;
+  ctx.fillRect(-32, -32, 64, 64);
+  ctx.restore();
+  return finish(canvas, false);
 }

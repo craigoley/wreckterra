@@ -24,6 +24,8 @@ export const CAMERA = {
   /** Height above the ground, standing and at top speed. */
   upNear: 3.6,
   upFar: 4.8,
+  /** Extra distance and height on an upright screen, per unit its width falls short of its height. */
+  uprightReach: 0.8,
   /** How far ahead of the car the camera looks. */
   lookAhead: 6,
   lookHeight: 1.3,

@@ -18,11 +18,14 @@ const mix = (near: number, far: number, t: number): number => near + (far - near
 /** The share of a per-second smoothing rate that applies over `dt` seconds, so the feel does not depend on frame rate. */
 const ease = (rate: number, dt: number): number => 1 - Math.exp(-rate * dt);
 
+/** How much further back a tall, narrow screen stands, so the car does not fill it from side to side. */
+export const cameraReach = (aspect: number): number => (aspect > 0 && aspect < 1 ? 1 + (1 - aspect) * CAMERA.uprightReach : 1);
+
 /** Where the camera wants to be: behind and above the car, further back and wider when fast. */
-export function chaseShot(car: ChaseTarget, smoothedHeading: number, maxSpeed: number): ChaseShot {
+export function chaseShot(car: ChaseTarget, smoothedHeading: number, maxSpeed: number, reach = 1): ChaseShot {
   const fast = fraction(car, maxSpeed);
-  const back = mix(CAMERA.backNear, CAMERA.backFar, fast);
-  const up = mix(CAMERA.upNear, CAMERA.upFar, fast);
+  const back = mix(CAMERA.backNear, CAMERA.backFar, fast) * reach;
+  const up = mix(CAMERA.upNear, CAMERA.upFar, fast) * reach;
   const fx = Math.sin(smoothedHeading);
   const fz = Math.cos(smoothedHeading);
   return {
@@ -81,7 +84,7 @@ export function ChaseCamera({ car, maxSpeed, rebase }: {
     }
     const dt = Math.min(delta, CAMERA.maxFrameSeconds);
     heading.current = heading.current === null ? pose.heading : heading.current + angleDelta(heading.current, pose.heading) * ease(CAMERA.headingFollow, dt);
-    const shot = chaseShot(pose, heading.current, maxSpeed);
+    const shot = chaseShot(pose, heading.current, maxSpeed, cameraReach(perspective.aspect));
     const want = new Vector3(...shot.position);
     const aim = new Vector3(...shot.look);
     if (!placed.current) { camera.position.copy(want); look.current.copy(aim); placed.current = true; }
