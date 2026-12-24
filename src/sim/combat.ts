@@ -55,6 +55,10 @@ export const MINE_TRIGGER_RADIUS = 2.5;
 export const MINE_DROP_BACK = 3;
 export const MINE_DAMAGE = 35;
 export const MINE_SLOW = 0.35;
+export const RAM_DAMAGE = 60;
+export const RAM_MIN_SPEED = 8;
+export const RAM_COOLDOWN_TICKS = 90;
+export const RAM_SLOW = 0.4;
 
 const VEHICLE_RADIUS = 1.2;
 const HIT_RADIUS = 1.35;
@@ -131,6 +135,8 @@ interface Car extends CombatVehicleState {
   prevMissile: boolean;
   prevSpecial: boolean;
   impacted: boolean;
+  /** Ticks until a Rammer's next ram can land; internal, never in the snapshot. */
+  ramCooldown: number;
 }
 
 /* ---------------------------------------------------------------- where a match is fought */
@@ -379,7 +385,7 @@ function createMatch(place: Place, options: CombatOptions, freeDrive: CombatOpti
       missiles: MISSILE_START_AMMO, maxMissiles: MISSILE_MAX_AMMO,
       special: spec.special, specialCooldown: 0, lockId: null,
       lastHitTick: -1000, wreckedTick: null, airborne: 0, boost: 0,
-      gunCooldown: 0, missileCooldown: 0, prevMissile: false, prevSpecial: false, impacted: false,
+      gunCooldown: 0, missileCooldown: 0, prevMissile: false, prevSpecial: false, impacted: false, ramCooldown: 0,
     };
   }
 
@@ -419,8 +425,19 @@ function createMatch(place: Place, options: CombatOptions, freeDrive: CombatOpti
     brains = [null];
     for (let i = 1; i <= botCount && i < starts.length; i += 1) {
       const kind = VEHICLE_KINDS[Math.floor(rng() * VEHICLE_KINDS.length)]!;
-      cars.push(makeCar(`bot-${i}`, kind, true, starts[i]!));
-      brains.push(createBotBrain(seed + 7919 * i, rules));
+      const car = makeCar(`bot-${i}`, kind, true, starts[i]!);
+      // A city match's last bot is the Rammer. Its kind was still drawn above, so no other draw moves.
+      const rammer = i === MAX_BOTS && botCount === MAX_BOTS && !training && !freeDrive && place.city !== undefined;
+      if (rammer) {
+        const spec = VEHICLE_SPECS.rivet;
+        car.kind = "rivet";
+        car.special = "afterburner";
+        car.health = spec.maxHealth;
+        car.maxHealth = spec.maxHealth;
+        car.role = "rammer";
+      }
+      cars.push(car);
+      brains.push(rammer ? createBotBrain(seed + 7919 * i, rules, { rammer: true }) : createBotBrain(seed + 7919 * i, rules));
     }
     // Followers come last and draw nothing, so the encounter and every rng draw are as without them.
     for (const f of followers) {
@@ -601,15 +618,30 @@ function createMatch(place: Place, options: CombatOptions, freeDrive: CombatOpti
         if (distance >= minimum) continue;
         const nx = distance > 1e-6 ? dx / distance : 1;
         const nz = distance > 1e-6 ? dz / distance : 0;
+        // A live Rammer that meets a car at speed rams it. The closing speed along the line between the centres is
+        // the same whichever of the pair is the Rammer, and is read before the cars are pushed apart.
+        const rammer = a.role === "rammer" ? a : b.role === "rammer" ? b : null;
+        const struck = rammer === null ? null : rammer === a ? b : a;
+        const along = (a.vx - b.vx) * nx + (a.vz - b.vz) * nz;
+        const rams = rammer !== null && struck !== null && along >= RAM_MIN_SPEED && rammer.ramCooldown === 0 && tick >= rules.botGraceTicks;
         const push = (minimum - distance) / 2;
         a.x -= nx * push;
         a.z -= nz * push;
         b.x += nx * push;
         b.z += nz * push;
-        a.speed *= 0.9;
-        b.speed *= 0.9;
-        a.vx *= 0.9; a.vz *= 0.9;
-        b.vx *= 0.9; b.vz *= 0.9;
+        for (const car of [a, b]) {
+          if (rams && car === struck) continue;
+          car.speed *= 0.9;
+          car.vx *= 0.9;
+          car.vz *= 0.9;
+        }
+        if (rams) {
+          damage(struck, RAM_DAMAGE * rules.botDamageScale, rammer.playerId, "ram", struck.x, struck.z);
+          struck.speed *= RAM_SLOW;
+          struck.vx *= RAM_SLOW;
+          struck.vz *= RAM_SLOW;
+          rammer.ramCooldown = RAM_COOLDOWN_TICKS;
+        }
       }
     }
   }
@@ -829,6 +861,7 @@ function createMatch(place: Place, options: CombatOptions, freeDrive: CombatOpti
       if (car.missileCooldown > 0) car.missileCooldown -= 1;
       if (car.specialCooldown > 0) car.specialCooldown -= 1;
       if (car.mineCooldown !== undefined && car.mineCooldown > 0) car.mineCooldown -= 1;
+      if (car.ramCooldown > 0) car.ramCooldown -= 1;
       if (command.fire && car.gunCooldown === 0) {
         car.gunCooldown = GUN_COOLDOWN_TICKS;
         fireGun(car);
@@ -881,6 +914,7 @@ function createMatch(place: Place, options: CombatOptions, freeDrive: CombatOpti
           missiles: car.missiles, maxMissiles: car.maxMissiles, special: car.special, specialCooldown: car.specialCooldown,
           lockId: car.lockId, lastHitTick: car.lastHitTick, wreckedTick: car.wreckedTick, airborne: car.airborne, boost: car.boost,
           ...(car.mineCooldown === undefined ? {} : { mineCooldown: car.mineCooldown }),
+          ...(car.role === undefined ? {} : { role: car.role }),
         })),
         missiles: missiles.map((m) => ({ id: m.id, ownerId: m.ownerId, x: m.x, z: m.z, heading: m.heading, targetId: m.targetId })),
         ...(mines.length === 0 ? {} : { mines: mines.map((m) => ({ id: m.id, ownerId: m.ownerId, x: m.x, z: m.z, armed: m.armed })) }),

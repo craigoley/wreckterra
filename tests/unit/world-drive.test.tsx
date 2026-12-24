@@ -63,7 +63,9 @@ it("WRECK-T26: a match without free drive replays exactly as before", () => {
   const trace = JSON.stringify(baseline, (_key, value) =>
     typeof value === "number" ? Number(value.toFixed(6)) : value);
   // Captured from the unmodified simulation at 79a24d6d1a616a898310ca9d756139de2752bc60.
-  expect(createHash("sha256").update(trace).digest("hex")).toBe("ce542935474401da06aea8a5fc37ce7112d19a2995db5997851ac8b20f9f92d7");
+  // WRECK-T43 re-pinned this on purpose: the Rammer joined the level matches and changed their part of
+  // the trace; training has no Rammer, so training's part is unchanged.
+  expect(createHash("sha256").update(trace).digest("hex")).toBe("1d509ea11237b78ba11e4135658f649f927de16c58144103f149f0974050bade");
 }, 30_000);
 
 function cell(lattice: ReturnType<typeof createCellLattice>, i: number, j: number) {

@@ -54,7 +54,7 @@ export interface ArenaLayout {
 }
 
 export type VehicleKind = "switchback" | "rivet" | "voltage";
-export type WeaponKind = "gun" | "missile" | "special" | "mine";
+export type WeaponKind = "gun" | "missile" | "special" | "mine" | "ram";
 export type SpecialKind = "repair" | "shockwave" | "afterburner";
 export type PickupKind = "health" | "ammo";
 export type MatchStatus = "running" | "won" | "lost";
@@ -118,6 +118,8 @@ export interface CombatVehicleState extends VehicleState {
   boost: number;
   /** Ticks until the car can lay another mine; 0 means ready. Omitted until the car lays its first mine. */
   mineCooldown?: number;
+  /** Set only on a city match's Rammer: a gunless bot that charges and rams. Every other car has no `role` key. */
+  role?: "rammer";
 }
 
 export interface MissileState {
