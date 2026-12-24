@@ -92,6 +92,22 @@ function levelLabel(level: Difficulty): string {
   return DIFFICULTIES.find(({ id }) => id === level)?.label ?? level;
 }
 
+type SnapshotCar = CombatSnapshot["vehicles"][number];
+
+/** A car's health as a whole percent of its own maximum. */
+function healthPercent(car: SnapshotCar | undefined): number {
+  return car && car.maxHealth > 0 ? Math.round((100 * car.health) / car.maxHealth) : 0;
+}
+
+/** The bot still running with the most health: the car the player had to beat when the clock ended. */
+function bestBot(snapshot: CombatSnapshot): SnapshotCar | undefined {
+  let best: SnapshotCar | undefined;
+  for (const car of snapshot.vehicles) {
+    if (car.bot && car.alive && (!best || car.health / car.maxHealth > best.health / best.maxHealth)) best = car;
+  }
+  return best;
+}
+
 function CombatSurface({ city, place, vehicle, difficulty, training, challenge, controls, progress, muted, onSoundChange, onChangePlace, onRetryDifficulty }: {
   city: CityData;
   place: Place;
@@ -210,6 +226,7 @@ function CombatSurface({ city, place, vehicle, difficulty, training, challenge, 
   const hurt = snapshot && player && player.alive && snapshot.tick - player.lastHitTick < 12 && snapshot.match.status === "running";
   const result = snapshot && snapshot.match.status !== "running" ? snapshot.match : null;
   const won = result?.status === "won";
+  const onClock = !training && result?.reason === "time-limit";
   const retryLevel = result && !training && stepDifficulty(result.difficulty, won ? "harder" : "easier");
   const retry = DIFFICULTIES.find(({ id }) => id === retryLevel);
   const endedTick = won && !training ? result.endedTick : null;
@@ -232,7 +249,8 @@ function CombatSurface({ city, place, vehicle, difficulty, training, challenge, 
       <div aria-hidden="true" style={{ position: "absolute", inset: 0, zIndex: 1, pointerEvents: "none", boxShadow: hurt ? "inset 0 0 70px 18px rgba(232,60,40,0.55)" : "inset 0 0 0 0 rgba(232,60,40,0)", transition: "box-shadow 120ms ease-out" }} />
       <TouchControls controls={controls} car={player} mines={minesOut(snapshot)} />
       {result && <div className={`results results-${training ? "training" : won ? "won" : "lost"}`} role="dialog" aria-label="Match results">
-        <p className="results-title">{training ? (trainingComplete(trained) ? "Training complete" : "Training over") : won ? "Victory" : "Wrecked"}</p>
+        <p className="results-title">{training ? (trainingComplete(trained) ? "Training complete" : "Training over") : won ? "Victory" : onClock ? "Time's up" : "Wrecked"}</p>
+        {onClock && <p className="results-reason">{won ? "Time ran out and your car was the healthiest." : `The healthiest car wins when time runs out. Yours had ${healthPercent(player)}%, the healthiest bot ${healthPercent(snapshot ? bestBot(snapshot) : undefined)}%.`}</p>}
         {!training && <p className="results-level">Difficulty: {levelLabel(result.difficulty)}</p>}
         {challenge && !training && <p className="results-challenge">{`Challenge time ${formatRaceTime(challenge.ticks)}`}</p>}
         {myTicks !== null && <p className="results-challenge">{challenge ? `Your time ${formatRaceTime(myTicks)} · ${VERDICT_LABEL[compareTimes(myTicks, challenge.ticks)]}` : `Your time ${formatRaceTime(myTicks)}`}</p>}
