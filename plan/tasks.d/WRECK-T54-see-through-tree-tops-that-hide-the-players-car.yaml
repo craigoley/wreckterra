@@ -15,8 +15,8 @@
     - src/game/clear-shot.ts
     - src/game/CityScene.tsx
     - tests/unit/clear-shot.test.ts
-  status: queued
-  dispatch_hold: true  # open PR 184 already opens the leaves between the camera and the car (commit 462df68); withdraw this task when 184 merges, or remove this line if it does not
+  status: blocked
+  retirement: closed  # closed unbuilt 2026-12-24: PR 184 (merged as 06dcbc9) already opens the leaves between the camera and the car, in the canopy shader (createLeaves in src/game/CityScene.tsx)
   attempts: 0
   rationale: |
     note-b5a817347addbd12 (fleet play of craigoley/wreckterra at 820717b32, report play-17793765851/report.json).
