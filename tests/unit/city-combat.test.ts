@@ -60,6 +60,10 @@ const BLOCK = building(9001, [[-10, -10], [10, -10], [10, 10], [-10, 10]]);
 const across = (buildings: Building[]): CityData => withSpawns([{ x: -14, z: 0, heading: Math.PI / 2 }, { x: 14, z: 0, heading: -Math.PI / 2 }], buildings);
 
 describe("WRECK-T12: fight bots through the real city streets", () => {
+  it("the city combat file runs under Vitest's own time limit", ({ task }) => {
+    expect(task.timeout).toBe(5_000);
+  });
+
   it("WRECK-T12: a city match starts on road spawns and keeps the combat rules", () => {
     const match = createCityMatch(city, { seed: 5 });
     const s = match.snapshot();
