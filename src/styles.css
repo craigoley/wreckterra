@@ -160,6 +160,10 @@ main:has(.drive) { height: 100vh; height: 100dvh; padding-block: 0; overflow: hi
 .lock { opacity: .7; }
 .lock-on { color: #ff6a58; opacity: 1; animation: blink .4s steps(2) infinite; }
 @keyframes blink { 50% { opacity: .35; } }
+.hud-match { position: relative; }
+.ram-warning { position: absolute; left: 50%; top: calc(100% + .4rem); transform: translateX(-50%); margin: 0; padding: .3rem .8rem; white-space: nowrap; background: #ffc21a; color: #1d2126; font-size: .95rem; font-weight: 800; letter-spacing: .04em; text-shadow: none; animation: ram-flash .5s steps(1, end) infinite; }
+.ram-warning[hidden] { display: none; }
+@keyframes ram-flash { 50% { background: #e8553f; color: #fff; } }
 .radar { display: block; width: 6.5rem; height: 6.5rem; opacity: .9; }
 .hud-actions button, .world-drive-actions button { min-width: 2.75rem; min-height: 2.75rem; padding: .3rem .7rem; text-align: center; font-size: .85rem; font-weight: 700; background: rgba(12, 18, 15, .72); border-color: rgba(233, 236, 223, .35); }
 .sound-switch span { display: inline; margin-left: .2rem; font-size: .8rem; color: #a9b99f; }
@@ -203,6 +207,7 @@ main:has(.drive) { height: 100vh; height: 100dvh; padding-block: 0; overflow: hi
 }
 @media (max-width: 600px) and (orientation: portrait) {
   .hud { grid-template: "car match actions" auto "car match scan" auto "training training scan" auto / minmax(0, 1fr) auto minmax(5rem, auto); }
+  .ram-warning { left: auto; right: 0; transform: none; }
 }
 @media (max-width: 760px), (max-height: 480px) {
   .drive:not(:has(.paused)) :is(.sound-switch, .restart) { display: none; }
@@ -250,4 +255,4 @@ main:has(.drive) { height: 100vh; height: 100dvh; padding-block: 0; overflow: hi
   .weapons .action { width: 4.6rem; height: 3.6rem; min-height: 0; padding: .3rem; border-width: 2px; border-radius: 4px; font-size: .78rem; }
   .action kbd { display: block; margin-top: .15rem; font: 600 .72rem Barlow, sans-serif; letter-spacing: 0; text-transform: none; color: #c9d4c2; }
 }
-@media (prefers-reduced-motion: reduce) { .hud-critical .hud-health, .lock-on, .results { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .hud-critical .hud-health, .lock-on, .ram-warning, .results { animation: none; } }

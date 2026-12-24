@@ -49,6 +49,10 @@ export interface BotBrain {
 }
 
 const GUN_RANGE = 30;
+/** A Rammer starts its charge only inside this distance (metres) of a target in a clear line. */
+export const RAM_CHARGE_RANGE = 30;
+/** ...and only with the target this close (radians) to straight ahead. */
+const RAM_CHARGE_CONE = 0.35;
 const LOW_HEALTH = 0.4;
 const COVER_TICKS = 150;
 const COVER_COOLDOWN_TICKS = 600;
@@ -255,7 +259,11 @@ function cornerSpeed(angle: number): number {
  * All randomness comes from the seed it was built with, so a seeded match replays exactly. The rules
  * (a difficulty level) set how soon it fires, how true it aims and how often it launches a missile.
  */
-export function createBotBrain(seed: number, rules: BotRules = difficultyRules(), { follower = false }: { follower?: boolean } = {}): BotBrain {
+export function createBotBrain(
+  seed: number,
+  rules: BotRules = difficultyRules(),
+  { follower = false, rammer = false }: { follower?: boolean; rammer?: boolean } = {},
+): BotBrain {
   const rng = createRng(seed);
   let weaveUntil = 0;
   let weaveDir = 1;
@@ -290,7 +298,8 @@ export function createBotBrain(seed: number, rules: BotRules = difficultyRules()
       let goal: { x: number; z: number } | null = null;
       let holdPosition = false;
       const healthPad = lowHealth ? readyPad("health") : undefined;
-      const ammoPad = self.missiles === 0 && (!target || distance > 14) ? readyPad("ammo") : undefined;
+      // A Rammer has no gun and no use for ammo.
+      const ammoPad = !rammer && self.missiles === 0 && (!target || distance > 14) ? readyPad("ammo") : undefined;
       if (healthPad) goal = healthPad;
       else if (ammoPad) goal = ammoPad;
       else if (lowHealth && target && tick >= coverReadyAt) {
@@ -326,11 +335,11 @@ export function createBotBrain(seed: number, rules: BotRules = difficultyRules()
       }
 
       // Weave: alternate aiming straight (to shoot) with a sideways drift.
-      if (tick >= weaveUntil) {
+      if (!rammer && tick >= weaveUntil) {
         weaveDir = rng() < 0.5 ? -1 : 1;
         weaveUntil = tick + 40 + Math.floor(rng() * 60);
       }
-      const weaving = target !== null && goal === target && distance < 24 && (weaveUntil - tick) % 100 < 35;
+      const weaving = !rammer && target !== null && goal === target && distance < 24 && (weaveUntil - tick) % 100 < 35;
 
       if (stuck >= STUCK_TICKS && tick >= reverseUntil) {
         reverseUntil = tick + REVERSE_TICKS;
@@ -342,6 +351,12 @@ export function createBotBrain(seed: number, rules: BotRules = difficultyRules()
         command.steer = reverseSteer;
         return command;
       }
+
+      // A Rammer charges once the grace is over, with its afterburner ready and the target close, in plain
+      // sight and nearly dead ahead. The afterburner does the rest of the run.
+      const aimAtTarget = target ? wrap(Math.atan2(target.x - self.x, target.z - self.z) - self.heading) : 0;
+      const charging = rammer && target !== null && tick >= rules.botGraceTicks && self.specialCooldown === 0
+        && distance <= RAM_CHARGE_RANGE && Math.abs(aimAtTarget) <= RAM_CHARGE_CONE && lineOk(self.x, self.z, target.x, target.z);
 
       let desired = self.heading;
       if (goal) {
@@ -378,12 +393,12 @@ export function createBotBrain(seed: number, rules: BotRules = difficultyRules()
         // Lift for a corner: a city car at full speed cannot make a right angle between walls.
         const corner = nav !== undefined && Math.abs(error) > 0.6 && Math.abs(self.speed) > 14;
         command.throttle = holdPosition || (arrived && goal !== target) ? 0 : Math.abs(error) > 1.4 ? 0.3 : corner ? 0.35 : distance < 9 && goal === target ? 0.4 : 1;
-        if (nav && Math.abs(error) > 0.6 && self.speed > (Math.abs(error) > 1.4 ? 9 : 18)) {
+        if (!charging && nav && Math.abs(error) > 0.6 && self.speed > (Math.abs(error) > 1.4 ? 9 : 18)) {
           // Turning round, or into a side street: shed speed first so the car stays on the road.
           command.throttle = 0;
           command.brake = true;
         }
-        if (ahead && self.speed > cornerSpeed(ahead.angle) && (self.speed ** 2 - cornerSpeed(ahead.angle) ** 2) / (2 * PLANNED_BRAKE) >= ahead.distance - 3) {
+        if (!charging && ahead && self.speed > cornerSpeed(ahead.angle) && (self.speed ** 2 - cornerSpeed(ahead.angle) ** 2) / (2 * PLANNED_BRAKE) >= ahead.distance - 3) {
           // A sharp junction is coming up faster than the car can take it: shed the speed now.
           command.throttle = 0;
           command.brake = true;
@@ -393,6 +408,15 @@ export function createBotBrain(seed: number, rules: BotRules = difficultyRules()
 
       if (command.throttle > 0.2 && Math.abs(self.speed) < 1.5) stuck += 1;
       else stuck = Math.max(0, stuck - 2);
+
+      if (charging && target) {
+        // Straight at the target at full throttle, lighting the afterburner.
+        command.steer = clamp(-aimAtTarget * 2.5, -1, 1);
+        command.throttle = 1;
+        command.brake = false;
+        command.special = true;
+      }
+      if (rammer) return command;
 
       // A follower crossed a square line already in the fight, so a new match gives it no grace.
       if (target && (follower || tick >= rules.botGraceTicks)) {

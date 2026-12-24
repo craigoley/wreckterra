@@ -1,0 +1,132 @@
+- id: WRECK-T51
+  title: Make one gunner in each city match a Minelayer that runs ahead and drops mines in the player's path, with its own look and radar marker, so a match has three kinds of bot to beat in three ways
+  repo: wreckterra
+  depends_on:
+    - WRECK-T40
+    - WRECK-T43
+  priority: 1
+  type: implement
+  verify: auto
+  principles:
+    tdd: strict
+  budget_usd: 30
+  risk: high
+  band_meaning: span
+  origin: architect
+  files:
+    - src/sim/contracts.ts
+    - src/sim/combat.ts
+    - src/sim/bots.ts
+    - src/game/CityScene.tsx
+    - src/game/Hud.tsx
+    - README.md
+    - tests/unit/minelayer.test.tsx
+    - tests/unit/rammer.test.tsx
+    - tests/unit/world-drive.test.tsx
+  status: queued
+  attempts: 0
+  rationale: |
+    Research: the roadmap (https://github.com/craigoley/wreckterra/blob/HEAD/plan/roadmap.md) lists Decided goal 6, "Bots that fight in different ways": "A match has three kinds of bot that a player can tell apart from across the street and beats in different ways. The gunner is live and the Rammer is WRECK-T43, so one more kind reaches this goal." This task is for Decided goal 6. It adds the third kind, so goal 6 is reached once this task and WRECK-T43 have merged.
+    What the player notices: after WRECK-T43, a city match has two gunners that chase and shoot, plus a Rammer that charges. After this task, one gunner is a Minelayer. It carries a tall mine rack on its back with a blinking amber beacon, so it can be spotted from down the street, and the radar shows it as an amber square named "Minelayer". It has no gun and fires no missiles. It keeps its distance and runs along the streets ahead of the player. Once the grace period is over, whenever the player is behind it and within range, it drops a mine in the player's path. The mines are the same ones the player can lay (WRECK-T40), and their damage is scaled by the level like any bot's damage. To beat it, the player has to stop following its tail. They can cut it off on another street, lock a missile on it from the side, or steer around the blinking discs. That is a different way to win from out-shooting a gunner or side-stepping the Rammer. It counts toward "Bots left" like any bot. Training, World Drive encounters and the arena get no Minelayer.
+    Settled by lookup: is this already filed or decided? -> not filed. No shard in plan/tasks.d has a minelayer or a third bot kind. WRECK-T40's note leaves "bots that lay or avoid mines" for a later goal-6 task, and says a bot change "needs its own task and a deliberate re-pin". WRECK-T43's note leaves "bots that lay or avoid mines" for later too. src/sim/combat.ts on main says "Bots never lay a mine in this slice" next to `if (!car.bot && input.mine === true) layMine(car);`. BotCommand in src/sim/bots.ts has no mine field.
+    Settled by lookup: which goal comes first? -> Decided goal 6. Goal 1 (World Drive) is reached: WRECK-T26 and T28 to T37 are merged. Goal 2 says "A line that a real device misses is the next task". No device report names a missed line, and the one known gap in the code, car-to-car bumps, is WRECK-T44 (queued). Goal 3 is merged (WRECK-T5, T20, T22, T30, T38). Goal 4 is "last". Goal 5 is live (WRECK-T39), and the roadmap says "do not redo it". So goal 6 is the earliest goal with work left, and the roadmap names the one task it needs.
+    Settled by lookup: does it depend on open work? -> yes, on WRECK-T43 (open PR #179). That task adds the `role` field, the ram rules in `reset()`, the Rammer marker on the radar, the README sentence and the trace re-pin that this task builds on. It edits the same files. This task depends on WRECK-T43 and assumes nothing from it until it has merged. WRECK-T44 (queued, also after WRECK-T43) shares src/sim/contracts.ts, src/sim/combat.ts and tests/unit/world-drive.test.tsx, so the dispatcher builds the two one after the other. Neither needs the other. Goals 7 and 8 have December 2026 work in flight (PR #184 and the attacker marks), and this task touches none of its files.
+    Settled by lookup: does the Minelayer need a new mine? -> no. layMine(), the arm time, the cap of three live mines, the lifetime and the blast all exist in src/sim/combat.ts (WRECK-T40). Mines are drawn for every owner in the owner's fleet colour (`<Mines live=` in src/game/CityScene.tsx). The laying click and the blast are WRECK-T41's cues for a `mine-laid` event and a `hit` with weapon "mine". The only rule change is that a bot-laid mine's damage is scaled by botDamageScale, as the gun (`car.bot ? rules.botDamageScale : 1`) and missile already are. A player-laid mine keeps its unscaled MINE_DAMAGE.
+    Settled by lookup: does a bot mine break the T40 "nobody presses" check? -> no. tests/unit/mines.test.tsx checks that a seed-5 city match has no `mines` key over its first 120 ticks. Every level's botGraceTicks is at least 150 (src/sim/difficulty.ts: hard 150, normal 240, easy 420), and the Minelayer lays nothing before the grace period. That test stays a guard.
+    Settled by lookup: which pinned or written tests change? -> two. "WRECK-T26: a match without free drive replays exactly as before" hashes the events of seeded Midtown matches on every level and in training, so a Minelayer changes the hash. This task re-pins it on purpose after WRECK-T43's re-pin. WRECK-T43's "a city match has one rammer and training and World Drive have none" says every vehicle other than the Rammer has no `role` key. This task narrows that line to the gunners and leaves the rest of the test alone. The Minelayer keeps the body the rng drew for it, so that test's check that training gives bots 1 to 3 the same kinds still holds. The free-drive traces (WRECK-T28) have no Minelayer and stay guards.
+    Settled by lookup: is the name or the idea copied from an existing game? -> no. "Minelayer" is a plain English noun for a vehicle that lays mines. The rack and beacon are built from this repo's own Three.js primitives.
+    Docs: README.md's sentence about the bots says "armed bots and a gunless rammer" after WRECK-T43. It would leave out the Minelayer, so this task adds it to that sentence and changes nothing else in README.md.
+    Sizing (Rule 19): risk high, band_meaning span. These parts must land together: the rule (contracts.ts, combat.ts), the Minelayer's driving (bots.ts), how it looks and its radar marker (CityScene.tsx, Hud.tsx), and the test updates (rammer.test.tsx, world-drive.test.tsx). Rules with no brain never lay a mine. A Minelayer that looks like a gunner cannot be told apart from across the street, which the goal asks for. Without the test updates, CI goes red.
+  design: |
+    INVARIANT combat-rules: a city match still starts on road spawns with four bots and keeps its gun, missile, special, pickup and end rules (WRECK-T12).
+    INVARIANT match-decided: a fighting city match is still decided inside the time limit (WRECK-T12).
+    INVARIANT bots-on-streets: bots, the Minelayer included, still keep to the streets at least ninety percent of the time (WRECK-T13).
+    INVARIANT fast-sim: a five-minute city match still simulates in under two seconds (WRECK-T13).
+    INVARIANT easier-survives: a still player still survives longer on easier levels (WRECK-T18).
+    INVARIANT training-unchanged: training's four target cars still chase and never fire, and training has no Minelayer (WRECK-T24).
+    INVARIANT free-drive-unchanged: a free drive with no encounter still replays exactly as before (WRECK-T28).
+    INVARIANT encounters-armed: a World Drive encounter still puts armed bots on the streets and never ends the drive, with no Minelayer (WRECK-T28).
+    INVARIANT player-mine-press: the player still lays a mine only on a press, and nothing about mines is in a snapshot before anyone lays one (WRECK-T40).
+    INVARIANT player-mine-blast: a mine the player laid still deals the unscaled MINE_DAMAGE and slows the car (WRECK-T40).
+    INVARIANT rammer-kept: the Rammer still deals scaled ram damage once per cooldown (WRECK-T43).
+    1. src/sim/contracts.ts: the `role` field that WRECK-T43 added to CombatVehicleState widens to `role?: "rammer" | "minelayer"`. Gunners still have no `role` key. CONTRACT_VERSION, InputCommand and the SimEvent union stay as they are.
+    2. src/sim/combat.ts: in createCityMatch's `reset()`, a match that is not training, not free drive and has MAX_BOTS bots makes `bot-${botCount - 1}` the Minelayer, after the rng draws, as WRECK-T43 does for the Rammer. It keeps the vehicle kind, special and health the rng drew, so no draw changes. It gets `role: "minelayer"` and the brain `createBotBrain(seed + 7919 * i, rules, { minelayer: true })`. createCombatMatch (the arena), training, World Drive encounters and followers never get a Minelayer. In `step()`, the comment "Bots never lay a mine in this slice" and its line become `if (car.bot ? command.mine === true : input.mine === true) layMine(car);`, so a bot lays a mine only when its command says so. Gunner and Rammer brains never set `mine`. In the mine blast, a mine whose owner is a bot deals `Math.round(MINE_DAMAGE * rules.botDamageScale)`, and a mine the player laid deals MINE_DAMAGE as today. layMine's cooldown, cap, arm time, lifetime, slow and the owner's immunity are unchanged.
+    3. src/sim/bots.ts: BotCommand gains `mine?: boolean`. A brain made without `minelayer` never sets the key, so its commands are exactly as before. createBotBrain's options gain `minelayer?: boolean`, and the file exports `export const MINELAYER_KEEP_AWAY = 22` and `export const MINELAYER_DROP_RANGE = 30`. A Minelayer brain never sets `fire` or `missile`, and never heads for the ammo pad. It keeps the health pad, the specials, street following and the stuck recovery. While its target is nearer than MINELAYER_KEEP_AWAY, its goal is a street spot that leads away from the target, using the nav it already uses for cover. Otherwise it closes in along the streets like a gunner, without weaving. It sets `mine: true` when the tick is at or past botGraceTicks, its mineCooldown is absent or 0, the target is within MINELAYER_DROP_RANGE, and the bearing from the Minelayer to the target is within 0.6 rad of straight behind it. A brain made without `minelayer` draws from its rng exactly as before.
+    4. src/game/CityScene.tsx: CombatCar takes a `minelayer` prop. A Minelayer has a tall box rack over its rear deck and an amber (#ffb000) beacon on top that blinks about twice a second. It keeps its body and its fleet colour. Fighter passes `minelayer={entry.role === "minelayer"}`. A wrecked Minelayer uses the shared Wreck.
+    5. src/game/Hud.tsx: the radar draws a live Minelayer as an amber square with the accessible label "Minelayer", beside WRECK-T43's "Rammer" diamond. Other bots keep their round marker. DriveHud does not change, because a World Drive has no Minelayer.
+    6. README.md: in the sentence about the bots, "fight armed bots and a gunless rammer" becomes "fight armed bots, a gunless rammer and a minelayer". Nothing else changes.
+    7. tests/unit/rammer.test.tsx: in "WRECK-T43: a city match has one rammer and training and World Drive have none", the check that every other vehicle has no `role` key becomes a check that the vehicles other than the Rammer and the Minelayer have no `role` key. Nothing else in that file changes.
+    8. tests/unit/world-drive.test.tsx: re-pin the hash in "WRECK-T26: a match without free drive replays exactly as before" to the new trace. Put a comment beside it that names WRECK-T51 and says the Minelayer changed the level matches and left training's part unchanged. Change nothing else in that file.
+    9. tests/unit/minelayer.test.tsx, on the pinned Midtown city, with these exact titles (the acceptance proofs name them):
+       - "WRECK-T51: a city match has one minelayer and training, World Drive and the arena have none": on every level, a city match's snapshot has exactly one vehicle with `role: "minelayer"`. It is bot-3, and its kind matches the same seed's training bot-3. A training match, a free drive encounter and a createCombatMatch arena match have no Minelayer.
+       - "WRECK-T51: a minelayer never fires and drops mines only behind it after the grace period": over a full seeded normal match the Minelayer emits no `shot` and no `missile-launched` event. Each of its `mine-laid` events comes at or after botGraceTicks, with the player within MINELAYER_DROP_RANGE and behind it. Two Minelayers from the same seed give the same events.
+       - "WRECK-T51: a minelayer's mine deals level-scaled damage and the player's does not": put an armed Minelayer mine under the player's car on easy, normal and hard. The player loses Math.round(MINE_DAMAGE * botDamageScale) on each level, with one `hit` event naming the Minelayer, weapon "mine". A mine the player laid still deals MINE_DAMAGE to a bot.
+       - "WRECK-T51: a minelayer keeps away from a player on its tail": with the player placed within MINELAYER_KEEP_AWAY behind it after the grace period, the Minelayer's distance from the player grows over the next two seconds of the player standing still.
+       - "WRECK-T51: the minelayer has its own look and radar marker": the running city match shows a radar marker named "Minelayer" and one named "Rammer". A wrecked Minelayer's marker is gone.
+  acceptance:
+    - claim: "invariant:combat-rules — a city match still starts on road spawns with four bots and keeps its combat rules"
+      kind: guard
+      proof: "unit test: WRECK-T12: a city match starts on road spawns and keeps the combat rules"
+    - claim: "invariant:match-decided — a fighting city match is still decided inside the time limit"
+      kind: guard
+      proof: "unit test: WRECK-T12: a fighting city match is decided inside the limit (seed 1)"
+    - claim: "invariant:bots-on-streets — bots, the Minelayer included, still keep to the streets at least ninety percent of the time"
+      kind: guard
+      proof: "unit test: WRECK-T13: bots keep to the streets at least ninety percent of the time"
+    - claim: "invariant:fast-sim — a five-minute city match still simulates in under two seconds"
+      kind: guard
+      proof: "unit test: WRECK-T13: a five-minute city match simulates in under two seconds"
+    - claim: "invariant:easier-survives — a still player still survives longer on easier levels"
+      kind: guard
+      proof: "unit test: WRECK-T18: a still player survives longer on easier levels"
+    - claim: "invariant:training-unchanged — training's target cars still chase and never fire"
+      kind: guard
+      proof: "unit test: WRECK-T24: training bots chase but never fire"
+    - claim: "invariant:free-drive-unchanged — a free drive with no encounter still replays exactly as before"
+      kind: guard
+      proof: "unit test: WRECK-T28: a free drive without an encounter replays exactly as before"
+    - claim: "invariant:encounters-armed — a World Drive encounter still puts armed bots on the streets and never ends the drive"
+      kind: guard
+      proof: "unit test: WRECK-T28: an encounter puts armed bots on the streets away from the entry and never ends the drive"
+    - claim: "invariant:player-mine-press — the player still lays a mine only on a press, and no mine shows in a snapshot before one is laid"
+      kind: guard
+      proof: "unit test: WRECK-T40: a mine is laid behind the car only on a press and arms before it can go off"
+    - claim: "invariant:player-mine-blast — a mine the player laid still deals its unscaled damage and slows the car"
+      kind: guard
+      proof: "unit test: WRECK-T40: a car that drives over an armed mine takes the blast and is slowed"
+    - claim: "invariant:rammer-kept — the Rammer still deals scaled ram damage once per cooldown"
+      kind: guard
+      proof: "unit test: WRECK-T43: a charging rammer that hits a car deals scaled ram damage once per cooldown"
+    - claim: "Every level's city match has exactly one Minelayer on bot-3 with the body the rng drew, and training, World Drive and the arena have none"
+      proof: "unit test: WRECK-T51: a city match has one minelayer and training, World Drive and the arena have none"
+    - claim: "The Minelayer never fires and lays mines only after the grace period with the player behind it and in range"
+      proof: "unit test: WRECK-T51: a minelayer never fires and drops mines only behind it after the grace period"
+    - claim: "A Minelayer's mine deals level-scaled damage"
+      proof: "unit test: WRECK-T51: a minelayer's mine deals level-scaled damage and the player's does not"
+    - claim: "The Minelayer pulls away from a player on its tail"
+      proof: "unit test: WRECK-T51: a minelayer keeps away from a player on its tail"
+    - claim: "The Minelayer has its own look and its own radar marker"
+      proof: "unit test: WRECK-T51: the minelayer has its own look and radar marker"
+    - claim: "The city match builds the Minelayer's brain (the call site, not a bare option)"
+      proof: "grep: minelayer: true in src/sim/combat.ts"
+    - claim: "A bot's command can now lay a mine (the step call site)"
+      proof: "grep: command.mine === true in src/sim/combat.ts"
+    - claim: "The bot brain exports the Minelayer's drop range as 30 m"
+      proof: "grep: export const MINELAYER_DROP_RANGE = 30 in src/sim/bots.ts"
+    - claim: "The city scene draws the Minelayer's rack and beacon (JSX prop site)"
+      proof: "grep: minelayer={ in src/game/CityScene.tsx"
+    - claim: "The pinned replay trace is re-pinned on purpose, with a note naming this task"
+      proof: "grep: WRECK-T51 in tests/unit/world-drive.test.tsx"
+    - claim: "The README names the minelayer among the enemies"
+      proof: "grep: and a minelayer in README.md"
+  falsifier: |
+    Each of these should fail a test:
+    - Override the Minelayer's vehicle kind, or skip its rng draw: the one-minelayer test fails because its kind no longer matches training's bot-3.
+    - Give training, an encounter or the arena a Minelayer: the one-minelayer test fails, and the WRECK-T24 or WRECK-T28 guards may fail too.
+    - Let the Minelayer lay mines before the grace period, or with the player ahead of it: the drops-behind test fails, and the WRECK-T40 press guard fails if a mine appears in the first 120 ticks.
+    - Let the Minelayer keep firing the gun: the drops-behind test fails.
+    - Leave bot mine damage unscaled, or scale the player's mine too: the level-scaled test fails, or the WRECK-T40 blast guard fails.
+    - Make the Minelayer chase like a gunner: the keep-away test fails.
+    - Re-pin the hash with no Minelayer in the matches: the one-minelayer test fails.
+  note: |
+    Filed by the architect (PLAN expand) as the third bot kind for roadmap Decided goal 6, after WRECK-T43's Rammer. It depends on WRECK-T43 (open PR #179) for the `role` field, the radar marker and the trace re-pin, and does not assume any of that until it merges. Left for later tasks: bots steering around mines, a Minelayer in World Drive encounters, and a warning sound of its own. Physical-device receipts stay with WRECK-T6.

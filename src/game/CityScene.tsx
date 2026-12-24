@@ -436,7 +436,7 @@ function Hub({ match, live, pose, shift, rebase }: {
   return null;
 }
 
-export interface FleetEntry { id: string; kind: string; bot: boolean }
+export interface FleetEntry { id: string; kind: string; bot: boolean; role?: "rammer" }
 
 const LAMPS = new MeshBasicMaterial({ vertexColors: true });
 
@@ -450,9 +450,9 @@ function Fighter({ live, entry, color, sheen, contact }: { live: MutableRefObjec
   const fill = useRef<Mesh>(null);
   const motion = useRef({ x: 0, z: 0, heading: 0, speed: 0, roll: 0, pitch: 0, steer: 0, lift: 0, dip: 0 });
   const parts = useMemo<CarParts>(() => ({
-    car: createCarGeometry(entry.kind, color, entry.bot ? "#e0442f" : "#35b6ff"),
+    car: createCarGeometry(entry.kind, color, entry.bot ? "#e0442f" : "#35b6ff", entry.role === "rammer"),
     wheel: createWheelGeometry(),
-  }), [entry.kind, entry.bot, color]);
+  }), [entry.kind, entry.bot, entry.role, color]);
   useEffect(() => () => { parts.car.dispose(); parts.wheel.dispose(); }, [parts]);
   const paint = useMemo(() => new MeshStandardMaterial({ vertexColors: true, roughness: 0.42, metalness: 0.35 }), []);
   const tyre = useMemo(() => new MeshLambertMaterial({ vertexColors: true }), []);
@@ -742,7 +742,7 @@ export function CityScene({ city, match, shift, bus, colors, maxSpeed }: CitySce
   const pose = useRef<ChaseTarget>({ x: start.x, z: start.z, heading: start.heading, speed: 0 });
   const live = useRef<CombatSnapshot>(match.snapshot());
   const rebase = useRef<CameraRebase | null>(null);
-  const fleet = useMemo<FleetEntry[]>(() => match.snapshot().vehicles.map((v) => ({ id: v.playerId, kind: v.kind, bot: v.bot })), [match]);
+  const fleet = useMemo<FleetEntry[]>(() => match.snapshot().vehicles.map((v) => ({ id: v.playerId, kind: v.kind, bot: v.bot, ...(v.role ? { role: v.role } : {}) })), [match]);
   const materials = useMemo(() => createCityMaterials(), []);
   useEffect(() => () => materials.dispose(), [materials]);
   return (
