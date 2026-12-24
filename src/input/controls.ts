@@ -42,7 +42,7 @@ export interface ControlsEnv {
 
 type KeyAction = "left" | "right" | "gas" | "reverse" | "brake" | "handbrake" | "fire" | "missile" | "special" | "mine";
 
-/** Keyboard bindings: WASD or arrows drive, Space (or J) fires, Q (or K) a missile, E (or L) the special, U a mine (R is already the restart key), Shift the handbrake, B the brake. */
+/** Keyboard bindings: WASD or arrows drive, Space (or J) fires, Q (or K) a missile, E (or L) the special, U a mine (R or U), Shift the handbrake, B the brake. */
 const KEY_ACTIONS: Readonly<Record<string, KeyAction>> = {
   arrowleft: "left", a: "left",
   arrowright: "right", d: "right",
@@ -53,8 +53,14 @@ const KEY_ACTIONS: Readonly<Record<string, KeyAction>> = {
   " ": "fire", j: "fire",
   q: "missile", k: "missile",
   e: "special", l: "special",
-  u: "mine",
+  r: "mine", u: "mine",
 };
+
+/**
+ * The match used to restart on R. R now lays a mine, so a keydown that is a mine press is claimed here: this adapter
+ * listens before the match's own restart shortcut does, and stopping the event there keeps one press from doing both.
+ */
+const isMineKey = (rawKey: string): boolean => KEY_ACTIONS[rawKey.toLowerCase()] === "mine";
 
 /** Steering from a touch drag: nothing inside the deadzone, then a straight ramp to full lock at `maxDragPx`, with no jump at the edge. */
 export function dragToSteer(dx: number, deadzonePx: number = CONTROLS.deadzonePx, maxDragPx: number = CONTROLS.maxDragPx): number {
@@ -224,7 +230,9 @@ export function createControls(env: ControlsEnv = {}): Controls {
       const doc = win.document;
       const onKey = (down: boolean) => (event: KeyboardEvent) => {
         if (event.ctrlKey || event.metaKey || event.altKey || isTextField(event.target)) return;
-        if (key(down, event.key)) event.preventDefault();
+        if (!key(down, event.key)) return;
+        event.preventDefault();
+        if (isMineKey(event.key)) event.stopImmediatePropagation();
       };
       const keyDown = onKey(true);
       const keyUp = onKey(false);

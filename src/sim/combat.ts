@@ -117,7 +117,8 @@ interface Rocket extends MissileState {
 }
 
 interface Mine extends MineState {
-  age: number;
+  /** The match tick the mine was laid on: arming and expiry both count from it, on the same tick source as the cooldown. */
+  laidTick: number;
 }
 
 interface Car extends CombatVehicleState {
@@ -700,15 +701,16 @@ function createMatch(place: Place, options: CombatOptions, freeDrive: CombatOpti
     const x = car.x - Math.sin(car.heading) * MINE_DROP_BACK;
     const z = car.z - Math.cos(car.heading) * MINE_DROP_BACK;
     const clear = !place.solid(x, z);
-    mines.push({ id: nextMineId++, ownerId: car.playerId, x: clear ? x : car.x, z: clear ? z : car.z, armed: false, age: 0 });
+    mines.push({ id: nextMineId++, ownerId: car.playerId, x: clear ? x : car.x, z: clear ? z : car.z, armed: false, laidTick: tick });
     car.mineCooldown = MINE_COOLDOWN_TICKS;
   }
 
   function stepMines(): void {
     const remaining: Mine[] = [];
     for (const mine of mines) {
-      mine.age += 1;
-      if (mine.age >= MINE_ARM_TICKS) mine.armed = true;
+      // Whole ticks since the one it was laid on: the laying tick itself is not one of them.
+      const elapsed = tick - mine.laidTick;
+      if (elapsed >= MINE_ARM_TICKS) mine.armed = true;
       const victim = mine.armed
         ? cars.find((c) => c.alive && c.airborne === 0 && c.playerId !== mine.ownerId && Math.hypot(c.x - mine.x, c.z - mine.z) <= MINE_TRIGGER_RADIUS)
         : undefined;
@@ -717,7 +719,7 @@ function createMatch(place: Place, options: CombatOptions, freeDrive: CombatOpti
         victim.speed *= MINE_SLOW;
         victim.vx *= MINE_SLOW;
         victim.vz *= MINE_SLOW;
-      } else if (mine.age < MINE_LIFETIME_TICKS) remaining.push(mine);
+      } else if (elapsed < MINE_LIFETIME_TICKS) remaining.push(mine);
     }
     mines = remaining;
   }

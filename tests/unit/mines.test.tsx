@@ -51,6 +51,29 @@ function tick(match: CombatAuthority, mine: boolean | undefined, drive: { thrott
 const mineHits = (events: SimEvent[]) => events.filter((e) => e.kind === "hit" && e.weapon === "mine");
 const me = (s: CombatSnapshot) => s.vehicles[0]!;
 
+/**
+ * Lays one mine after `delay` idle ticks, so not only on the first tick of a match, and follows it: the match ticks on which it
+ * armed, vanished and let the next mine be laid. Arming, expiry and cooldown all count from the tick it was laid on.
+ */
+function lifespan(delay: number) {
+  const match = createCityMatch(city, { seed: 5, freeDrive: { start: parked } });
+  for (let i = 0; i < delay; i += 1) tick(match, false);
+  tick(match, true);
+  const laidAt = match.snapshot().tick;
+  let armedAt = -1;
+  let readyAt = -1;
+  let goneAt = -1;
+  while (goneAt < 0 && match.snapshot().tick < laidAt + MINE_LIFETIME_TICKS + 10) {
+    tick(match, false);
+    const s = match.snapshot();
+    const lone = s.mines?.[0];
+    if (armedAt < 0 && lone?.armed) armedAt = s.tick;
+    if (readyAt < 0 && me(s).mineCooldown === 0) readyAt = s.tick;
+    if (!lone) goneAt = s.tick;
+  }
+  return { laidAt, armedAt, readyAt, goneAt };
+}
+
 describe("WRECK-T40: a mine behind the car", () => {
   it("WRECK-T40: a mine is laid behind the car only on a press and arms before it can go off", () => {
     // Nobody presses: nothing about mines is in a snapshot, so the match serializes as it always did.
@@ -84,6 +107,7 @@ describe("WRECK-T40: a mine behind the car", () => {
     // A bot on the mine before it arms takes nothing; the blast comes on the tick the mine arms.
     const trap = createCityMatch(city, { seed: 5, freeDrive: { start: parked, followers: [follower(6)] } });
     const events = tick(trap, true);
+    const laidAt = trap.snapshot().tick;
     const bot = (s: CombatSnapshot) => s.vehicles[1]!;
     const laid = trap.snapshot().mines![0]!;
     const gap = () => Math.hypot(bot(trap.snapshot()).x - laid.x, bot(trap.snapshot()).z - laid.z);
@@ -101,7 +125,16 @@ describe("WRECK-T40: a mine behind the car", () => {
     // The bot was already on the mine for the last tick before it armed, and took nothing until then.
     expect(gapWhileUnarmed).toBeLessThanOrEqual(MINE_TRIGGER_RADIUS);
     expect(bot(trap.snapshot()).health).toBe(100 - MINE_DAMAGE);
-    expect(blasted).toBe(MINE_ARM_TICKS);
+    // It arms MINE_ARM_TICKS whole ticks after the tick it was laid on, not one tick sooner.
+    expect(blasted).toBe(laidAt + MINE_ARM_TICKS);
+
+    // The same holds for a mine laid mid-match, where the match tick is not 1: it arms and its cooldown ends on the same count.
+    for (const delay of [0, 53, 423]) {
+      const life = lifespan(delay);
+      expect(life.laidAt).toBe(delay + 1);
+      expect(life.armedAt).toBe(life.laidAt + MINE_ARM_TICKS);
+      expect(life.readyAt).toBe(life.laidAt + MINE_COOLDOWN_TICKS);
+    }
 
     // The owner driving back over its own armed mine takes no damage and leaves the mine where it is.
     const own = createCityMatch(city, { seed: 5, freeDrive: { start: parked } });
@@ -188,13 +221,12 @@ describe("WRECK-T40: a mine behind the car", () => {
     expect(capped.snapshot().mines!.map((m) => m.id)).toEqual([1, 2, 3]);
     expect(capped.snapshot().mines).toHaveLength(MINE_MAX_LIVE);
 
-    // A mine nobody drives over is gone once its lifetime is up, and not before.
-    const lone = createCityMatch(city, { seed: 5, freeDrive: { start: parked } });
-    tick(lone, true);
-    for (let i = 1; i < MINE_LIFETIME_TICKS - 1; i += 1) tick(lone, false);
-    expect(lone.snapshot().mines).toHaveLength(1);
-    tick(lone, false);
-    expect("mines" in lone.snapshot()).toBe(false);
+    // A mine nobody drives over is gone MINE_LIFETIME_TICKS ticks after the one it was laid on, and not before,
+    // whether it was laid on the first tick or in the middle of a match.
+    for (const delay of [0, 53, 423]) {
+      const life = lifespan(delay);
+      expect(life.goneAt).toBe(life.laidAt + MINE_LIFETIME_TICKS);
+    }
 
     // A restart takes every mine and the cooldown away.
     capped.restart();
@@ -240,17 +272,21 @@ describe("WRECK-T40: the Mine button and the HUD", () => {
     expect(driving.sample().mine).toBe(true);
     cleanup();
 
-    // The keyboard: U is one press however long it is held. R stays the restart key, so it is not a control.
-    const keyboard = createControls({ getGamepads: () => [] });
-    expect(keyboard.key(true, "r")).toBe(false);
-    keyboard.key(true, "u");
-    keyboard.key(true, "u");
-    expect(keyboard.sample().mine).toBe(true);
-    keyboard.consume();
-    expect(keyboard.sample().mine).toBe(false);
-    keyboard.key(false, "u");
-    keyboard.key(true, "U");
-    expect(keyboard.sample().mine).toBe(true);
+    // The keyboard: R (and U) is one press however long it is held, and reaches the simulation as one command with a mine.
+    for (const letter of ["r", "R", "u", "U"]) {
+      const keyboard = createControls({ getGamepads: () => [] });
+      expect(keyboard.key(true, letter)).toBe(true);
+      expect(keyboard.key(true, letter)).toBe(true);
+      const intent = keyboard.sample();
+      expect(intent.mine).toBe(true);
+      expect(toCommand(intent, 3, PLAYER_ID)).toMatchObject({ mine: true });
+      keyboard.consume();
+      expect(keyboard.sample().mine).toBe(false);
+      keyboard.key(false, letter);
+      expect(keyboard.sample().mine).toBe(false);
+      keyboard.key(true, letter);
+      expect(keyboard.sample().mine).toBe(true);
+    }
 
     // A gamepad's D-pad down latches on its rising edge only.
     let down = false;
@@ -283,11 +319,17 @@ describe("WRECK-T40: the Mine button and the HUD", () => {
     await screen.findByTestId("city-canvas");
     run(10);
     expect(screen.getByText("Mine: ready")).toBeTruthy();
-    fireEvent.keyDown(window, { key: "u" });
-    fireEvent.keyUp(window, { key: "u" });
+    // R used to restart the match; now it lays a mine, and the match carries on.
+    fireEvent.keyDown(window, { key: "r" });
+    fireEvent.keyUp(window, { key: "r" });
     run(10);
     expect(screen.getByText("Mine: 4s")).toBeTruthy();
     run(MINE_COOLDOWN_TICKS / 2);
+    expect(screen.getByText(/^Mine: [23]s$/)).toBeTruthy();
+    // A second press mid-cooldown lays nothing and does not restart the match (a restart would read "ready").
+    fireEvent.keyDown(window, { key: "R" });
+    fireEvent.keyUp(window, { key: "R" });
+    run(2);
     expect(screen.getByText(/^Mine: [23]s$/)).toBeTruthy();
     run(MINE_COOLDOWN_TICKS / 2 + 8);
     expect(screen.getByText("Mine: ready")).toBeTruthy();
@@ -310,5 +352,123 @@ describe("WRECK-T40: the Mine button and the HUD", () => {
     tick(drive, false);
     render(createElement(DriveHud, { snapshot: drive.snapshot() }));
     expect(screen.getByText("Mine: ready")).toBeTruthy();
+  });
+});
+
+interface CssRule { media: string; selector: string; decls: Record<string, string> }
+interface View { width: number; height: number }
+
+/** The style sheet's rules in order, each with the media query it sits in ("" for none). */
+function parseCss(source: string): CssRule[] {
+  const rules: CssRule[] = [];
+  const walk = (body: string, media: string): void => {
+    let at = 0;
+    while (at < body.length) {
+      const open = body.indexOf("{", at);
+      if (open < 0) return;
+      let depth = 1;
+      let close = open + 1;
+      while (close < body.length && depth > 0) {
+        depth += body[close] === "{" ? 1 : body[close] === "}" ? -1 : 0;
+        close += 1;
+      }
+      const head = body.slice(at, open).trim();
+      const inner = body.slice(open + 1, close - 1);
+      if (head.startsWith("@media")) walk(inner, head);
+      else if (!head.startsWith("@")) {
+        const decls: Record<string, string> = {};
+        for (const part of inner.split(";")) {
+          const colon = part.indexOf(":");
+          if (colon > 0) decls[part.slice(0, colon).trim()] = part.slice(colon + 1).trim();
+        }
+        for (const selector of head.split(",")) rules.push({ media, selector: selector.trim(), decls });
+      }
+      at = close;
+    }
+  };
+  walk(source.replace(/\/\*[\s\S]*?\*\//g, ""), "");
+  return rules;
+}
+
+/** Whether a media query holds on a view; a condition this model does not know never holds. */
+function applies(media: string, view: View): boolean {
+  if (media === "") return true;
+  const conditions = [...media.matchAll(/\(([^)]+)\)/g)].map((m) => m[1]!.replace(/\s+/g, " ").trim());
+  return conditions.length > 0 && conditions.every((condition) => {
+    if (condition === "orientation: portrait") return view.height >= view.width;
+    if (condition === "orientation: landscape") return view.width > view.height;
+    const max = /^max-(width|height): (\d+)px$/.exec(condition);
+    return max ? view[max[1] as keyof View] <= Number(max[2]) : false;
+  });
+}
+
+const px = (value: string | undefined): number => {
+  const m = /^(-?[\d.]+)(rem|px)$/.exec(value ?? "");
+  if (!m) throw new Error(`not a length: ${value}`);
+  return Number(m[1]) * (m[2] === "rem" ? 16 : 1);
+};
+
+/** The weapon cluster as the style sheet lays it out on a view: its size, and the grid cell and size of each button. */
+function cluster(rules: CssRule[], view: View, names: string[]) {
+  const style = (selector: string): Record<string, string> => Object.assign({}, ...rules.filter((r) => r.selector === selector && applies(r.media, view)).map((r) => r.decls));
+  const weapons = style(".weapons");
+  const columns = weapons["grid-template-columns"]!.split(/\s+/).length;
+  const rows = weapons["grid-template-rows"]!.split(/\s+/).length;
+  const [rowGap, columnGap = rowGap] = weapons.gap!.split(/\s+/).map(px) as [number, number | undefined];
+  const padding = px(weapons.padding);
+  const buttons = names.map((name) => {
+    const s = style(`.action-${name}`);
+    const [first, last] = s["grid-column"]!.split("/").map((n) => Number(n.trim()));
+    return {
+      name, column: first!, span: last === undefined ? 1 : last - first!, row: Number(s["grid-row"]),
+      width: Math.max(px(s.width), s["min-width"] ? px(s["min-width"]) : 0), height: Math.max(px(s.height), s["min-height"] ? px(s["min-height"]) : 0),
+    };
+  });
+  const widest = (column: number) => Math.max(0, ...buttons.filter((b) => b.span === 1 && b.column === column).map((b) => b.width));
+  const tallest = (row: number) => Math.max(0, ...buttons.filter((b) => b.row === row).map((b) => b.height));
+  const width = Array.from({ length: columns }, (_, i) => widest(i + 1)).reduce((a, b) => a + b, 0) + (columns - 1) * columnGap + 2 * padding;
+  const height = Array.from({ length: rows }, (_, i) => tallest(i + 1)).reduce((a, b) => a + b, 0) + (rows - 1) * rowGap + 2 * padding;
+  const cells = buttons.flatMap((b) => Array.from({ length: b.span }, (_, i) => `${b.column + i},${b.row}`));
+  return { columns, rows, buttons, width, height, cells };
+}
+
+describe("WRECK-T40: the touch weapon cluster and the mine disc", () => {
+  it("WRECK-T40: the Mine button has its own place in the touch weapon cluster", () => {
+    render(createElement(TouchControls, { controls: createDrivingControls({ storage: null, getGamepads: () => [] }) }));
+    const group = screen.getByRole("group", { name: "Weapon controls" });
+    const names = [...group.querySelectorAll("button")].map((b) => b.className.split(" ").find((c) => c.startsWith("action-"))!.slice("action-".length));
+    expect(names).toContain("mine");
+    expect(screen.getByRole("button", { name: "Mine" }).parentElement).toBe(group);
+    const rules = parseCss(readFileSync("src/styles.css", "utf8"));
+
+    // The page's side margins leave the touch layer 48 px narrower than the phone, as measured on a portrait phone.
+    const steerWidth = (view: View): number => view.width - 48 - cluster(rules, view, names).width;
+    for (const view of [{ width: 320, height: 568 }, { width: 360, height: 640 }, { width: 390, height: 844 }, { width: 640, height: 360 }, { width: 1280, height: 800 }]) {
+      const laid = cluster(rules, view, names);
+      // Still two columns, every button on a cell of its own and inside the grid, and each big enough for a thumb.
+      expect(laid.columns).toBe(2);
+      expect(new Set(laid.cells).size).toBe(laid.cells.length);
+      for (const b of laid.buttons) {
+        expect(b.column + b.span - 1).toBeLessThanOrEqual(laid.columns);
+        expect(b.row).toBeLessThanOrEqual(laid.rows);
+        expect(b.width).toBeGreaterThanOrEqual(44);
+        expect(b.height).toBeGreaterThanOrEqual(44);
+      }
+    }
+    // On a narrow portrait phone the cluster leaves the steering pad as much room as the two-column cluster did.
+    expect(steerWidth({ width: 320, height: 568 })).toBeGreaterThanOrEqual(75);
+    expect(steerWidth({ width: 360, height: 640 })).toBeGreaterThanOrEqual(115);
+    // A short landscape view still fits the whole stack inside the city view's minimum height.
+    expect(cluster(rules, { width: 640, height: 360 }, names).height).toBeLessThanOrEqual(260);
+  });
+
+  it("WRECK-T40: the mine disc lies above the sidewalk slab so a curbside mine is not hidden under it", async () => {
+    const { buildCityGeometry, MINE_DISC_Y } = await vi.importActual<typeof import("../../src/game/CityScene")>("../../src/game/CityScene");
+    const positions = buildCityGeometry(city).sidewalks!.getAttribute("position");
+    let top = 0;
+    for (let i = 0; i < positions.count; i += 1) top = Math.max(top, positions.getY(i));
+    expect(top).toBeGreaterThan(0);
+    expect(MINE_DISC_Y).toBeGreaterThan(top);
+    expect(MINE_DISC_Y).toBeLessThan(top + 0.2);
   });
 });

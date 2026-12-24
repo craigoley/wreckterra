@@ -47,14 +47,15 @@
 .steer-ring { position: absolute; left: 0; top: 0; width: 0; height: 0; opacity: 0; pointer-events: none; }
 .steer-ring::before { content: ""; position: absolute; width: 11rem; height: 11rem; margin: -5.5rem 0 0 -5.5rem; border-radius: 50%; border: 2px solid rgba(233, 236, 223, .45); background: rgba(16, 25, 20, .25); }
 .steer-knob { position: absolute; width: 4.5rem; height: 4.5rem; margin: -2.25rem 0 0 -2.25rem; border-radius: 50%; background: rgba(232, 139, 67, .75); border: 2px solid rgba(255, 255, 255, .6); }
-.weapons { position: relative; pointer-events: none; display: grid; grid-template-columns: 1fr 1fr 1fr; grid-template-rows: 1fr 1fr; gap: .6rem; padding: .6rem; justify-items: end; align-items: end; }
+.weapons { position: relative; pointer-events: none; display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr auto; gap: .4rem .6rem; padding: .6rem; justify-items: end; align-items: end; }
 .action { pointer-events: auto; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; text-align: center; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; border-radius: 50%; background: rgba(16, 25, 20, .62); color: #fff; padding: 0; }
 .action:active { background: rgba(43, 61, 49, .85); }
-.action-fire { grid-column: 3; grid-row: 2; width: 6.5rem; height: 6.5rem; border: 3px solid #e8b64a; font-size: 1.1rem; }
-.action-missile { grid-column: 2; grid-row: 2; width: 5rem; height: 5rem; border: 3px solid #e8553f; }
-.action-special { grid-column: 3; grid-row: 1; width: 5rem; height: 5rem; border: 3px solid #7fd4ff; }
-.action-brake { grid-column: 2; grid-row: 1; width: 5rem; height: 5rem; border: 3px solid #e9ecdf; }
-.action-mine { grid-column: 1; grid-row: 2; width: 4.5rem; height: 4.5rem; min-width: 44px; min-height: 44px; border: 3px solid #b9e86a; font-size: .85rem; }
+.action-fire { grid-column: 2; grid-row: 2; width: 6.5rem; height: 6.5rem; border: 3px solid #e8b64a; font-size: 1.1rem; }
+.action-missile { grid-column: 1; grid-row: 2; width: 5rem; height: 5rem; border: 3px solid #e8553f; }
+.action-special { grid-column: 2; grid-row: 1; width: 5rem; height: 5rem; border: 3px solid #7fd4ff; }
+.action-brake { grid-column: 1; grid-row: 1; width: 5rem; height: 5rem; border: 3px solid #e9ecdf; }
+/* The Mine button is a pill in its own row under the cluster, so the cluster stays two columns wide and the steering pad keeps its width. */
+.action-mine { grid-column: 1 / 3; grid-row: 3; width: 5rem; height: 2.75rem; min-width: 44px; min-height: 44px; border: 3px solid #b9e86a; border-radius: 1.4rem; font-size: .85rem; }
 .assist { position: absolute; top: .5rem; left: .5rem; pointer-events: auto; touch-action: manipulation; user-select: none; -webkit-user-select: none; min-height: 2.75rem; padding: .4rem .7rem; font-size: .75rem; font-weight: 700; background: rgba(16, 25, 20, .7); color: #fff; }
 .graphics-fallback { position: absolute; inset: 0; z-index: 4; display: grid; place-content: center; justify-items: center; gap: .75rem; padding: 1rem; text-align: center; background: rgba(8, 13, 10, .92); color: #e9ecdf; }
 .graphics-fallback p { margin: 0; max-width: 24rem; }
@@ -126,9 +127,14 @@
 @media (max-width: 600px) and (orientation: portrait) {
   .city-battle { aspect-ratio: auto; height: 64vh; height: 64dvh; max-height: none; }
   .action-fire { width: 5.25rem; height: 5.25rem; font-size: 1rem; }
-  .action-missile, .action-special, .action-brake, .action-mine { width: 4.25rem; height: 4.25rem; font-size: .8rem; }
+  .action-missile, .action-special, .action-brake { width: 4.25rem; height: 4.25rem; font-size: .8rem; }
   /* The buttons take the width they need, so none is pushed off a narrow screen; steering gets the rest. */
   .touch-layer { grid-template-columns: minmax(0, 1fr) auto; }
+}
+/* A short landscape view has no room for the full stack of buttons. */
+@media (max-height: 480px) and (orientation: landscape) {
+  .action-fire { width: 5.25rem; height: 5.25rem; font-size: 1rem; }
+  .action-missile, .action-special, .action-brake { width: 4.25rem; height: 4.25rem; font-size: .8rem; }
 }
 @media (pointer: coarse) { .drive-hint { display: none; } }
 

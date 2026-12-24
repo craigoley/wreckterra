@@ -143,6 +143,8 @@ function pointInRing(p: Vec2, ring: readonly Vec2[]): boolean {
 
 const ROAD_Y = 0.02;
 const CURB_M = 0.16;
+/** A mine lies this far above the road: clear of the top of a sidewalk slab, so a curbside mine is never hidden under one. */
+export const MINE_DISC_Y = CURB_M + 0.05;
 
 function addRoad(road: Road, builder: MeshBuilder): void {
   let along = 0;
@@ -499,7 +501,7 @@ function Mines({ live, fleet, colors }: { live: MutableRefObject<CombatSnapshot>
       const mine = laid[i];
       slot.visible = mine !== undefined;
       if (!mine) continue;
-      slot.position.set(mine.x, 0.12, mine.z);
+      slot.position.set(mine.x, MINE_DISC_Y, mine.z);
       const material = slot.material as MeshBasicMaterial;
       const kind = fleet.find((f) => f.id === mine.ownerId)?.kind ?? "";
       material.color.set(colors[kind] ?? "#cccccc");
