@@ -4,7 +4,7 @@ import { CONTRACT_VERSION, type InputCommand } from "../sim/contracts";
  * What the player wants the car to do right now, whatever device said so. Keyboard, gamepad and
  * touch all reduce to this one shape; the simulation reads it and never a device.
  *
- * `missile` and `special` are one-shot latches: they are set on the rising edge of the button and
+ * `missile`, `special` and `mine` are one-shot latches: they are set on the rising edge of the button and
  * stay set until the simulation acts on them (see `Controls.consume`), so a held button, or
  * several simulation sub-steps in one frame, spend a single shot.
  */
@@ -20,11 +20,13 @@ export interface InputIntent {
   missile: boolean;
   /** One-shot latch. */
   special: boolean;
+  /** One-shot latch. */
+  mine: boolean;
   handbrake: boolean;
 }
 
 export const IDLE_INTENT: Readonly<InputIntent> = Object.freeze({
-  steer: 0, throttle: 0, brake: false, fire: false, missile: false, special: false, handbrake: false,
+  steer: 0, throttle: 0, brake: false, fire: false, missile: false, special: false, mine: false, handbrake: false,
 });
 
 export function clampUnit(value: number): number {
@@ -43,5 +45,6 @@ export function toCommand(intent: InputIntent, tick: number, playerId: string): 
     fire: intent.fire,
     missile: intent.missile,
     special: intent.special,
+    mine: intent.mine,
   };
 }

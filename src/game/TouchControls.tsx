@@ -133,6 +133,8 @@ export function TouchControls({ controls }: { controls: DrivingControls }) {
       <div className="weapons" role="group" aria-label="Weapon controls">
         <HoldButton controls={controls} name="brake" label="Brake" press={(id) => controls.brake(true, id)} lift={(id) => controls.brake(false, id)} />
         {weapon("special", "Special")}
+        {/* Mine: a HoldButton with class `action action-mine`, placed in the weapon cluster by styles.css. */}
+        {weapon("mine", "Mine")}
         {weapon("missile", "Missile")}
         {weapon("fire", "Fire")}
       </div>

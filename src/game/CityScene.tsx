@@ -2,7 +2,7 @@ import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject, type RefObject } from "react";
 import { BufferGeometry, Color, DirectionalLight, Float32BufferAttribute, Group, InstancedMesh, Mesh, Object3D, ShapeUtils, Vector2 } from "three";
 import type { Building, CityData, Road, Vec2 } from "../maps/city-compiler";
-import { CITY_PAD_RADIUS } from "../sim/combat";
+import { CITY_PAD_RADIUS, MAX_BOTS, MINE_MAX_LIVE } from "../sim/combat";
 import type { CombatAuthority, CombatSnapshot } from "../sim/contracts";
 import type { EventBus } from "../sim/world";
 import { CombatEffects } from "./CombatEffects";
@@ -486,6 +486,41 @@ function Missiles({ live }: { live: MutableRefObject<CombatSnapshot> }) {
   );
 }
 
+const MINE_SLOTS = (MAX_BOTS + 1) * MINE_MAX_LIVE;
+const MINE_RADIUS = 0.9;
+
+/**
+ * Mines on the street: a flat disc per slot at road height, in the owner's fleet colour. An unarmed
+ * mine blinks and an armed one glows steadily; unused slots are hidden.
+ */
+function Mines({ live, colors, fleet }: { live: MutableRefObject<CombatSnapshot>; colors: Record<string, string>; fleet: FleetEntry[] }) {
+  const slots = useRef<(Mesh | null)[]>([]);
+  useFrame(({ clock }) => {
+    const laid = live.current.mines ?? [];
+    for (let i = 0; i < MINE_SLOTS; i += 1) {
+      const slot = slots.current[i];
+      if (!slot) continue;
+      const mine = laid[i];
+      slot.visible = mine !== undefined;
+      if (!mine) continue;
+      slot.position.set(mine.x, 0.14, mine.z);
+      const material = slot.material as unknown as { color: Color; opacity: number };
+      const kind = fleet.find((f) => f.id === mine.ownerId)?.kind;
+      material.color.set((kind && colors[kind]) || "#cccccc");
+      material.opacity = mine.armed ? 1 : Math.sin(clock.elapsedTime * 14) > 0 ? 0.9 : 0.25;
+    }
+  });
+  return (
+    <>
+      {Array.from({ length: MINE_SLOTS }, (_, i) => (
+        <mesh key={i} ref={(m) => { slots.current[i] = m; }} rotation-x={-Math.PI / 2} visible={false}>
+          <circleGeometry args={[MINE_RADIUS, 20]} /><meshBasicMaterial color="#cccccc" transparent opacity={1} depthWrite={false} />
+        </mesh>
+      ))}
+    </>
+  );
+}
+
 /** Pickup pads: a glowing ring on the road and a spinning icon, dimmed while the pad recharges. */
 function Pickups({ match, live }: { match: CombatAuthority; live: MutableRefObject<CombatSnapshot> }) {
   const pads = match.layout.pads;
@@ -663,6 +698,7 @@ export function CityScene({ city, match, shift, bus, colors, maxSpeed }: CitySce
             {fleet.map((entry) => <Fighter key={entry.id} live={live} entry={entry} color={colors[entry.kind] ?? "#cccccc"} />)}
             <Pickups match={match} live={live} />
             <Missiles live={live} />
+            <Mines live={live} colors={colors} fleet={fleet} />
             <LockReticle live={live} />
             <ChaseCamera car={pose} maxSpeed={maxSpeed} rebase={rebase} />
             <CombatEffects live={live} bus={bus} />

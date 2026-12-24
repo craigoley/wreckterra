@@ -109,6 +109,11 @@ const SpecialStat = memo(function SpecialStat({ special, cooldown }: { special: 
   return <span>{SPECIAL_NAMES[special]}: {cooldown === 0 ? "ready" : `${Math.ceil(cooldown / TICK_RATE)}s`}</span>;
 });
 
+/** The mine's readiness: "ready" until a mine is laid, then the seconds until the next one. Shared by the match and the World Drive. */
+const MineStat = memo(function MineStat({ cooldown }: { cooldown: number }) {
+  return <span>{`Mine: ${cooldown > 0 ? `${Math.ceil(cooldown / TICK_RATE)}s` : "ready"}`}</span>;
+});
+
 const SpeedStat = memo(function SpeedStat({ speed }: { speed: number }) {
   return <span>{Math.round(Math.abs(speed) * 3.6)} km/h</span>;
 });
@@ -128,6 +133,7 @@ export function DriveHud({ snapshot }: { snapshot: CombatSnapshot }) {
         <MissilesStat missiles={player.missiles} maxMissiles={player.maxMissiles} />
         <LockStat locked={!!player.lockId} />
         <SpecialStat special={player.special} cooldown={player.specialCooldown} />
+        <MineStat cooldown={player.mineCooldown ?? 0} />
         <SpeedStat speed={player.speed} />
         <Radar snapshot={snapshot} />
       </div>
@@ -163,6 +169,7 @@ export function Hud({ snapshot, onRestart, muted, onToggleSound, training }: {
         <MissilesStat missiles={player.missiles} maxMissiles={player.maxMissiles} />
         <LockStat locked={!!player.lockId} />
         <SpecialStat special={player.special} cooldown={player.specialCooldown} />
+        <MineStat cooldown={player.mineCooldown ?? 0} />
         <span>Bots left {match.botsAlive}/{bots}</span>
         <SpeedStat speed={player.speed} />
         <Radar snapshot={snapshot} />

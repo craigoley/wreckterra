@@ -24,6 +24,8 @@ export interface InputCommand {
   fire?: boolean;
   missile?: boolean;
   special?: boolean;
+  /** Lay a mine behind the car. Absent means not pressed. */
+  mine?: boolean;
 }
 
 export type InputRejection = "bad-shape" | "bad-version" | "out-of-range" | "unknown-player";
@@ -52,7 +54,7 @@ export interface ArenaLayout {
 }
 
 export type VehicleKind = "switchback" | "rivet" | "voltage";
-export type WeaponKind = "gun" | "missile" | "special";
+export type WeaponKind = "gun" | "missile" | "special" | "mine";
 export type SpecialKind = "repair" | "shockwave" | "afterburner";
 export type PickupKind = "health" | "ammo";
 export type MatchStatus = "running" | "won" | "lost";
@@ -113,6 +115,8 @@ export interface CombatVehicleState extends VehicleState {
   airborne: number;
   /** Ticks of afterburner left. */
   boost: number;
+  /** Ticks until the next mine can be laid. Omitted until the car lays its first mine. */
+  mineCooldown?: number;
 }
 
 export interface MissileState {
@@ -122,6 +126,15 @@ export interface MissileState {
   z: number;
   heading: number;
   targetId: string | null;
+}
+
+/** A mine on the street: it arms a short while after it is laid and then goes off under any car but its owner's. */
+export interface MineState {
+  id: number;
+  ownerId: string;
+  x: number;
+  z: number;
+  armed: boolean;
 }
 
 export interface PickupState extends PickupPad {
@@ -165,6 +178,8 @@ export interface LocalAuthority {
 export interface CombatSnapshot extends Snapshot {
   vehicles: readonly CombatVehicleState[];
   missiles: readonly MissileState[];
+  /** Mines on the street. Omitted (no key at all) while there are none, so a match with no mine serializes as before. */
+  mines?: readonly MineState[];
   pickups: readonly PickupState[];
   match: MatchState;
 }

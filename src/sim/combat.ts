@@ -15,6 +15,7 @@ import {
   type InputResult,
   type MatchReason,
   type MatchStatus,
+  type MineState,
   type MissileState,
   type PickupKind,
   type PickupPad,
@@ -46,6 +47,14 @@ export const HEALTH_PICKUP = 40;
 export const AMMO_PICKUP = 3;
 export const PICKUP_RESPAWN_TICKS = 15 * TICK_RATE;
 export const SPECIAL_COOLDOWN_TICKS = 20 * TICK_RATE;
+export const MINE_COOLDOWN_TICKS = 240;
+export const MINE_ARM_TICKS = 30;
+export const MINE_LIFETIME_TICKS = 1200;
+export const MINE_MAX_LIVE = 3;
+export const MINE_TRIGGER_RADIUS = 2.5;
+export const MINE_DROP_BACK = 3;
+export const MINE_DAMAGE = 35;
+export const MINE_SLOW = 0.35;
 
 const VEHICLE_RADIUS = 1.2;
 const HIT_RADIUS = 1.35;
@@ -106,6 +115,16 @@ export interface CityMatchAuthority extends CombatAuthority {
 interface Rocket extends MissileState {
   age: number;
 }
+
+interface Mine extends MineState {
+  /** The tick it arms on, MINE_ARM_TICKS after it was laid. */
+  armsAt: number;
+  /** The tick it is removed on, MINE_LIFETIME_TICKS after it was laid. */
+  expiresAt: number;
+}
+
+/** What a car is asked to do this tick. Only the player's input carries `mine`: bots never lay one in this slice. */
+type CarCommand = BotCommand & { mine?: boolean };
 
 interface Car extends CombatVehicleState {
   /** Velocity in the city model, where a car slides; unused in the flat arena. */
@@ -280,7 +299,7 @@ function validate(raw: unknown): { ok: true; input: InputCommand } | { ok: false
   const c = raw as Record<string, unknown>;
   if (c.v !== CONTRACT_VERSION) return { ok: false, reason: c.v === undefined ? "bad-shape" : "bad-version" };
   if (typeof c.playerId !== "string" || typeof c.brake !== "boolean" || typeof c.tick !== "number") return { ok: false, reason: "bad-shape" };
-  if (![c.fire, c.missile, c.special].every(isOptionalBoolean)) return { ok: false, reason: "bad-shape" };
+  if (![c.fire, c.missile, c.special, c.mine].every(isOptionalBoolean)) return { ok: false, reason: "bad-shape" };
   if (c.playerId !== PLAYER_ID) return { ok: false, reason: "unknown-player" };
   if (!isFiniteIn(c.steer, -1, 1) || !isFiniteIn(c.throttle, -1, 1) || !Number.isInteger(c.tick) || c.tick < 0) return { ok: false, reason: "out-of-range" };
   return {
@@ -295,6 +314,7 @@ function validate(raw: unknown): { ok: true; input: InputCommand } | { ok: false
       fire: c.fire === true,
       missile: c.missile === true,
       special: c.special === true,
+      mine: c.mine === true,
     },
   };
 }
@@ -340,6 +360,8 @@ function createMatch(place: Place, options: CombatOptions, freeDrive: CombatOpti
   let pickups: PickupState[] = [];
   let missiles: Rocket[] = [];
   let nextMissileId = 1;
+  let mines: Mine[] = [];
+  let nextMineId = 1;
   let input: InputCommand;
   let tick = 0;
   let accumulator = 0;
@@ -375,8 +397,10 @@ function createMatch(place: Place, options: CombatOptions, freeDrive: CombatOpti
     endedTick = null;
     nextMissileId = 1;
     missiles = [];
+    nextMineId = 1;
+    mines = [];
     events = [];
-    input = { v: CONTRACT_VERSION, tick: 0, playerId: PLAYER_ID, steer: 0, throttle: 0, brake: false, fire: false, missile: false, special: false };
+    input = { v: CONTRACT_VERSION, tick: 0, playerId: PLAYER_ID, steer: 0, throttle: 0, brake: false, fire: false, missile: false, special: false, mine: false };
     // The seed decides which spawn each bot takes and which vehicle it drives.
     const start = freeDrive?.start;
     const starts = place.spawns(rng, botCount);
@@ -443,15 +467,15 @@ function createMatch(place: Place, options: CombatOptions, freeDrive: CombatOpti
     }
   }
 
-  function commandFor(car: Car, index: number): BotCommand {
+  function commandFor(car: Car, index: number): CarCommand {
     if (!car.bot) {
-      return { steer: input.steer, throttle: input.throttle, brake: input.brake, fire: input.fire === true, missile: input.missile === true, special: input.special === true };
+      return { steer: input.steer, throttle: input.throttle, brake: input.brake, fire: input.fire === true, missile: input.missile === true, special: input.special === true, mine: input.mine === true };
     }
     return brains[index]!.think({ self: car, vehicles: cars, pickups, layout, tick, nav: place.nav });
   }
 
   /** A city car slides: steering turns the nose, the velocity lags it, and buildings are solid. */
-  function driveCity(car: Car, command: BotCommand, ground: CityPlace): void {
+  function driveCity(car: Car, command: CarCommand, ground: CityPlace): void {
     const spec = VEHICLE_SPECS[car.kind];
     const boosting = car.boost > 0;
     const maxSpeed = spec.maxSpeed * CITY_SPEED_SCALE * (boosting ? 1.6 : 1);
@@ -516,7 +540,7 @@ function createMatch(place: Place, options: CombatOptions, freeDrive: CombatOpti
     car.offRoad = !ground.geometry.onRoad(car.x, car.z);
   }
 
-  function drive(car: Car, command: BotCommand): void {
+  function drive(car: Car, command: CarCommand): void {
     if (place.city) return driveCity(car, command, place.city);
     const spec = VEHICLE_SPECS[car.kind];
     const boosting = car.boost > 0;
@@ -676,6 +700,35 @@ function createMatch(place: Place, options: CombatOptions, freeDrive: CombatOpti
     }
   }
 
+  /** Lay a mine behind the car, or under it when the spot behind is inside cover or outside the play bounds. */
+  function layMine(car: Car): void {
+    car.mineCooldown = MINE_COOLDOWN_TICKS;
+    const bx = car.x - Math.sin(car.heading) * MINE_DROP_BACK;
+    const bz = car.z - Math.cos(car.heading) * MINE_DROP_BACK;
+    const blocked = place.solid(bx, bz);
+    mines.push({ id: nextMineId++, ownerId: car.playerId, x: blocked ? car.x : bx, z: blocked ? car.z : bz, armed: false, armsAt: tick + MINE_ARM_TICKS, expiresAt: tick + MINE_LIFETIME_TICKS });
+  }
+
+  function stepMines(): void {
+    const remaining: Mine[] = [];
+    for (const mine of mines) {
+      if (tick >= mine.expiresAt) continue;
+      mine.armed = tick >= mine.armsAt;
+      const victim = mine.armed
+        ? cars.find((c) => c.alive && c.airborne === 0 && c.playerId !== mine.ownerId && Math.hypot(c.x - mine.x, c.z - mine.z) <= MINE_TRIGGER_RADIUS)
+        : undefined;
+      if (victim) {
+        damage(victim, MINE_DAMAGE, mine.ownerId, "mine", mine.x, mine.z);
+        victim.speed *= MINE_SLOW;
+        victim.vx *= MINE_SLOW;
+        victim.vz *= MINE_SLOW;
+        continue;
+      }
+      remaining.push(mine);
+    }
+    mines = remaining;
+  }
+
   function explode(missile: Rocket, direct: Car | null): void {
     for (const other of cars) {
       if (!other.alive || other.playerId === missile.ownerId) continue;
@@ -746,6 +799,7 @@ function createMatch(place: Place, options: CombatOptions, freeDrive: CombatOpti
     reason = why;
     endedTick = tick;
     missiles = [];
+    mines = [];
     emit({ v: CONTRACT_VERSION, tick, kind: "match-ended", status: next, reason: why });
   }
 
@@ -777,16 +831,19 @@ function createMatch(place: Place, options: CombatOptions, freeDrive: CombatOpti
       if (car.gunCooldown > 0) car.gunCooldown -= 1;
       if (car.missileCooldown > 0) car.missileCooldown -= 1;
       if (car.specialCooldown > 0) car.specialCooldown -= 1;
+      if (car.mineCooldown) car.mineCooldown -= 1;
       if (command.fire && car.gunCooldown === 0) {
         car.gunCooldown = GUN_COOLDOWN_TICKS;
         fireGun(car);
       }
       if (command.missile && !car.prevMissile && car.missiles > 0 && car.missileCooldown === 0) launchMissile(car);
       if (command.special && !car.prevSpecial && car.specialCooldown === 0) useSpecial(car);
+      if (command.mine && !car.mineCooldown && mines.filter((m) => m.ownerId === car.playerId).length < MINE_MAX_LIVE) layMine(car);
       car.prevMissile = command.missile;
       car.prevSpecial = command.special;
     });
     stepMissiles();
+    stepMines();
     stepPickups();
     if (!freeDrive) checkEnd();
   }
@@ -825,8 +882,10 @@ function createMatch(place: Place, options: CombatOptions, freeDrive: CombatOpti
           kind: car.kind, bot: car.bot, health: car.health, maxHealth: car.maxHealth, alive: car.alive,
           missiles: car.missiles, maxMissiles: car.maxMissiles, special: car.special, specialCooldown: car.specialCooldown,
           lockId: car.lockId, lastHitTick: car.lastHitTick, wreckedTick: car.wreckedTick, airborne: car.airborne, boost: car.boost,
+          ...(car.mineCooldown === undefined ? {} : { mineCooldown: car.mineCooldown }),
         })),
         missiles: missiles.map((m) => ({ id: m.id, ownerId: m.ownerId, x: m.x, z: m.z, heading: m.heading, targetId: m.targetId })),
+        ...(mines.length === 0 ? {} : { mines: mines.map((m) => ({ id: m.id, ownerId: m.ownerId, x: m.x, z: m.z, armed: m.armed })) }),
         pickups: pickups.map((p) => ({ ...p })),
         match: { status, reason, endedTick, timeLimitTicks: freeDrive ? 0 : MATCH_TICKS, difficulty, botsAlive: cars.filter((c) => c.bot && c.alive).length },
       };
