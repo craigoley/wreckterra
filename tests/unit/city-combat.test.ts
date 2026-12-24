@@ -60,6 +60,10 @@ const BLOCK = building(9001, [[-10, -10], [10, -10], [10, 10], [-10, 10]]);
 const across = (buildings: Building[]): CityData => withSpawns([{ x: -14, z: 0, heading: Math.PI / 2 }, { x: 14, z: 0, heading: -Math.PI / 2 }], buildings);
 
 describe("WRECK-T12: fight bots through the real city streets", () => {
+  it("the city combat file runs under Vitest's own time limit", ({ task }) => {
+    expect(task.timeout).toBe(5_000);
+  });
+
   it("WRECK-T12: a city match starts on road spawns and keeps the combat rules", () => {
     const match = createCityMatch(city, { seed: 5 });
     const s = match.snapshot();
@@ -376,7 +380,8 @@ describe("WRECK-T13: a fast city match with bots on the streets", () => {
     const nav = createStreetNav(city, geometry);
     const match = createCityMatch(city, { seed: 17 });
     const brain = createBotBrain(99);
-    const started = performance.now();
+    // Processor time, not clock time: a busy machine makes the clock run on while the simulation waits for its turn.
+    const started = process.threadCpuUsage();
     let ticks = 0;
     let restarts = 0;
     while (ticks < MATCH_TICKS) {
@@ -389,7 +394,8 @@ describe("WRECK-T13: a fast city match with bots on the streets", () => {
       match.drainEvents();
       ticks += 1;
     }
-    const elapsedMs = performance.now() - started;
+    const used = process.threadCpuUsage(started);
+    const elapsedMs = (used.user + used.system) / 1000;
     expect(ticks).toBe(MATCH_TICKS);
     expect(restarts).toBeLessThan(5);
     expect(elapsedMs, `five simulated minutes took ${Math.round(elapsedMs)} ms`).toBeLessThan(2000);

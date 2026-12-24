@@ -51,6 +51,10 @@ const squareNodes: Array<[number, number, number]> = [
 const squareWay = (tags: Record<string, string>) => ({ type: "way", id: 30, nodes: [21, 22, 23, 24, 21], tags: { building: "yes", ...tags } });
 
 describe("WRECK-T11: real-city compiler and driving", () => {
+  it("the city compiler file runs under Vitest's own time limit", ({ task }) => {
+    expect(task.timeout).toBe(5_000);
+  });
+
   it("WRECK-T11: the city compiler is deterministic and yields buildings, roads and road spawns", () => {
     // The pinned snapshot is intact: its recorded hash matches its elements.
     expect(createHash("sha256").update(JSON.stringify(snapshot.elements)).digest("hex")).toBe(snapshot.wreckterra.sha256);
