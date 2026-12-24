@@ -21,6 +21,8 @@ export interface Controls {
   consume(): void;
   /** Release everything: a lost focus, a hidden page or a cancelled touch must never leave a control stuck. */
   clear(): void;
+  /** The player paused: release everything except the keys, which are still down and still report their own release. */
+  rest(): void;
   /** A keyboard key went down or up. Returns true when the key is a game control. */
   key(down: boolean, key: string): boolean;
   readonly touch: TouchInput;
@@ -118,6 +120,10 @@ export function createControls(env: ControlsEnv = {}): Controls {
 
   function clear(): void {
     keys.clear();
+    rest();
+  }
+
+  function rest(): void {
     for (const held of Object.values(touchButtons)) held.clear();
     padDown.missile = false;
     padDown.special = false;
@@ -222,6 +228,7 @@ export function createControls(env: ControlsEnv = {}): Controls {
       latch.mine = false;
     },
     clear,
+    rest,
     key,
     touch,
     attach() {

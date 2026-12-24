@@ -18,9 +18,10 @@ import type { DriveCityLoader } from "../ui/StartScreen";
 import type { FrameShift } from "./ChaseCamera";
 import type { DrivingControls } from "./input";
 import { RUNNING, type LifecycleState } from "./lifecycle";
-import { DriveHud } from "./Hud";
+import { DriveHud, PauseButton, PausePanel, SoundSwitch } from "./Hud";
+import { usePauseKeys } from "./pause";
 import { cuesFor } from "./sound";
-import { TouchControls } from "./TouchControls";
+import { minesOut, TouchControls } from "./TouchControls";
 import { bindMatchRuntime, CityBattle, type MatchRuntimeHandle, type Vehicle } from "./VehicleScene";
 
 const PREFETCH_M = 120;
@@ -50,12 +51,21 @@ interface HudFeed {
   listeners: Set<() => void>;
 }
 
-function LiveDriveHud({ feed }: { feed: HudFeed }) {
-  const snapshot = useSyncExternalStore(
+function useHudFeed(feed: HudFeed): CombatSnapshot | null {
+  return useSyncExternalStore(
     (listener) => { feed.listeners.add(listener); return () => { feed.listeners.delete(listener); }; },
     () => feed.snapshot,
   );
+}
+
+function LiveDriveHud({ feed }: { feed: HudFeed }) {
+  const snapshot = useHudFeed(feed);
   return snapshot && <DriveHud snapshot={snapshot} />;
+}
+
+function LiveTouchControls({ feed, controls }: { feed: HudFeed; controls: DrivingControls }) {
+  const snapshot = useHudFeed(feed);
+  return <TouchControls controls={controls} car={snapshot?.vehicles.find((car) => car.playerId === PLAYER_ID)} mines={minesOut(snapshot)} />;
 }
 
 function prefetchDirection(position: { x: number; z: number }, stepMetres: { x: number; z: number }) {
@@ -350,13 +360,15 @@ export default function WorldDrive(props: WorldDriveProps) {
     setWrecked(false);
   };
   const retry = edge?.retry;
+  const pause = () => { if (!wrecked) runtimeRef.current?.hold(); };
+  const resume = () => { runtimeRef.current?.resume(); };
+  usePauseKeys(() => (page.paused ? resume() : pause()));
 
   return <section className="drive world-drive" aria-label="World Drive">
     <div className="world-drive-actions">
-      <h2>World Drive</h2>
-      <button type="button" className="sound-switch" role="switch" aria-label="Sound" aria-checked={!muted} onClick={toggleSound}>
-        Sound <span aria-hidden="true">{muted ? "Off" : "On"}</span>
-      </button>
+      <h2 className="visually-hidden">World Drive</h2>
+      {!wrecked && !page.paused && <PauseButton onPause={pause} />}
+      <SoundSwitch muted={muted} onToggle={toggleSound} />
       <button type="button" onClick={onLeave}>Leave</button>
     </div>
     {failure && <p role="alert" className="drive-error">{failure}</p>}
@@ -364,12 +376,12 @@ export default function WorldDrive(props: WorldDriveProps) {
     <LiveDriveHud feed={hudFeed.current} />
     <div ref={stageRef} className="drive-stage world-drive-stage">
       {scene && <CityBattle city={scene.city} match={scene.match} shift={scene.shift} bus={bus} vehicle={vehicle} page={page} onRendererFailed={rendererFailed} onRetry={retryRenderer} />}
-      {scene && !wrecked && <TouchControls controls={controls} />}
+      {scene && !wrecked && <LiveTouchControls feed={hudFeed.current} controls={controls} />}
       {wrecked && !page.paused && <div className="world-drive-wrecked">
         <p role="status">Wrecked</p>
         <button type="button" onClick={driveOn}>Drive on</button>
       </div>}
-      {page.paused && page.graphics === "ok" && <button type="button" className="resume" onClick={() => runtimeRef.current?.resume()}>Paused — tap to resume</button>}
+      {page.paused && page.graphics === "ok" && <PausePanel onResume={resume} />}
     </div>
     {!wrecked && <div className="world-drive-edge">
       <p role="status">{edge?.message}</p>

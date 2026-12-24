@@ -1,7 +1,8 @@
 import { memo } from "react";
 import type { CombatSnapshot, CombatVehicleState, SpecialKind } from "../sim/contracts";
-import { PLAYER_ID } from "../sim/combat";
+import { MINE_MAX_LIVE, PLAYER_ID } from "../sim/combat";
 import { TICK_RATE } from "../sim/contracts";
+import { minesOut } from "./TouchControls";
 import { TRAINING_STEPS, type TrainingDone } from "./training";
 
 const SPECIAL_NAMES: Record<SpecialKind, string> = { repair: "Repair kit", shockwave: "Shockwave", afterburner: "Afterburner" };
@@ -42,7 +43,7 @@ function radarMarks(snapshot: CombatSnapshot): RadarMark[] | null {
 /** Draws the marks; skipped while every mark is exactly where it was, so a steady drive does not redraw the radar. */
 const RadarView = memo(function RadarView({ marks }: { marks: RadarMark[] }) {
   return (
-    <svg className="radar" viewBox="-50 -50 100 100" role="img" aria-label="Radar" style={{ width: 84, height: 84, flex: "none" }}>
+    <svg className="radar" viewBox="-50 -50 100 100" role="img" aria-label="Radar">
       <circle r="49" fill="#0d1510" stroke="#324534" strokeWidth="1.5" />
       <circle r="24" fill="none" stroke="#243428" strokeWidth="0.8" />
       {marks.filter((m) => m.pickup).map((m) => (
@@ -78,10 +79,22 @@ function TrainingChecklist({ done }: { done: TrainingDone }) {
   </section>;
 }
 
-function SoundSwitch({ muted, onToggle }: { muted: boolean; onToggle: () => void }) {
+export function SoundSwitch({ muted, onToggle }: { muted: boolean; onToggle: () => void }) {
   return <button type="button" role="switch" aria-label="Sound" aria-checked={!muted} className="sound-switch" onClick={onToggle}>
     Sound <span aria-hidden="true">{muted ? "Off" : "On"}</span>
   </button>;
+}
+
+export function PauseButton({ onPause }: { onPause: () => void }) {
+  return <button type="button" className="pause" aria-label="Pause" onClick={onPause}><span className="pause-bars" aria-hidden="true" /></button>;
+}
+
+/** What covers the arena while the match is held: carry on, or leave it. */
+export function PausePanel({ onResume, onLeave, leaveLabel }: { onResume: () => void; onLeave?: () => void; leaveLabel?: string }) {
+  return <div className="paused">
+    <button type="button" className="resume" autoFocus onClick={onResume}>Paused — tap to resume</button>
+    {onLeave && <button type="button" className="paused-leave" onClick={onLeave}>{leaveLabel}</button>}
+  </div>;
 }
 
 /** The health label, the meter and the value, shared by the match and the World Drive. */
@@ -109,9 +122,9 @@ const SpecialStat = memo(function SpecialStat({ special, cooldown }: { special: 
   return <span>{SPECIAL_NAMES[special]}: {cooldown === 0 ? "ready" : `${Math.ceil(cooldown / TICK_RATE)}s`}</span>;
 });
 
-/** "Mine: ready" until the car lays one, then the whole seconds until the next is ready. */
-const MineStat = memo(function MineStat({ cooldown }: { cooldown: number | undefined }) {
-  return <span>Mine: {!cooldown ? "ready" : `${Math.ceil(cooldown / TICK_RATE)}s`}</span>;
+/** "Mine: ready" until the car lays one, then the whole seconds until the next is ready, or that every mine is out. */
+const MineStat = memo(function MineStat({ cooldown, mines }: { cooldown: number | undefined; mines: number }) {
+  return <span>Mine: {!cooldown ? (mines >= MINE_MAX_LIVE ? `${mines} out` : "ready") : `${Math.ceil(cooldown / TICK_RATE)}s`}</span>;
 });
 
 const SpeedStat = memo(function SpeedStat({ speed }: { speed: number }) {
@@ -120,35 +133,49 @@ const SpeedStat = memo(function SpeedStat({ speed }: { speed: number }) {
 
 const isCritical = (player: CombatVehicleState) => player.health / player.maxHealth < 0.3 && player.alive;
 
+/** The car's own state, in the top left corner: health over the weapons. */
+function CarPanel({ player, mines }: { player: CombatVehicleState; mines: number }) {
+  return <div className="hud-car">
+    <HealthBlock health={player.health} maxHealth={player.maxHealth} />
+    <div className="hud-stats">
+      <MissilesStat missiles={player.missiles} maxMissiles={player.maxMissiles} />
+      <LockStat locked={!!player.lockId} />
+      <SpecialStat special={player.special} cooldown={player.specialCooldown} />
+      <MineStat cooldown={player.mineCooldown} mines={mines} />
+    </div>
+  </div>;
+}
+
+/** Where the others are and how fast the car goes, in the top right corner. */
+function ScanPanel({ snapshot, player }: { snapshot: CombatSnapshot; player: CombatVehicleState }) {
+  return <div className="hud-scan">
+    <Radar snapshot={snapshot} />
+    <div className="hud-stats"><SpeedStat speed={player.speed} /></div>
+  </div>;
+}
+
 /** The car's health, missiles, lock, special, speed and radar for a World Drive: no clock, Restart, sound switch, bot count or banner. */
 export function DriveHud({ snapshot }: { snapshot: CombatSnapshot }) {
   const player = snapshot.vehicles.find((v) => v.playerId === PLAYER_ID);
   if (!player) return null;
   return (
     <div className={`hud${isCritical(player) ? " hud-critical" : ""}`}>
-      <div className="hud-row">
-        <HealthBlock health={player.health} maxHealth={player.maxHealth} />
-      </div>
-      <div className="hud-row hud-stats">
-        <MissilesStat missiles={player.missiles} maxMissiles={player.maxMissiles} />
-        <LockStat locked={!!player.lockId} />
-        <SpecialStat special={player.special} cooldown={player.specialCooldown} />
-        <MineStat cooldown={player.mineCooldown} />
-        <SpeedStat speed={player.speed} />
-        <Radar snapshot={snapshot} />
-      </div>
+      <CarPanel player={player} mines={minesOut(snapshot)} />
+      <ScanPanel snapshot={snapshot} player={player} />
     </div>
   );
 }
 
-/** Always-visible health, ammo, special, lock and match state, with a one-tap restart. */
-export function Hud({ snapshot, onRestart, muted, onToggleSound, training }: {
+/** Health, ammo, special, lock and match state, laid over the edges of the arena, with the pause, sound and restart buttons. */
+export function Hud({ snapshot, onRestart, muted, onToggleSound, onPause, training }: {
   snapshot: CombatSnapshot;
   /** The finished training steps; given only in a training run, which shows the checklist. */
   training?: TrainingDone;
   onRestart: () => void;
   muted: boolean;
   onToggleSound: () => void;
+  /** Absent while there is nothing to pause: the match is held or over. */
+  onPause?: () => void;
 }) {
   const player = snapshot.vehicles.find((v) => v.playerId === PLAYER_ID);
   if (!player) return null;
@@ -157,23 +184,17 @@ export function Hud({ snapshot, onRestart, muted, onToggleSound, training }: {
   const bots = snapshot.vehicles.filter((v) => v.bot).length;
   return (
     <div className={`hud${isCritical(player) ? " hud-critical" : ""}`}>
-      <div className="hud-row">
-        <HealthBlock health={player.health} maxHealth={player.maxHealth} />
+      <CarPanel player={player} mines={minesOut(snapshot)} />
+      <div className="hud-match">
         <div className="hud-clock" aria-label="Time left">{clock((match.timeLimitTicks - elapsed) / TICK_RATE)}</div>
-        <div className="hud-actions">
-          <SoundSwitch muted={muted} onToggle={onToggleSound} />
-          <button type="button" className="restart" onClick={onRestart}>Restart</button>
-        </div>
+        <div className="hud-stats"><span>Bots left {match.botsAlive}/{bots}</span></div>
       </div>
-      <div className="hud-row hud-stats">
-        <MissilesStat missiles={player.missiles} maxMissiles={player.maxMissiles} />
-        <LockStat locked={!!player.lockId} />
-        <SpecialStat special={player.special} cooldown={player.specialCooldown} />
-        <MineStat cooldown={player.mineCooldown} />
-        <span>Bots left {match.botsAlive}/{bots}</span>
-        <SpeedStat speed={player.speed} />
-        <Radar snapshot={snapshot} />
+      <div className="hud-actions">
+        {onPause && <PauseButton onPause={onPause} />}
+        <SoundSwitch muted={muted} onToggle={onToggleSound} />
+        <button type="button" className="restart" onClick={onRestart}>Restart</button>
       </div>
+      <ScanPanel snapshot={snapshot} player={player} />
       {training && <TrainingChecklist done={training} />}
       {match.status !== "running" && (
         <p className={`banner banner-${match.status}`} role="status">

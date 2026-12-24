@@ -641,7 +641,7 @@ function QualityGovernor({ level, onLevel }: { level: number; onLevel: (level: n
 function Attribution({ source }: { source: CityData["source"] }) {
   const real = source.kind === "openstreetmap";
   return (
-    <p className="osm-attribution" style={{ position: "absolute", right: 6, bottom: 4, margin: 0, padding: "2px 8px", fontSize: 11, color: "#fff", background: "rgba(0,0,0,0.55)", borderRadius: 4 }}>
+    <p className="osm-attribution">
       {real ? "Map data " : "Stand-in street layout; real map data will be "}
       © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap</a> contributors
       {" "}(<a href="https://opendatacommons.org/licenses/odbl/" target="_blank" rel="noreferrer">ODbL</a>)
