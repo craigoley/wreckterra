@@ -75,7 +75,7 @@ it("WRECK-T44: a slow touch, a contact that stays and a wrecked car give no new 
   const touchingTicks = { slow: 0, stays: 0 };
   let wrecks = 0;
   let bumps = 0;
-  for (const [seed, training] of [[3, true], [4, false], [5, false], [6, true]] as const) {
+  for (const [seed, training] of [[3, true], [4, false], [5, false], [6, true], [7, false]] as const) {
     const match = createCityMatch(street(), { seed, training, difficulty: "hard" });
     const parted = new Map<string, number>();
     const last = new Map<string, number>();

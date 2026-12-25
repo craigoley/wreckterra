@@ -66,8 +66,7 @@ it("WRECK-T26: a match without free drive replays exactly as before", () => {
   // only) and car-to-car impacts (WRECK-T44).
   // WRECK-T51 re-pinned this on purpose: the Minelayer joined the level matches and changed their part of
   // the trace; training has no Minelayer, so training's part is unchanged.
-  // TODO(WRECK-T51): this value is main's pre-Minelayer pin; re-pin from the run output (no shell this round).
-  expect(traceHash(baseline.slice(1))).toBe("263b797fecc252ec9dba96aea283265b33a83796a1f3a905354dcf0efba871f4");
+  expect(traceHash(baseline.slice(1))).toBe("f4fc43e191d5bd9075d5dc5a3da809bad0829cfc5e39f37cd227b21ae60bc0af");
   // Easy: pinned again on purpose when its bots began to take turns to shoot.
   // WRECK-T51 re-pinned this on purpose too: the Minelayer joined the Easy level match.
   // TODO(WRECK-T51): this value is main's pre-Minelayer pin; re-pin from the run output (no shell this round).
