@@ -38,5 +38,8 @@ it("WRECK-T66: a wreck by the Minelayer's mine and a wreck of the Minelayer name
   expect(followFight(NO_FIGHT, [hitBot, botWrecked], layer, PLAYER_ID).callout?.text).toBe("Minelayer wrecked");
 
   const gunner = scene("rivet", false);
-  expect(followFight(NO_FIGHT, [hitBot, botWrecked], gunner, PLAYER_ID).callout?.text).toBe("Rivet wrecked");
+  // WRECK-T68: bot-3 shares its body with two earlier gunners in this match, so it is the third "Dark Rivet" and carries its place number.
+  const botThree = gunner.vehicles.find((car) => car.playerId === "bot-3")!;
+  expect(carName(botThree, gunner.vehicles)).toBe("Dark Rivet 3");
+  expect(followFight(NO_FIGHT, [hitBot, botWrecked], gunner, PLAYER_ID).callout?.text).toBe("Dark Rivet 3 wrecked");
 });

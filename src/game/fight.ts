@@ -61,8 +61,55 @@ export const NO_FIGHT: FightLog = { shots: 0, shotsHit: 0, damage: 0, wrecks: 0,
 
 const CAR_NAMES: Record<VehicleKind, string> = { switchback: "Switchback", rivet: "Rivet", voltage: "Voltage" };
 
-/** What the screen calls a car: "The Rammer" or "The Minelayer" for those roles, else the name of its kind. */
-export function carName(car: { kind: VehicleKind; role?: "rammer" | "minelayer" }): string {
+/** How a car is painted: its own kind's colour, the rival purple, or either of those darkened for a twin. */
+export type CarShade = "plain" | "rival" | "dark" | "dark-rival";
+
+/**
+ * The name and paint shade of every car in a match, alive or wrecked, so a name never changes mid-match and no two cars share one.
+ * The Rammer and the Minelayer keep their own names and looks (in rival purple when they drive the player's kind, as ever). A gunner is named by its kind, "Rival " in front when it drives the
+ * player's kind. Going through the gunners by id, one whose name an earlier gunner has takes "Dark " in front and a darker shade
+ * (a third of the same name also gets its place number, so the names stay different).
+ */
+export function fleetLooks(
+  fleet: readonly { id: string; kind: VehicleKind; bot?: boolean; role?: "rammer" | "minelayer" }[],
+): Record<string, { name: string; shade: CarShade }> {
+  const mine = fleet.find((entry) => !entry.bot)?.kind;
+  const looks: Record<string, { name: string; shade: CarShade }> = {};
+  const gunners: { id: string; name: string; rival: boolean }[] = [];
+  for (const entry of fleet) {
+    if (!entry.bot) looks[entry.id] = { name: CAR_NAMES[entry.kind], shade: "plain" };
+    else if (entry.role) looks[entry.id] = { name: entry.role === "rammer" ? "The Rammer" : "The Minelayer", shade: entry.kind === mine ? "rival" : "plain" };
+    else {
+      const rival = entry.kind === mine;
+      gunners.push({ id: entry.id, name: `${rival ? "Rival " : ""}${CAR_NAMES[entry.kind]}`, rival });
+    }
+  }
+  gunners.sort((a, b) => a.id.localeCompare(b.id, "en", { numeric: true }));
+  const seen = new Map<string, number>();
+  for (const gunner of gunners) {
+    const before = seen.get(gunner.name) ?? 0;
+    seen.set(gunner.name, before + 1);
+    if (before === 0) looks[gunner.id] = { name: gunner.name, shade: gunner.rival ? "rival" : "plain" };
+    else looks[gunner.id] = { name: `Dark ${gunner.name}${before > 1 ? ` ${before + 1}` : ""}`, shade: gunner.rival ? "dark-rival" : "dark" };
+  }
+  return looks;
+}
+
+/** The match's cars as fleetLooks reads them: the snapshot's `playerId` is the id. */
+function looksAmong(among: readonly { playerId: string; kind: VehicleKind; bot: boolean; role?: "rammer" | "minelayer" }[]): Record<string, { name: string; shade: CarShade }> {
+  return fleetLooks(among.map((car) => ({ id: car.playerId, kind: car.kind, bot: car.bot, ...(car.role ? { role: car.role } : {}) })));
+}
+
+/**
+ * What the screen calls a car: "The Rammer" or "The Minelayer" for those roles, else the name of its kind. Given the match's cars
+ * (`among`, the snapshot's vehicles) it is the name fleetLooks gives that car, so no other car in the match shares it.
+ */
+export function carName(
+  car: { kind: VehicleKind; role?: "rammer" | "minelayer"; playerId?: string },
+  among?: readonly { playerId: string; kind: VehicleKind; bot: boolean; role?: "rammer" | "minelayer" }[],
+): string {
+  const own = among && car.playerId !== undefined ? looksAmong(among)[car.playerId]?.name : undefined;
+  if (own !== undefined) return own;
   if (car.role === "rammer") return "The Rammer";
   return car.role === "minelayer" ? "The Minelayer" : CAR_NAMES[car.kind];
 }
@@ -107,7 +154,7 @@ export function followFight(previous: FightLog, events: readonly SimEvent[], sna
     } else if (event.kind === "wrecked" && event.byId === playerId && event.playerId !== playerId) {
       const medal = medalFor(log, event.playerId, event.tick, player.health / player.maxHealth);
       const wrecked = snapshot.vehicles.find((car) => car.playerId === event.playerId);
-      const name = wrecked?.role === "rammer" ? "Rammer" : wrecked?.role === "minelayer" ? "Minelayer" : wrecked ? CAR_NAMES[wrecked.kind] : "Car";
+      const name = wrecked?.role === "rammer" ? "Rammer" : wrecked?.role === "minelayer" ? "Minelayer" : wrecked ? carName(wrecked, snapshot.vehicles) : "Car";
       log = {
         ...log,
         wrecks: log.wrecks + 1,
@@ -128,7 +175,7 @@ export function wreckLine(log: FightLog, snapshot: CombatSnapshot, playerId: str
   if (!by) return null;
   if (by.id === playerId) return by.weapon === "mine" ? "Your own mine wrecked you." : "You wrecked your own car.";
   const car = snapshot.vehicles.find((other) => other.playerId === by.id);
-  const name = car ? carName(car) : "Another car";
+  const name = car ? carName(car, snapshot.vehicles) : "Another car";
   const what: Record<WeaponKind, string> = {
     gun: `${name}'s guns wrecked you.`,
     missile: `${name}'s missile wrecked you.`,
@@ -153,7 +200,7 @@ export function hitByLine(log: FightLog, snapshot: CombatSnapshot, playerId: str
   if (age < 0 || age >= FIGHT.hitByTicks) return null;
   const car = snapshot.vehicles.find((other) => other.playerId === by.fromId);
   if (!car) return null;
-  const name = carName(car);
+  const name = carName(car, snapshot.vehicles);
   const damage = Math.round(by.damage);
   const what: Record<WeaponKind, string> = {
     gun: `${name}'s guns`,
@@ -180,7 +227,7 @@ export function targetLine(log: FightLog, snapshot: CombatSnapshot, playerId: st
   const car = id === null ? undefined : snapshot.vehicles.find((other) => other.playerId === id);
   if (!car?.alive || car.playerId === playerId) return null;
   const fresh = last?.id === car.playerId && age >= 0 && age < FIGHT.damageTicks;
-  return { id: car.playerId, name: carName(car), health: Math.max(0, Math.ceil(car.health)), maxHealth: car.maxHealth, damage: fresh ? Math.round(last.damage) : null };
+  return { id: car.playerId, name: carName(car, snapshot.vehicles), health: Math.max(0, Math.ceil(car.health)), maxHealth: car.maxHealth, damage: fresh ? Math.round(last.damage) : null };
 }
 
 /** The call on the screen now. It plays out in full, also when the wreck that earned it ended the match. */

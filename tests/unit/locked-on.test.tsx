@@ -56,7 +56,8 @@ it("WRECK-T61: the finder returns only bots with missiles that are locked onto t
     idle: { kind: "rivet" },
   });
   expect(lockedOnPlayer(snapshot, PLAYER_ID).map((locker) => locker.id)).toEqual(["near", "far"]);
-  expect(lockedOnPlayer(snapshot, PLAYER_ID).map((locker) => locker.name)).toEqual(["Rivet", "Voltage"]);
+  // WRECK-T68: `near` is the third rivet gunner by id (empty, idle, near), so it is "Dark Rivet 3" and no other car shares its name.
+  expect(lockedOnPlayer(snapshot, PLAYER_ID).map((locker) => locker.name)).toEqual(["Dark Rivet 3", "Voltage"]);
   expect(lockedOnPlayer(snapshot, PLAYER_ID)[1]).toMatchObject({ angle: 0, metres: 80 });
   expect(lockedOnPlayer(scene({ side: { ...rivet, x: -30, z: 0 } }), PLAYER_ID)[0]!.angle).toBe(90);
 
