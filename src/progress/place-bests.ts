@@ -35,6 +35,18 @@ function asWin(value: unknown): PlaceWin | null {
   return { place, vehicle: vehicle as VehicleKind, difficulty, ticks };
 }
 
+/** A book from parsed JSON: anything that is not a book reads as empty, and entries that do not parse are dropped. */
+export function parsePlaceBook(value: unknown): PlaceBook {
+  const byMatch = (value as { byMatch?: unknown } | null)?.byMatch;
+  if (typeof byMatch !== "object" || byMatch === null || Array.isArray(byMatch)) return EMPTY_BOOK;
+  const kept: Record<string, PlaceWin> = {};
+  for (const [id, entry] of Object.entries(byMatch)) {
+    const win = asWin(entry);
+    if (win) kept[id] = win;
+  }
+  return { byMatch: kept };
+}
+
 /** The saved book, or an empty one when it is missing, garbled or unreadable. Entries that do not parse are dropped. */
 export function readPlaceBook(storage: Storage | null = browserStorage()): PlaceBook {
   let parsed: unknown;
@@ -46,14 +58,7 @@ export function readPlaceBook(storage: Storage | null = browserStorage()): Place
     // Unreadable storage or garbled JSON reads as an empty book.
     return EMPTY_BOOK;
   }
-  const byMatch = (parsed as { byMatch?: unknown } | null)?.byMatch;
-  if (typeof byMatch !== "object" || byMatch === null || Array.isArray(byMatch)) return EMPTY_BOOK;
-  const kept: Record<string, PlaceWin> = {};
-  for (const [id, entry] of Object.entries(byMatch)) {
-    const win = asWin(entry);
-    if (win) kept[id] = win;
-  }
-  return { byMatch: kept };
+  return parsePlaceBook(parsed);
 }
 
 const sameGroup = (a: PlaceWin, b: PlaceWin) => a.place === b.place && a.vehicle === b.vehicle && a.difficulty === b.difficulty;

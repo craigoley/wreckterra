@@ -29,6 +29,19 @@ function distinct(medals: readonly unknown[]): Medal[] {
   return MEDAL_ORDER.filter((medal) => medals.includes(medal));
 }
 
+/** A book from parsed JSON: anything that is not a book reads as empty. Unknown medal names are dropped, and so are matches left with none. */
+export function parseMedalBook(value: unknown): MedalBook {
+  const byMatch = (value as { byMatch?: unknown } | null)?.byMatch;
+  if (typeof byMatch !== "object" || byMatch === null || Array.isArray(byMatch)) return EMPTY_BOOK;
+  const kept: Record<string, readonly Medal[]> = {};
+  for (const [id, medals] of Object.entries(byMatch)) {
+    if (!Array.isArray(medals)) continue;
+    const known = distinct(medals.filter(isMedal));
+    if (known.length > 0) kept[id] = known;
+  }
+  return { byMatch: kept };
+}
+
 /** The saved book, or an empty one when it is missing, garbled or unreadable. Unknown medal names are dropped. */
 export function readMedalBook(storage: Storage | null = browserStorage()): MedalBook {
   let parsed: unknown;
@@ -40,15 +53,7 @@ export function readMedalBook(storage: Storage | null = browserStorage()): Medal
     // Unreadable storage or garbled JSON reads as an empty book.
     return EMPTY_BOOK;
   }
-  const byMatch = (parsed as { byMatch?: unknown } | null)?.byMatch;
-  if (typeof byMatch !== "object" || byMatch === null || Array.isArray(byMatch)) return EMPTY_BOOK;
-  const kept: Record<string, readonly Medal[]> = {};
-  for (const [id, medals] of Object.entries(byMatch)) {
-    if (!Array.isArray(medals)) continue;
-    const known = distinct(medals.filter(isMedal));
-    if (known.length > 0) kept[id] = known;
-  }
-  return { byMatch: kept };
+  return parseMedalBook(parsed);
 }
 
 /** A new book with the distinct medals of one match under its id. A match with no medal adds no entry. */
