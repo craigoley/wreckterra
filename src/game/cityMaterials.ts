@@ -326,9 +326,13 @@ export function createSkyGeometry(): SphereGeometry {
   return new SphereGeometry(700, 32, 16);
 }
 
+const DEFAULT_CLOUD = "255,246,232";
+/** Midtown's cloud fades to this slightly deeper tone at its transparent edge; kept exactly as before. */
+const DEFAULT_CLOUD_EDGE = "255,240,222";
+
 /** Late afternoon: deep blue overhead, warm haze at the horizon to match the fog, and banks of cloud. */
 function makeSkyTexture(look?: MaterialLook): Texture {
-  const { skyTop, skyMid, skyLow, haze, cloud } = look ?? { skyTop: SKY_TOP, skyMid: "#6fa6dc", skyLow: "#b4cbdc", haze: HAZE, cloud: "255,246,232" };
+  const { skyTop, skyMid, skyLow, haze, cloud } = look ?? { skyTop: SKY_TOP, skyMid: "#6fa6dc", skyLow: "#b4cbdc", haze: HAZE, cloud: DEFAULT_CLOUD };
   const [canvas, ctx] = makeCanvas(1024, 512);
   const rng = noise(404);
   const sky = ctx.createLinearGradient(0, 0, 0, 256);
@@ -352,7 +356,7 @@ function makeSkyTexture(look?: MaterialLook): Texture {
       for (const shift of [-1024, 0, 1024]) {
         const puff = ctx.createRadialGradient(px + shift, py, 0, px + shift, py, radius);
         puff.addColorStop(0, `rgba(${cloud},0.34)`);
-        puff.addColorStop(1, `rgba(${cloud},0)`);
+        puff.addColorStop(1, `rgba(${cloud === DEFAULT_CLOUD ? DEFAULT_CLOUD_EDGE : cloud},0)`);
         ctx.fillStyle = puff;
         ctx.fillRect(px + shift - radius, py - radius, radius * 2, radius * 2);
       }

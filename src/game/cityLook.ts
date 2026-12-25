@@ -60,7 +60,7 @@ const CHICAGO: CityLook = {
   hemiIntensity: 2.1,
   sunColor: "#f6f2e6",
   sunIntensity: 3.3,
-  sunOffset: [60, 95, -35],
+  sunOffset: [60, 95, 35],
   cloud: "246,249,255",
   litChance: 0.18,
   palettes: [

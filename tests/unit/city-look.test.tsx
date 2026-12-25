@@ -56,6 +56,11 @@ it("WRECK-T56: each World Tour city has its own look", () => {
     }
   }
   for (const look of looks) expect(look).not.toBe(DEFAULT_LOOK);
+  // x is east and z is south, so a south-east sun has both offsets positive.
+  const chicago = cityLook(LOOP);
+  expect(chicago.sunOffset[0]).toBeGreaterThan(0);
+  expect(chicago.sunOffset[2]).toBeGreaterThan(0);
+  expect(chicago.sunOffset[1]).toBeGreaterThan(80);
 });
 
 it("WRECK-T56: Midtown, Training and other places keep today's look", () => {
@@ -67,6 +72,8 @@ it("WRECK-T56: Midtown, Training and other places keep today's look", () => {
   expect([DEFAULT_LOOK.hemiSky, DEFAULT_LOOK.hemiGround, DEFAULT_LOOK.hemiIntensity]).toEqual(["#d2dcec", "#b5a48e", 2.2]);
   expect([DEFAULT_LOOK.sunColor, DEFAULT_LOOK.sunIntensity]).toEqual(["#ffe2b4", 3.1]);
   expect(DEFAULT_LOOK.palettes).toBe(FACADE_PALETTES);
+  expect(DEFAULT_LOOK.sunOffset).toEqual([45, 80, 30]);
+  expect(DEFAULT_LOOK.cloud).toBe("255,246,232");
 });
 
 it("WRECK-T56: every look keeps six palettes of valid colours", () => {
