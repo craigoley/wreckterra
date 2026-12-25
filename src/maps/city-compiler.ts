@@ -327,10 +327,12 @@ const GROUNDED_COVER = 0.12;
 /** A piece that starts this low reaches the ground as a player sees it. */
 const GROUNDED_M = 4;
 
-/** Below this share of a footprint on the ground, a building is an arch or stands on legs, and cars can go under it. */
-const OPEN_COVER = 0.8;
+/** Below this share of a footprint on the ground, a player sees a way through: an arch, legs, or a yard. */
+const OPEN_COVER = 0.95;
 /** More pieces than this on the ground are a colonnade or a palace drawn stone by stone, which stays solid as a whole. */
 const MAX_LEGS = 16;
+/** The low base drawn under such a building, so what stops a car can be seen. */
+const PLINTH_M = 1.2;
 
 interface MappedPart extends BuildingPart { id: number; host?: number }
 
@@ -388,14 +390,18 @@ export function attachParts(buildings: Building[], parts: readonly MappedPart[])
 }
 
 /**
- * Make only the legs of an arch solid, so a car can drive where the player sees a way through. The first leg keeps the
- * building and everything drawn; the others are solid and draw nothing of their own.
+ * Make only the pieces on the ground solid, so a car can drive where the player sees a way through, as under an arch.
+ * The first piece keeps the building and everything drawn; the others are solid and draw nothing of their own.
  */
 function openUp(b: Building, grounded: readonly MappedPart[], buildings: Building[]): void {
   const within = (a: Vec2[], ring: Vec2[]): boolean => a.every((p) => pointInRing(p, ring) || distanceToRing(p, ring) < 0.1);
   const legs = grounded.filter((leg, i) => !grounded.some((other, j) => j !== i && within(leg.ring, other.ring) && (j < i || !within(other.ring, leg.ring))));
   const [first, ...rest] = legs;
-  if (!first || legs.length > MAX_LEGS) return;
+  if (!first) return;
+  if (legs.length > MAX_LEGS) {
+    b.look!.parts!.push({ ring: b.footprint, from: 0, to: PLINTH_M, shape: "flat" });
+    return;
+  }
   b.footprint = first.ring;
   for (const leg of rest) buildings.push({ id: leg.id, footprint: leg.ring, height: b.height, heightSource: b.heightSource, look: { parts: [], whole: true } });
 }

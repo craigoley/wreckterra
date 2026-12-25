@@ -107,6 +107,8 @@ describe("what the map says about a building", () => {
     const roof = { id: 13, ring: box(-20, -10, 20, 10), tags: { "building:part": "yes", height: "50", min_height: "30" } };
     const palace = compileCity(snapshot([{ id: 10, ring: box(-20, -10, 20, 10), tags: { building: "yes", height: "50" } }, roof, ...stones]));
     expect(palace.buildings).toHaveLength(1);
+    // It still stops a car between the stones, so a low base there shows why.
+    expect(palace.buildings[0]!.look?.parts?.at(-1)).toMatchObject({ ring: palace.buildings[0]!.footprint, from: 0, to: 1.2 });
   });
 });
 
