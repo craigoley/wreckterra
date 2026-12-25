@@ -1,0 +1,81 @@
+- id: WRECK-T70
+  title: Paint the middle of Shibuya's two-way streets with Japan's single white centre line in place of the American double yellow, so a picture of a Shibuya street no longer looks like a street in the United States
+  repo: wreckterra
+  depends_on: []
+  priority: 1
+  type: implement
+  verify: auto
+  principles:
+    tdd: strict
+  budget_usd: 10
+  risk: high
+  band_meaning: span
+  origin: architect
+  files:
+    - src/game/cityLook.ts
+    - src/game/cityMaterials.ts
+    - tests/unit/road-paint.test.tsx
+  status: queued
+  attempts: 0
+  rationale: |
+    Research: the roadmap (https://github.com/craigoley/wreckterra/blob/HEAD/plan/roadmap.md) lists Decided goal 8, "Each city looks like itself": "Someone who sees a picture from two tour cities can tell which is which, by light, colour, streets and buildings ... The streets and the shapes of the buildings stay real, and a phone keeps its steady frame rate." This task is for Decided goal 8, the "streets" part. Wikipedia's "Road surface marking" (https://en.wikipedia.org/wiki/Road_surface_marking) says that in the United States the 1971 MUTCD "mandated yellow as the standard colour of all centre lines", and that in Japan white marks a centre line where passing is allowed, while yellow means no passing and "yellow stripes are always solid". Japan has no paired yellow centre line like the American one.
+    What the player notices: the chase camera looks down the street, so the centre line is in nearly every frame of a match. Today every city's two-way streets have the American double yellow line down the middle (makeRoadTexture in src/game/cityMaterials.ts draws two "#e0b43a" stripes). So a Shibuya match has Tokyo's buildings, dusk sky and neon awnings (WRECK-T56) over American road paint, and a picture of a Shibuya street looks like a street in a US city at sunset. After this task, Shibuya's two-way streets have one solid white centre line, the same white as their lane and edge lines. Midtown, The Loop, Downtown San Francisco, Training and every other place keep their double yellow line, pixel for pixel. One-way streets look as they do today everywhere.
+    Settled by lookup: is this already filed or decided? -> named as later work and not filed. WRECK-T56's note: "Left for later goal-8 tasks: street details of each city (such as road paint and signs) and building details beyond colour". No shard in plan/tasks.d changes road paint by city. The one open pull request, #237 ("real roofs, colours and landmarks at any location"), is about buildings, and its description does not mention road markings, street details or railways.
+    Settled by lookup: which goal comes first? -> goal 8, the earliest goal with work left that can be built without the owner. Goal 1 is reached (WRECK-T26, T28 to T37 merged). Goal 2: every plan/feel-checklist.md line has merged work (T44 bumps, T57 and T61 warnings, T62 to T64 ramps and landings), and github.com/craigoley/wreckterra/issues has no open issue or play report that names a missed line. Goal 3 is reached (T5, T20, T22, T30, T38, and T69 for the backup). Goal 4 comes last, and its online authority (reserved WRECK-T9) needs the owner, because a service is in "Not now" until the owner approves one. Goals 5, 6, 7 and 9 are reached (T39; T43 and T51; T57, T59, T61 and T65 to T68; T55, T58 and T60). Goal 8 has light and colour (T56) merged and buildings in open PR #237, but no street work. The roadmap has no Proposed goal.
+    Settled by lookup: does the painter know which city it paints? -> yes. CityScene calls `createCityMaterials(look)` once with `cityLook(city.origin)` (src/game/CityScene.tsx lines 946 and 947), and the road materials are drawn inside it by `road(lanes, oneway)`. So the look can carry the centre line, and src/game/CityScene.tsx does not change.
+    Settled by lookup: does it keep the phone's frame rate and the draw calls? -> yes. Each lane count and direction still has one road texture and one material, drawn once per scene. No texture, material, mesh or draw call is added.
+    Settled by lookup: does it touch the rules or a replay? -> no. Nothing in src/sim changes, so seeded matches replay exactly as before.
+    Settled by lookup: does it clash with open work? -> lightly. PR #237 also edits src/game/cityMaterials.ts, for building materials. This task edits only makeRoadTexture, the MaterialLook type and the `road` closure in createCityMaterials, and needs nothing from #237. Whichever merges second rebases and keeps both.
+    Settled by lookup: is it original? -> yes. It is a plain painted line drawn by this repository's own canvas painter.
+    Docs: README.md does not mention road paint, centre lines or Shibuya, so it needs no change.
+    Sizing (Rule 19, #588 merits test): risk high with band_meaning span. The files touch two subsystems (citylook, citymaterials), but the task asserts one cross-file invariant that cannot be met piece by piece: the test "WRECK-T70: Shibuya's two-way streets get one white centre line and no yellow paint" calls createCityMaterials(cityLook(Shibuya)).road(2, false), which passes only when Shibuya's look in src/game/cityLook.ts names the white line AND the painter in src/game/cityMaterials.ts reads it. Either half alone leaves Shibuya yellow, so splitting it would file a task that cannot pass on its own.
+  design: |
+    INVARIANT default-look: Midtown, Training and every place that is not a World Tour city keep today's sky, haze, light and facade colours (WRECK-T56).
+    INVARIANT six-palettes: every look still has six palettes of valid colours (WRECK-T56).
+    INVARIANT scene-look: the city scene still paints a tour city with its own look and keeps it across a World Drive square (WRECK-T56).
+    INVARIANT one-view-handoff: a city scene given a new World Drive square still keeps its canvas, materials and graphics level (WRECK-T33).
+    INVARIANT few-draw-calls: the 3D city still merges into few draw calls (WRECK-T11).
+    1. src/game/cityMaterials.ts:
+       - `export type CentreLine = "double-yellow" | "white";`
+       - MaterialLook gains `centreLine?: CentreLine`.
+       - `makeRoadTexture(lanes: number, oneway: boolean, centreLine: CentreLine = "double-yellow")`. The asphalt, the noise seed, the wear, the cracks, the two edge lines and the dashed lane lines are drawn exactly as today. Where today's code draws the centre line (`centre` true), "double-yellow" draws today's two "#e0b43a" stripes at x - 5 and x + 2, each 3 px wide. "white" draws one solid "#d9d9cf" stripe, 6 px wide and centred on x, the full 256 px tall, and no "#e0b43a" at all. A one-way road has no centre line in either case, as today.
+       - In createCityMaterials, `road` draws its texture with `makeRoadTexture(Math.max(1, lanes), oneway, look?.centreLine)`. With no look, or a look with no centreLine, every road texture is exactly today's.
+    2. src/game/cityLook.ts: CityLook gains `centreLine: CentreLine` (imported as a type from cityMaterials.ts, so there is no runtime import cycle). DEFAULT_LOOK, Chicago and San Francisco have `centreLine: "double-yellow"`. Shibuya has `centreLine: "white"`. No other value of any look changes.
+    3. src/game/CityScene.tsx, src/sim and the road geometry do not change.
+    4. tests/unit/road-paint.test.tsx. jsdom has no 2D context, so stub HTMLCanvasElement.prototype.getContext with a recorder that keeps each fillRect's rectangle and the fillStyle at the time of the call, as tests/unit/city-look.test.tsx records its gradients. Use these exact titles (the acceptance proofs name them):
+       - "WRECK-T70: Shibuya's two-way streets get one white centre line and no yellow paint": makeRoadTexture(2, false, "white") and makeRoadTexture(4, false, "white") record no fillRect in "#e0b43a" and one full-height "#d9d9cf" rect 6 px wide centred on the centre divider. createCityMaterials(cityLook(Shibuya's SUGGESTED_PLACES entry)).road(2, false) records the same white centre line and no yellow. A one-way road on the white look has no centre line.
+       - "WRECK-T70: every other place keeps today's double yellow centre line": makeRoadTexture(2, false) and makeRoadTexture(2, false, "double-yellow") record exactly the same fillRect calls and styles, including two "#e0b43a" rects 3 px wide at 123 and 130 (x = 128). createCityMaterials() with no look, and with the looks of Midtown, The Loop, Downtown San Francisco and Paris (48.8566, 2.3522), draws the double yellow line. Every look in CITY_LOOKS names a centreLine, and only Shibuya's is "white".
+  acceptance:
+    - claim: "invariant:default-look — Midtown, Training and places that are not tour cities keep today's sky, light and colours"
+      kind: guard
+      proof: "unit test: WRECK-T56: Midtown, Training and other places keep today's look"
+    - claim: "invariant:six-palettes — every look still has six palettes of valid colours"
+      kind: guard
+      proof: "unit test: WRECK-T56: every look keeps six palettes of valid colours"
+    - claim: "invariant:scene-look — the city scene still paints a tour city with its own look and keeps it across a square"
+      kind: guard
+      proof: "unit test: WRECK-T56: the city scene lights and paints a tour city with its own look and keeps it across a square"
+    - claim: "invariant:one-view-handoff — a city scene given a new square still keeps its canvas, materials and graphics level"
+      kind: guard
+      proof: "unit test: WRECK-T33: a city scene given a new square keeps its canvas, materials and graphics level"
+    - claim: "invariant:few-draw-calls — the 3D city still merges into few draw calls"
+      kind: guard
+      proof: "unit test: WRECK-T11: the 3D city merges into few draw calls with outward walls and upward roofs"
+    - claim: "Shibuya's two-way streets are painted with one white centre line and no yellow"
+      proof: "unit test: WRECK-T70: Shibuya's two-way streets get one white centre line and no yellow paint"
+    - claim: "Every other place keeps today's double yellow centre line, and only Shibuya's look is white"
+      proof: "unit test: WRECK-T70: every other place keeps today's double yellow centre line"
+    - claim: "Shibuya's look names the white centre line"
+      proof: 'grep: centreLine: "white" in src/game/cityLook.ts'
+    - claim: "The road painter takes the centre line from the city's look (the runtime call site)"
+      proof: "grep: look?.centreLine in src/game/cityMaterials.ts"
+  falsifier: |
+    Each of these should fail a test:
+    - Give Shibuya "double-yellow", or forget to pass the look's centre line to makeRoadTexture: the Shibuya test still finds yellow.
+    - Draw the white line beside a yellow one: the no-yellow check fails.
+    - Make "white" the default, or give Chicago, San Francisco or Midtown the white line: the other-places test fails.
+    - Change the noise seed, the lane dashes or the yellow stripes while adding the white line: the identical-calls check fails.
+    - Build a new road material per square or per look change: the WRECK-T33 guard fails.
+    - Never read look?.centreLine in createCityMaterials: the grep proof fails.
+  note: |
+    Filed by the architect (PLAN expand) for roadmap Decided goal 8, the street paint that WRECK-T56's note left for later. It changes paint only and does not touch src/sim or src/game/CityScene.tsx, so no trace hash moves. Left out on purpose: centre lines for places outside the tour cities, because the rule differs by country (South Korea, close to Japan, uses yellow) and a rule drawn by region would be wrong for some places; Japan's diamond marking before a crosswalk and painted words, which need new road geometry in src/game/CityScene.tsx, a file that open PR #237 changes; and cars keeping left in Shibuya, which would change the bots' driving and the seeded replays. Any of these can be a later goal-8 task. Physical-device frame-rate receipts stay with WRECK-T6.
