@@ -23,6 +23,7 @@
     - tests/unit/minelayer.test.tsx
     - tests/unit/rammer.test.tsx
     - tests/unit/world-drive.test.tsx
+    - "tests/unit/car-bumps.test.tsx"
   # refusal-amendment (WRECK-T51, run WRECK-T51-1798158886414, 2026-12-25T02:18:31.310Z): the harness replaced a comment-only stale proof (W1-T17680)
   #   was: grep: WRECK-T51 in tests/unit/world-drive.test.tsx
   #   now: grep: WRECK-T51 in tests/unit/minelayer.test.tsx (fails at the merge base, passes at e773e8df4154ff048ee4bca6f1571a7cbf0f5afe on run-WRECK-T51-1798158886414)
