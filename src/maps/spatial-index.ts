@@ -20,6 +20,8 @@ export interface SpatialIndex {
   ray(ox: number, oz: number, dx: number, dz: number, limit: number, visit: (id: number) => number): void;
   /** The item with the smallest `distanceTo`, searching outward ring by ring, or null when empty. */
   nearest(x: number, z: number, distanceTo: (id: number) => number): { id: number; distance: number } | null;
+  /** The cell that holds a point: its number, its middle and how far its corners are from there; null off the grid. */
+  cellAt(x: number, z: number): { id: number; x: number; z: number; reach: number } | null;
   /** How many cells the grid holds. */
   readonly cells: number;
 }
@@ -67,6 +69,12 @@ export function createSpatialIndex(bounds: IndexBounds, cellSize: number, capaci
 
   return {
     cells: cols * rows,
+    cellAt(x, z) {
+      if (x < bounds.minX || x > bounds.maxX || z < bounds.minZ || z > bounds.maxZ) return null;
+      const c = colOf(x);
+      const r = rowOf(z);
+      return { id: r * cols + c, x: bounds.minX + (c + 0.5) * size, z: bounds.minZ + (r + 0.5) * size, reach: size * Math.SQRT1_2 };
+    },
     insert(id, minX, minZ, maxX, maxZ) {
       count += 1;
       const c1 = colOf(maxX);
@@ -82,7 +90,7 @@ export function createSpatialIndex(bounds: IndexBounds, cellSize: number, capaci
     collect(minX, minZ, maxX, maxZ) {
       const out: number[] = [];
       query(minX, minZ, maxX, maxZ, (id) => out.push(id));
-      return out.sort((a, b) => a - b);
+      return out.length > 1 ? out.sort((a, b) => a - b) : out;
     },
     ray(ox, oz, dx, dz, limit, visit) {
       const outside = ox < bounds.minX || ox > bounds.maxX || oz < bounds.minZ || oz > bounds.maxZ;
