@@ -14,9 +14,12 @@ const city = parseCity(cityFile);
 const stamp = { v: CONTRACT_VERSION, tick: 1 };
 const noLock = { before: null, after: null };
 
+// Built once: a city match is costly to create, and every scene starts from the same opening snapshot.
+const opening = structuredClone(createCityMatch(city, { seed: 3 }).snapshot()) as CombatSnapshot;
+
 /** A still player at 0,0 facing +z (its right is -x), with the given missiles in the air. */
 function scene(missiles: MissileState[], alive = true): CombatSnapshot {
-  const snapshot = structuredClone(createCityMatch(city, { seed: 3 }).snapshot()) as CombatSnapshot;
+  const snapshot = structuredClone(opening);
   const vehicles = snapshot.vehicles.map((car) => (car.playerId === PLAYER_ID ? { ...car, x: 0, z: 0, heading: 0, alive } : car));
   return { ...snapshot, vehicles, missiles };
 }
@@ -89,19 +92,25 @@ it("WRECK-T57: World Drive warns of a missile flying at the car", () => {
 
 it("WRECK-T57: the warning text leaves the top of the ring whenever an arrow can reach it", () => {
   const lane = (container: HTMLElement) => container.querySelector(".missile-warning")!.getAttribute("data-lane");
-  // Every bearing from which a missile can come, 5 degrees apart, at several ranges.
-  for (let degrees = 0; degrees < 360; degrees += 5) {
+  // Every bearing from which a missile can come, 5 degrees apart, on one mounted HUD. The bearing does not
+  // depend on range, so each bearing takes the next of several ranges in turn and every range is still met.
+  const ranges = [15, 40, 90];
+  const view = render(hud(scene([])));
+  const seen = new Set<string>();
+  for (let step = 0, degrees = 0; degrees < 360; step += 1, degrees += 5) {
     const radians = (degrees * Math.PI) / 180;
-    for (const metres of [15, 40, 90]) {
-      const view = render(hud(scene([atPlayer(1, -Math.sin(radians) * metres, Math.cos(radians) * metres)])));
-      const angle = Number(view.container.querySelector(".incoming-mark")!.getAttribute("transform")!.match(/-?\d+/)![0]);
-      const ahead = Math.abs(angle) <= 50;
-      expect(lane(view.container), `${degrees} degrees at ${metres} m`).toBe(ahead ? "below-ring" : "below-ram");
-      view.unmount();
-    }
+    const metres = ranges[step % ranges.length]!;
+    view.rerender(hud(scene([atPlayer(1, -Math.sin(radians) * metres, Math.cos(radians) * metres)])));
+    expect(marks(view.container), `${degrees} degrees at ${metres} m`).toBe(1);
+    const angle = Number(view.container.querySelector(".incoming-mark")!.getAttribute("transform")!.match(/-?\d+/)![0]);
+    const ahead = Math.abs(angle) <= 50;
+    expect(lane(view.container), `${degrees} degrees at ${metres} m`).toBe(ahead ? "below-ring" : "below-ram");
+    seen.add(lane(view.container)!);
   }
+  // The sweep reached both lanes, so neither branch went untested.
+  expect([...seen].sort()).toEqual(["below-ram", "below-ring"]);
   // A second missile from ahead moves the text even when the nearest one is behind.
-  const view = render(hud(scene([atPlayer(1, 0, -20), atPlayer(2, 0, 50)])));
+  view.rerender(hud(scene([atPlayer(1, 0, -20), atPlayer(2, 0, 50)])));
   expect(lane(view.container)).toBe("below-ring");
 });
 
