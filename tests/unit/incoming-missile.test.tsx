@@ -79,6 +79,24 @@ it("WRECK-T57: World Drive warns of a missile flying at the car", () => {
   expect(dots(view.container)).toBe(0);
 });
 
+it("WRECK-T57: the warning text leaves the top of the ring whenever an arrow can reach it", () => {
+  const lane = (container: HTMLElement) => container.querySelector(".missile-warning")!.getAttribute("data-lane");
+  // Every bearing from which a missile can come, 5 degrees apart, at several ranges.
+  for (let degrees = 0; degrees < 360; degrees += 5) {
+    const radians = (degrees * Math.PI) / 180;
+    for (const metres of [15, 40, 90]) {
+      const view = render(hud(scene([atPlayer(1, -Math.sin(radians) * metres, Math.cos(radians) * metres)])));
+      const angle = Number(view.container.querySelector(".incoming-mark")!.getAttribute("transform")!.match(/-?\d+/)![0]);
+      const ahead = Math.abs(angle) <= 50;
+      expect(lane(view.container), `${degrees} degrees at ${metres} m`).toBe(ahead ? "below-ring" : "below-ram");
+      view.unmount();
+    }
+  }
+  // A second missile from ahead moves the text even when the nearest one is behind.
+  const view = render(hud(scene([atPlayer(1, 0, -20), atPlayer(2, 0, 50)])));
+  expect(lane(view.container)).toBe("below-ring");
+});
+
 const parameter = () => ({ value: 1, setValueAtTime: vi.fn(), exponentialRampToValueAtTime: vi.fn() });
 const audioNode = () => ({ connect: vi.fn(), disconnect: vi.fn() });
 const sourceNode = () => ({ ...audioNode(), start: vi.fn(), stop: vi.fn(), onended: null });

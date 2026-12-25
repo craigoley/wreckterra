@@ -98,9 +98,16 @@ function RamWarning({ snapshot }: { snapshot: CombatSnapshot }) {
 
 /** "Missile incoming!" while a bot's missile is flying at the player's car. */
 function MissileWarning({ snapshot }: { snapshot: CombatSnapshot }) {
-  const flying = incomingMissiles(snapshot, PLAYER_ID).length > 0;
-  return <p className="missile-warning" aria-live="assertive" hidden={!flying}>{flying ? "Missile incoming!" : ""}</p>;
+  const missiles = incomingMissiles(snapshot, PLAYER_ID);
+  const flying = missiles.length > 0;
+  // A missile coming from ahead draws its arrow at the top of the ring, where the text would sit in a short window:
+  // then the text drops below the ring, which no arrow ever reaches.
+  const lane = missiles.some((missile) => Math.abs(missile.angle) <= AHEAD_ARROW_DEGREES) ? "below-ring" : "below-ram";
+  return <p className="missile-warning" data-lane={lane} aria-live="assertive" hidden={!flying}>{flying ? "Missile incoming!" : ""}</p>;
 }
+
+/** How far either side of straight ahead an arrow can still reach the text's usual place under the Rammer warning. */
+const AHEAD_ARROW_DEGREES = 50;
 
 /** The moves to learn in a training run, each with its done state for assistive tech. */
 function TrainingChecklist({ done }: { done: TrainingDone }) {

@@ -172,6 +172,8 @@ main:has(.drive) { height: 100vh; height: 100dvh; padding-block: 0; overflow: hi
 @keyframes ram-flash { 50% { background: #e8553f; color: #fff; } }
 .missile-warning { position: absolute; left: 50%; top: calc(var(--edge-top) + 7.2rem); transform: translateX(-50%); margin: 0; padding: .3rem .8rem; white-space: nowrap; background: #ffc21a; color: #1d2126; font-size: .95rem; font-weight: 800; letter-spacing: .04em; text-shadow: none; animation: missile-pulse .8s ease-in-out infinite; }
 .missile-warning[hidden] { display: none; }
+/* Just under the bottom of the ring (the same centre and size as .hurt-ring), clear of every arrow on it. */
+.missile-warning[data-lane="below-ring"] { top: calc(54% + min(33vmin, 17rem) + .4rem); }
 @keyframes missile-pulse { 50% { background: #e8553f; color: #fff; } }
 .radar { display: block; width: 6.5rem; height: 6.5rem; opacity: .9; }
 .hud-actions button, .world-drive-actions button { min-width: 2.75rem; min-height: 2.75rem; padding: .3rem .7rem; text-align: center; font-size: .85rem; font-weight: 700; background: rgba(12, 18, 15, .72); border-color: rgba(233, 236, 223, .35); }
