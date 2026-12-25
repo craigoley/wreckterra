@@ -88,8 +88,8 @@ it("WRECK-T32: a live city load builds through the worker, keeps its progress li
   const report = vi.fn();
   const fetchTiles = vi.spyOn(liveTiles, "fetchTileFeatures");
   const cache = createMemoryStore();
-  const deps = { cache, fetchTiles, prepare: (request: CityBuildMessage["request"]) => prepare(request, report) };
   const tiles = tileSet(center);
+  const deps = { cache, now: () => Date.parse(tiles.retrievedAt), fetchTiles, prepare: (request: CityBuildMessage["request"]) => prepare(request, report) };
 
   try {
     expect(makeWorker).not.toHaveBeenCalled();

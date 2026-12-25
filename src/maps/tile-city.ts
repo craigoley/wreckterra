@@ -14,7 +14,11 @@
 import {
   CityCompileError,
   compileCity,
+  LEVEL_HEIGHT_M,
+  pointInRing,
   project,
+  segmentsIntersect,
+  signedArea,
   type Bounds,
   type CityData,
   type OsmNode,
@@ -61,6 +65,8 @@ export interface TileSet {
   /** The tile URL template the features came from. */
   tileUrl: string;
   features: TileFeature[];
+  /** Buildings from Overture Maps, tagged as in OpenStreetMap; they replace the tiles' own buildings. */
+  detail?: { release: string; features: TileFeature[] };
 }
 
 export interface TileRequest { center: LatLon; halfSizeM: number }
@@ -73,7 +79,7 @@ export interface TileCityStats {
   defaultHeights: number;
   /** Ways `compileCity` dropped for bad geometry (non-finite or self-intersecting rings). */
   rejected: number;
-  /** Building parts that start above ground (render_min_height > 0); the base building already covers them. */
+  /** Building parts that start above ground and stand in no building of the city, so they are not drawn. */
   elevatedPartsSkipped: number;
   holesDropped: number;
   outsideSquare: number;
@@ -199,6 +205,70 @@ export function limitToPlaySquare(city: CityData, halfSizeM: number = LIVE_HALF_
   return { ...city, bounds, spawns: city.spawns.filter((s) => s.x > bounds.minX && s.x < bounds.maxX && s.z > bounds.minZ && s.z < bounds.maxZ) };
 }
 
+/** How each other maker of building outlines asks to be named. */
+const OUTLINE_CREDITS: readonly (readonly [RegExp, string])[] = [
+  [/microsoft/i, "Microsoft"], [/google/i, "Google Open Buildings"], [/esri/i, "Esri Community Maps contributors"],
+];
+
+const GUESS_NEAR_M = 120;
+
+/**
+ * Add Overture's buildings and parts as tagged ways. A building without a height takes the usual height of its
+ * neighbours, or that of a house when it is house-sized, and stays labelled as a guess.
+ */
+function addDetail(
+  features: readonly TileFeature[],
+  center: LatLon,
+  streets: readonly Vec2[][],
+  sources: Set<string>,
+  stats: TileCityStats,
+  add: (feature: TileFeature, part: LonLat[], tags: Record<string, string>) => number | null,
+): void {
+  const ways = new Map<string, number[]>();
+  const known: { x: number; z: number; height: number }[] = [];
+  const placed = features.map((feature) => ({
+    feature,
+    rings: feature.parts.map((part) => {
+      const ring = part.map(([lon, lat]) => project(lat, lon, center));
+      const n = ring.length || 1;
+      return { part, ring, x: ring.reduce((sum, p) => sum + p[0], 0) / n, z: ring.reduce((sum, p) => sum + p[1], 0) / n };
+    }),
+  }));
+  for (const { feature, rings } of placed) {
+    const height = numberOf(feature.properties.height) ?? (numberOf(feature.properties["building:levels"]) ?? 0) * LEVEL_HEIGHT_M;
+    if (feature.properties.building && height > 0) for (const { x, z } of rings) known.push({ x, z, height });
+  }
+  const guess = (x: number, z: number, area: number): number => {
+    if (area < 260) return 6;
+    const near = known.filter((k) => Math.hypot(k.x - x, k.z - z) < GUESS_NEAR_M).map((k) => k.height).sort((a, b) => a - b);
+    return near.length >= 3 ? Math.min(30, Math.max(4, near[near.length >> 1]!)) : 8;
+  };
+  // Buildings first, so every part can name the one it belongs to.
+  for (const wanted of ["building", "building:part"] as const) {
+    for (const { feature, rings } of placed) {
+      if (!feature.properties[wanted]) continue;
+      stats.holesDropped += feature.holes ?? 0;
+      const { id, host, drawnBy, ...rest } = feature.properties;
+      const maker = typeof drawnBy === "string" ? drawnBy : "OpenStreetMap";
+      for (const { part, ring, x, z } of rings) {
+        // An outline traced by a computer from the air sometimes lies on a street. A drawn one there is a real arcade or bridge.
+        if (maker !== "OpenStreetMap" && streets.some((line) => line.some((p) => pointInRing(p, ring)) || crossesRing(line, ring))) continue;
+        const tags: Record<string, string> = Object.fromEntries(Object.entries(rest).map(([k, v]) => [k, String(v)]));
+        if (wanted === "building" && !tags.height && !tags["building:levels"]) tags["wreckterra:guess"] = String(guess(x, z, Math.abs(signedArea(ring))));
+        const owner = typeof host === "string" ? ways.get(host) : undefined;
+        if (owner?.length === 1) tags["wreckterra:host"] = String(owner[0]);
+        const way = add(feature, part, tags);
+        if (way === null) continue;
+        for (const [name, credit] of OUTLINE_CREDITS) if (name.test(maker)) sources.add(credit);
+        if (wanted === "building" && typeof id === "string") ways.set(id, [...(ways.get(id) ?? []), way]);
+      }
+    }
+  }
+}
+
+const crossesRing = (line: readonly Vec2[], ring: readonly Vec2[]): boolean =>
+  line.some((a, i) => i + 1 < line.length && ring.some((c, j) => segmentsIntersect(a, line[i + 1]!, c, ring[(j + 1) % ring.length]!)));
+
 /**
  * Convert decoded tile features into a playable city around `center`. Pure and deterministic. A city
  * with no drivable road graph, or no spawn on it, is refused with a reason instead of being padded.
@@ -211,6 +281,7 @@ export function buildTileCity(tiles: TileSet, center: LatLon, options: { halfSiz
 
   const nodes: OsmNode[] = [];
   const ways: OsmWay[] = [];
+  let raisedParts = 0;
   const nodeIds = new Map<string, number>();
   const seen = new Set<string>();
   const nodeFor = ([lon, lat]: LonLat): number => {
@@ -240,16 +311,19 @@ export function buildTileCity(tiles: TileSet, center: LatLon, options: { halfSiz
     return true;
   };
 
+  const detailed = (tiles.detail?.features.length ?? 0) > 0;
   for (const feature of tiles.features) {
+    if (detailed && feature.layer === "building") continue;
     stats.holesDropped += feature.holes ?? 0;
     const p = feature.properties;
     if (feature.layer === "building" && feature.geometry === "Polygon") {
       const minHeight = numberOf(p.render_min_height);
-      if (minHeight !== null && minHeight > 0) { stats.elevatedPartsSkipped += feature.parts.length; continue; }
       const height = numberOf(p.render_height);
-      const tags: Record<string, string> = { building: "yes" };
+      const raised = minHeight !== null && minHeight > 0;
+      const tags: Record<string, string> = raised ? { "building:part": "yes", min_height: String(minHeight) } : { building: "yes" };
       if (height !== null && height > 0) tags.height = String(height);
-      for (const part of feature.parts) addWay(feature, part, tags, true);
+      if (typeof p.colour === "string") tags["building:colour"] = p.colour;
+      for (const part of feature.parts) if (addWay(feature, part, tags, true) && raised) raisedParts += 1;
     } else if (feature.layer === "transportation" && feature.geometry === "LineString") {
       const highway = DRIVABLE_CLASSES[String(p.class)];
       if (!highway || p.brunnel === "tunnel") continue;
@@ -263,15 +337,21 @@ export function buildTileCity(tiles: TileSet, center: LatLon, options: { halfSiz
     }
   }
 
+  const sources = new Set<string>();
+  if (detailed) {
+    const streets = ways.filter((w) => w.tags?.highway).map((w) => w.nodes.map((id) => project(nodes[id - 1]!.lat, nodes[id - 1]!.lon, center)));
+    addDetail(tiles.detail!.features, center, streets, sources, stats, (feature, part, tags) => (addWay(feature, part, tags, true) ? ways.length : null));
+  }
+
   const box = squareBox(center, half);
   const receipt: SnapshotReceipt = {
     kind: "openstreetmap",
     url: tiles.tileUrl,
     retrievedAt: tiles.retrievedAt,
-    sha256: sha256Hex(JSON.stringify(tiles.features)),
+    sha256: sha256Hex(JSON.stringify(detailed ? [tiles.features, tiles.detail!.features] : tiles.features)),
     bbox: box,
     origin: { lat: center.lat, lon: center.lon },
-    note: `OpenFreeMap vector tiles, version ${tiles.tileVersion}, z${TILE_ZOOM}`,
+    note: `OpenFreeMap vector tiles, version ${tiles.tileVersion}, z${TILE_ZOOM}${detailed ? `; buildings from Overture Maps ${tiles.detail!.release}` : ""}`,
   };
   const snapshot: OsmSnapshot = { wreckterra: receipt, elements: [...nodes, ...ways] };
   let compiled: CityData;
@@ -290,6 +370,7 @@ export function buildTileCity(tiles: TileSet, center: LatLon, options: { halfSiz
   stats.parks = compiled.parks.length;
   stats.defaultHeights = compiled.buildings.filter((b) => b.heightSource === "default").length;
   stats.rejected = compiled.rejected.length;
+  if (!detailed) stats.elevatedPartsSkipped = raisedParts - compiled.buildings.reduce((sum, b) => sum + (b.look?.parts?.length ?? 0), 0);
 
   if (compiled.roads.length === 0 || compiled.graph.edges.length === 0) {
     return refuse(NO_DRIVABLE_ROADS);
@@ -297,12 +378,18 @@ export function buildTileCity(tiles: TileSet, center: LatLon, options: { halfSiz
   const square = limitToPlaySquare(compiled, half);
   if (square.spawns.length === 0) return refuse("The roads in the map tiles for this place leave no clear spot to start a car.");
 
+  const credits = detailed ? ["Overture Maps Foundation", ...[...sources].sort()] : [];
   const city: CityData = {
     ...square,
     // The compiler scatters trees and lamps by rule; no tile carries them, so a live city has none.
     trees: [] as Vec2[],
     lamps: [] as Vec2[],
-    source: { ...compiled.source, attribution: OPENMAPTILES_ATTRIBUTION, licence: OPENMAPTILES_LICENCE },
+    source: {
+      ...compiled.source,
+      attribution: [OPENMAPTILES_ATTRIBUTION, ...credits].join(", "),
+      licence: OPENMAPTILES_LICENCE,
+      credits,
+    },
   };
   return { ok: true, city, stats };
 }
@@ -316,6 +403,7 @@ type FetchTiles = (request: TileRequest) => Promise<TileSet>;
 export type LiveCityDeps = {
   /** Where built cities are kept; omit for no caching. */
   cache?: CityStore;
+  now?: () => number;
 } & (
   | { prepare(request: TileRequest): Promise<PreparedTileCity>; fetchTiles?: FetchTiles }
   | { prepare?: undefined; fetchTiles: FetchTiles }
@@ -326,6 +414,14 @@ type LiveCityFailure = { ok: false; kind: LiveCityFailureKind; reason: string; f
 
 /** Injected loaders predating failure classification can still return an unclassified refusal. */
 export type LiveCityOutcome = LiveCitySuccess | (Omit<LiveCityFailure, "kind"> & { kind?: LiveCityFailureKind });
+
+const RETRY_DETAIL_MS = 24 * 60 * 60 * 1000;
+
+/** A kept place stays as it is, unless it has no building detail and nobody has looked for a day. */
+function isSettled({ source }: CityData, now: number): boolean {
+  if (!source.credits) return false;
+  return source.credits.length > 0 || now - Date.parse(source.retrievedAt) < RETRY_DETAIL_MS;
+}
 
 /**
  * Load a live city for a picked point: from the device cache when one exists (no request is made),
@@ -340,25 +436,30 @@ export async function loadLiveCity(point: LatLon, deps: LiveCityDeps): Promise<L
   const center = roundPoint(point);
   const pointKey = cityCacheKey(center);
 
+  let kept: CityData | null = null;
   if (deps.cache) {
     try {
       const hit = await readCachedCity(deps.cache, pointKey);
-      if (hit) return { ok: true, city: hit.city, from: "cache", stats: null, notes };
+      if (hit && isSettled(hit.city, (deps.now ?? Date.now)())) return { ok: true, city: hit.city, from: "cache", stats: null, notes };
+      kept = hit?.city ?? null;
     } catch (error) {
       notes.push(`The device cache could not be read: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
 
   const request = { center, halfSizeM: LIVE_HALF_SIZE_M };
+  // When a kept place cannot be built again, it is played as it is.
+  const settle = (outcome: LiveCityFailure): LiveCitySuccess | LiveCityFailure =>
+    kept ? { ok: true, city: kept, from: "cache", stats: null, notes: [...notes, outcome.reason] } : outcome;
   let input: PreparedTileCity | TileSet;
   try {
     input = deps.prepare ? await deps.prepare(request) : await deps.fetchTiles(request);
   } catch (error) {
-    if (error instanceof UnsupportedTileCoverage) return fail("unsupported", error.message);
-    return fail("retryable", `The live map tiles could not be fetched (${error instanceof Error ? error.message : String(error)}).`);
+    if (error instanceof UnsupportedTileCoverage) return settle(fail("unsupported", error.message));
+    return settle(fail("retryable", `The live map tiles could not be fetched (${error instanceof Error ? error.message : String(error)}).`));
   }
   const built = "built" in input ? input.built : buildTileCity(input, center);
-  if (!built.ok) return fail(built.kind, built.reason);
+  if (!built.ok) return settle(fail(built.kind, built.reason));
 
   if (deps.cache) {
     try {

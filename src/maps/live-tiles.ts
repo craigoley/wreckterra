@@ -6,6 +6,7 @@
  */
 import { classifyRings, VectorTile, type VectorTileFeature } from "@mapbox/vector-tile";
 import { PbfReader } from "pbf";
+import { fetchBuildingDetail, type BuildingDetail } from "./detail-tiles";
 import {
   tilePointToLonLat,
   tilesCovering,
@@ -27,6 +28,8 @@ export interface LiveTileOptions {
   retries?: number;
   now?: () => Date;
   tileJsonUrl?: string;
+  /** Reads the buildings in more detail; a null answer builds the place from the map tiles alone. */
+  detail?: (request: TileRequest) => Promise<BuildingDetail | null>;
 }
 
 const LAYERS: readonly TileLayerName[] = ["building", "transportation", "park", "landcover"];
@@ -102,6 +105,8 @@ export async function fetchTileFeatures(request: TileRequest, options: LiveTileO
   const timeoutMs = options.timeoutMs ?? TILE_TIMEOUT_MS;
   const retries = options.retries ?? TILE_RETRIES;
   const tiles = tilesCovering(request.center, request.halfSizeM);
+  // Both sources load side by side, so the extra detail costs a place little waiting.
+  const waiting = (options.detail ?? ((r) => fetchBuildingDetail(r, { fetchImpl })))(request).catch(() => null);
   const { template, version } = await readTileJson(options.tileJsonUrl ?? TILEJSON_URL, fetchImpl, timeoutMs, retries);
   const perTile = await Promise.all(tiles.map(async (tile) => {
     const url = template.replace("{z}", String(tile.z)).replace("{x}", String(tile.x)).replace("{y}", String(tile.y));
@@ -109,8 +114,10 @@ export async function fetchTileFeatures(request: TileRequest, options: LiveTileO
     if (!response.ok) return [];
     return decodeTile(await gunzipIfNeeded(new Uint8Array(await response.arrayBuffer())), tile);
   }));
+  const detail = await waiting;
   return {
     tileVersion: version,
+    ...(detail ? { detail } : {}),
     retrievedAt: (options.now ?? (() => new Date()))().toISOString(),
     tileUrl: template,
     features: perTile.flat(),

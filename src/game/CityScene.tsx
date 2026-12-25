@@ -1,91 +1,24 @@
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject, type RefObject } from "react";
-import { BackSide, BufferGeometry, CanvasTexture, Color, DirectionalLight, Float32BufferAttribute, Group, IcosahedronGeometry, InstancedMesh, Mesh, MeshBasicMaterial, MeshLambertMaterial, MeshStandardMaterial, Object3D, PMREMGenerator, RepeatWrapping, Scene, ShapeUtils, SphereGeometry, SRGBColorSpace, Vector2, Vector3, type Material, type PerspectiveCamera, type Texture } from "three";
-import type { Building, CityData, Road, Vec2 } from "../maps/city-compiler";
+import { BackSide, BufferGeometry, CanvasTexture, Color, DirectionalLight, Float32BufferAttribute, Group, IcosahedronGeometry, InstancedMesh, Mesh, MeshBasicMaterial, MeshLambertMaterial, MeshStandardMaterial, Object3D, PMREMGenerator, RepeatWrapping, Scene, SphereGeometry, SRGBColorSpace, Vector3, type Material, type PerspectiveCamera, type Texture } from "three";
+import type { CityData, Road, Vec2 } from "../maps/city-compiler";
 import { CITY_PAD_RADIUS, MAX_BOTS, MINE_MAX_LIVE, MINE_TRIGGER_RADIUS, RAMP_AIR_TICKS } from "../sim/combat";
 import type { CombatAuthority, CombatSnapshot, Ramp, VehicleKind } from "../sim/contracts";
 import type { EventBus } from "../sim/world";
 import { CombatEffects, wantsCalm } from "./CombatEffects";
 import { createCarModel, WHEEL_RADIUS } from "./carModel";
 import { fleetLooks } from "./fight";
+import { addBuilding, createBuildingBuilders } from "./buildingMesh";
+import { regionStyle } from "./buildingStyle";
 import { angleDelta, ChaseCamera, type CameraRebase, type ChaseTarget, type FrameShift } from "./ChaseCamera";
 import { cityLook, type CityLook } from "./cityLook";
-import { createCityMaterials, createSkyGeometry, FACADE_PALETTES, facadeVariant, GROUND_FLOOR_M, ROAD_TILE_M, TILE_HEIGHT_M, TILE_WIDTH_M, type CityMaterials } from "./cityMaterials";
+import { createCityMaterials, createSkyGeometry, ROAD_TILE_M, type CityMaterials } from "./cityMaterials";
+import { MeshBuilder, type V2, type V3 } from "./meshBuilder";
 import { barScale, hidesPlayer } from "./sightline";
 import { FRAME_WINDOW, nextQuality, QUALITY_LEVELS, renderPixelRatio, sustainedFrameTime, type QualityLevel } from "./quality";
 import type { Held } from "./TouchControls";
 
-type V3 = [number, number, number];
-type V2 = [number, number];
-
 const clamp = (value: number, most: number): number => Math.max(-most, Math.min(most, value));
-
-/** Collects flat-shaded triangles with explicit normals and UVs, then makes one merged geometry. */
-class MeshBuilder {
-  private positions: number[] = [];
-  private normals: number[] = [];
-  private uvs: number[] = [];
-  private indices: number[] = [];
-
-  /** Add a quad; the winding is flipped as needed so the face points along `normal`. */
-  quad(p: [V3, V3, V3, V3], uv: [V2, V2, V2, V2], normal: V3): void {
-    const base = this.positions.length / 3;
-    for (let i = 0; i < 4; i += 1) {
-      this.positions.push(...p[i]!);
-      this.normals.push(...normal);
-      this.uvs.push(...uv[i]!);
-    }
-    const ux = p[1][0] - p[0][0], uy = p[1][1] - p[0][1], uz = p[1][2] - p[0][2];
-    const vx = p[2][0] - p[0][0], vy = p[2][1] - p[0][1], vz = p[2][2] - p[0][2];
-    const dot = (uy * vz - uz * vy) * normal[0] + (uz * vx - ux * vz) * normal[1] + (ux * vy - uy * vx) * normal[2];
-    if (dot >= 0) this.indices.push(base, base + 1, base + 2, base, base + 2, base + 3);
-    else this.indices.push(base, base + 2, base + 1, base, base + 3, base + 2);
-  }
-
-  /** Add an upward-facing triangulated polygon at height y. UVs are world metres divided by `uvScale`. */
-  polygon(ring: readonly Vec2[], y: number, uvScale: number): void {
-    const triangles = ShapeUtils.triangulateShape(ring.map((p) => new Vector2(p[0], p[1])), []);
-    const base = this.positions.length / 3;
-    for (const p of ring) {
-      this.positions.push(p[0], y, p[1]);
-      this.normals.push(0, 1, 0);
-      this.uvs.push(p[0] / uvScale, p[1] / uvScale);
-    }
-    for (const [a, b, c] of triangles as number[][]) {
-      const pa = ring[a!]!, pb = ring[b!]!, pc = ring[c!]!;
-      // Up-facing winding: the y component of (b - a) x (c - a) must be positive.
-      const up = (pb[1] - pa[1]) * (pc[0] - pa[0]) - (pb[0] - pa[0]) * (pc[1] - pa[1]);
-      if (up >= 0) this.indices.push(base + a!, base + b!, base + c!);
-      else this.indices.push(base + a!, base + c!, base + b!);
-    }
-  }
-
-  /** An axis-aligned box (all faces) between two heights. */
-  box(cx: number, cz: number, hx: number, hz: number, y0: number, y1: number): void {
-    const x0 = cx - hx, x1 = cx + hx, z0 = cz - hz, z1 = cz + hz;
-    const z: V2 = [0, 0];
-    const uv: [V2, V2, V2, V2] = [z, z, z, z];
-    this.quad([[x0, y1, z0], [x1, y1, z0], [x1, y1, z1], [x0, y1, z1]], uv, [0, 1, 0]);
-    this.quad([[x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1]], uv, [0, 0, 1]);
-    this.quad([[x0, y0, z0], [x1, y0, z0], [x1, y1, z0], [x0, y1, z0]], uv, [0, 0, -1]);
-    this.quad([[x1, y0, z0], [x1, y0, z1], [x1, y1, z1], [x1, y1, z0]], uv, [1, 0, 0]);
-    this.quad([[x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [x0, y1, z0]], uv, [-1, 0, 0]);
-  }
-
-  get empty(): boolean {
-    return this.indices.length === 0;
-  }
-
-  toGeometry(): BufferGeometry {
-    const geometry = new BufferGeometry();
-    geometry.setAttribute("position", new Float32BufferAttribute(this.positions, 3));
-    geometry.setAttribute("normal", new Float32BufferAttribute(this.normals, 3));
-    geometry.setAttribute("uv", new Float32BufferAttribute(this.uvs, 2));
-    geometry.setIndex(this.indices);
-    geometry.computeBoundingSphere();
-    return geometry;
-  }
-}
 
 export interface RoadGroup { lanes: number; oneway: boolean; geometry: BufferGeometry }
 export interface CityGeometry {
@@ -99,54 +32,6 @@ export interface CityGeometry {
   sidewalks: BufferGeometry | null;
   parks: BufferGeometry | null;
   dispose(): void;
-}
-
-const PARAPET_M = 0.8;
-
-function addBuilding(b: Building, upper: MeshBuilder, ground: MeshBuilder, roof: MeshBuilder): void {
-  const ring = b.footprint;
-  const height = b.height;
-  const groundTop = Math.min(height, GROUND_FLOOR_M);
-  let along = 0;
-  for (let i = 0; i < ring.length; i += 1) {
-    const a = ring[i]!;
-    const c = ring[(i + 1) % ring.length]!;
-    const dx = c[0] - a[0];
-    const dz = c[1] - a[1];
-    const len = Math.hypot(dx, dz);
-    if (len < 1e-6) continue;
-    const normal: V3 = [dz / len, 0, -dx / len];
-    const u0 = along / TILE_WIDTH_M;
-    const u1 = (along + len) / TILE_WIDTH_M;
-    ground.quad([[a[0], 0, a[1]], [c[0], 0, c[1]], [c[0], groundTop, c[1]], [a[0], groundTop, a[1]]], [[u0, 0], [u1, 0], [u1, groundTop / GROUND_FLOOR_M], [u0, groundTop / GROUND_FLOOR_M]], normal);
-    if (height > GROUND_FLOOR_M) {
-      const v1 = (height - GROUND_FLOOR_M) / TILE_HEIGHT_M;
-      upper.quad([[a[0], GROUND_FLOOR_M, a[1]], [c[0], GROUND_FLOOR_M, c[1]], [c[0], height, c[1]], [a[0], height, a[1]]], [[u0, 0], [u1, 0], [u1, v1], [u0, v1]], normal);
-    }
-    // Parapet cap around the roof edge.
-    roof.quad([[a[0], height, a[1]], [c[0], height, c[1]], [c[0], height + PARAPET_M, c[1]], [a[0], height + PARAPET_M, a[1]]], [[0, 0], [0, 0], [0, 0], [0, 0]], normal);
-    along += len;
-  }
-  roof.polygon(ring, height, 1);
-  // A rooftop plant room on larger roofs, when the centre of the footprint is inside it.
-  const xs = ring.map((p) => p[0]);
-  const zs = ring.map((p) => p[1]);
-  const cx = (Math.min(...xs) + Math.max(...xs)) / 2;
-  const cz = (Math.min(...zs) + Math.max(...zs)) / 2;
-  const hx = Math.min(4, (Math.max(...xs) - Math.min(...xs)) * 0.18);
-  const hz = Math.min(4, (Math.max(...zs) - Math.min(...zs)) * 0.18);
-  const inside = [[cx - hx, cz - hz], [cx + hx, cz - hz], [cx + hx, cz + hz], [cx - hx, cz + hz]].every((p) => pointInRing(p as Vec2, ring));
-  if (inside && hx > 1.2 && hz > 1.2) roof.box(cx, cz, hx, hz, height, height + 2.6 + (b.id % 3));
-}
-
-function pointInRing(p: Vec2, ring: readonly Vec2[]): boolean {
-  let inside = false;
-  for (let i = 0, j = ring.length - 1; i < ring.length; j = i, i += 1) {
-    const a = ring[i]!;
-    const c = ring[j]!;
-    if (a[1] > p[1] !== c[1] > p[1] && p[0] < ((c[0] - a[0]) * (p[1] - a[1])) / (c[1] - a[1]) + a[0]) inside = !inside;
-  }
-  return inside;
 }
 
 const ROAD_Y = 0.02;
@@ -254,15 +139,11 @@ function addSidewalk(a: Vec2, c: Vec2, width: number, builder: MeshBuilder): voi
 }
 
 /** Merge the whole city into a handful of geometries: one per material, not one per building. */
-export function buildCityGeometry(city: CityData): CityGeometry {
-  const count = FACADE_PALETTES.length;
-  const upper = Array.from({ length: count }, () => new MeshBuilder());
-  const ground = Array.from({ length: count }, () => new MeshBuilder());
-  const roof = Array.from({ length: count }, () => new MeshBuilder());
-  for (const b of city.buildings) {
-    const v = facadeVariant(b.id, count);
-    addBuilding(b, upper[v]!, ground[v]!, roof[v]!);
-  }
+export function buildCityGeometry(city: CityData, look: CityLook = cityLook(city.origin)): CityGeometry {
+  const buildings = createBuildingBuilders();
+  const region = regionStyle(city.origin);
+  for (const b of city.buildings) addBuilding(b, look, region, buildings);
+  const { upper, ground, roof } = buildings;
   const roadBuilders = new Map<string, { lanes: number; oneway: boolean; builder: MeshBuilder }>();
   for (const road of city.roads) {
     const lanes = Math.max(1, Math.min(8, Math.round(road.width / 3.4)));
@@ -911,6 +792,7 @@ function Attribution({ source }: { source: CityData["source"] }) {
       {real ? "Map data " : "Stand-in street layout; real map data will be "}
       © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap</a> contributors
       {" "}(<a href="https://opendatacommons.org/licenses/odbl/" target="_blank" rel="noreferrer">ODbL</a>)
+      {Boolean(source.credits?.length) && <>, buildings from <a href="https://overturemaps.org" target="_blank" rel="noreferrer">Overture Maps</a>{source.credits!.slice(1).map((name) => `, ${name}`)}</>}
     </p>
   );
 }
