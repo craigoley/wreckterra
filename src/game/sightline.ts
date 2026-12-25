@@ -5,8 +5,9 @@ interface Spot { x: number; z: number }
 const IN_THE_WAY_M = 2.6;
 /** Closer to the player's car than this it is beside it, or part of it, and stays whole. */
 const BESIDE_M = 1.5;
-/** A cloud gives way over this width at the edge, so it does not blink as the camera turns. */
+/** A cloud gives way over this width at the side, so it does not blink as the camera turns, and over this depth behind the car. */
 const EDGE_M = 1.2;
+const EDGE_DEEP_M = 0.4;
 
 /** How far along the line a spot is, how far off it, and how long the line is; null when the camera is on the car. */
 function onLine(camera: Spot, me: Spot, at: Spot): { along: number; aside: number; length: number } | null {
@@ -31,15 +32,21 @@ export function hidesPlayer(camera: Spot, me: Spot, car: Spot): boolean {
 export function cloudInTheWay(camera: Spot, me: Spot, cloud: Spot & { size: number }): number {
   const line = onLine(camera, me, cloud);
   if (!line || line.along < -cloud.size) return 0;
-  const inside = Math.min(IN_THE_WAY_M + cloud.size * 0.4 - line.aside, line.length - BESIDE_M - line.along);
-  return Math.max(0, Math.min(1, inside / EDGE_M));
+  const inside = Math.min((IN_THE_WAY_M + cloud.size * 0.4 - line.aside) / EDGE_M, (line.length - BESIDE_M - line.along) / EDGE_DEEP_M);
+  return Math.max(0, Math.min(1, inside));
 }
 
 /** The most of the view's width that a rival's health bar may take. */
 const BAR_SHARE = 0.2;
+/** The most a hard hit may push the camera forward after the bars have been sized for the frame. */
+const JOLT_M = 0.5;
 
-/** Shrinks a health bar that is `width` metres wide so that it never takes more of the view than that. */
-export function barScale(width: number, away: number, fov: number, aspect: number): number {
-  const view = 2 * away * Math.tan((fov * Math.PI) / 360) * aspect;
-  return Math.max(0.05, Math.min(1, (view * BAR_SHARE) / width));
+/**
+ * Shrinks a health bar that is `width` metres wide so that it never takes more of the view than that. `depth` is
+ * how far it is in front of the camera along the line of sight, which is what decides its size on the screen: the
+ * distance over the ground is longer for a car at the side. A bar at or behind the camera shrinks to nothing.
+ */
+export function barScale(width: number, depth: number, fov: number, aspect: number): number {
+  const view = 2 * (depth - JOLT_M) * Math.tan((fov * Math.PI) / 360) * aspect;
+  return Math.max(0, Math.min(1, (view * BAR_SHARE) / width));
 }

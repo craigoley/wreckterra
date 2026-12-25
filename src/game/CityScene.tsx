@@ -1,6 +1,6 @@
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject, type RefObject } from "react";
-import { BackSide, BufferGeometry, Color, DirectionalLight, Float32BufferAttribute, Group, IcosahedronGeometry, InstancedMesh, Mesh, MeshBasicMaterial, MeshLambertMaterial, MeshStandardMaterial, Object3D, PMREMGenerator, Scene, ShapeUtils, SphereGeometry, Vector2, type Material, type PerspectiveCamera, type Texture } from "three";
+import { BackSide, BufferGeometry, Color, DirectionalLight, Float32BufferAttribute, Group, IcosahedronGeometry, InstancedMesh, Mesh, MeshBasicMaterial, MeshLambertMaterial, MeshStandardMaterial, Object3D, PMREMGenerator, Scene, ShapeUtils, SphereGeometry, Vector2, Vector3, type Material, type PerspectiveCamera, type Texture } from "three";
 import type { Building, CityData, Road, Vec2 } from "../maps/city-compiler";
 import { CITY_PAD_RADIUS, MAX_BOTS, MINE_MAX_LIVE, MINE_TRIGGER_RADIUS } from "../sim/combat";
 import type { CombatAuthority, CombatSnapshot } from "../sim/contracts";
@@ -489,6 +489,19 @@ export function fleetPaint(fleet: readonly FleetEntry[], colors: Record<string, 
 const SEE_THROUGH = 0.22;
 /** A rival's health bar, in metres. */
 const BAR_M = 2.5;
+/** How high it hangs over the street. */
+const BAR_UP_M = 3.9;
+const sight = new Vector3();
+const toBar = new Vector3();
+
+/** Turns the bar over the car at `car` to the camera and fits it to the view. False when there is nothing left to see. */
+export function faceBar(bar: Object3D, car: Vector3, camera: PerspectiveCamera): boolean {
+  bar.quaternion.copy(camera.quaternion);
+  const depth = toBar.set(car.x, BAR_UP_M, car.z).sub(camera.position).dot(sight.set(0, 0, -1).applyQuaternion(camera.quaternion));
+  const scale = barScale(BAR_M, depth, camera.fov, camera.aspect);
+  if (scale > 0) bar.scale.setScalar(scale);
+  return scale > 0;
+}
 
 function Fighter({ live, entry, color, sheen, contact }: { live: MutableRefObject<CombatSnapshot>; entry: FleetEntry; color: string; sheen: Texture | null; contact: Material }) {
   const root = useRef<Group>(null);
@@ -546,10 +559,7 @@ function Fighter({ live, entry, color, sheen, contact }: { live: MutableRefObjec
     const g = bar.current;
     if (g) {
       // A see-through car shows no bar either: it would hang in front of the player's car.
-      g.visible = car.alive && entry.bot && paint.opacity > 0.8;
-      g.quaternion.copy(camera.quaternion);
-      const { fov, aspect } = camera as PerspectiveCamera;
-      g.scale.setScalar(barScale(BAR_M, Math.hypot(camera.position.x - car.x, camera.position.z - car.z), fov, aspect));
+      g.visible = car.alive && entry.bot && paint.opacity > 0.8 && faceBar(g, r.position, camera as PerspectiveCamera);
     }
     if (fill.current) {
       const share = Math.max(0.001, car.health / car.maxHealth);
@@ -561,7 +571,7 @@ function Fighter({ live, entry, color, sheen, contact }: { live: MutableRefObjec
     <group ref={root}>
       <mesh rotation-x={-Math.PI / 2} position={[0, MINE_DISC_Y - 0.02, 0]} material={contact} renderOrder={1} dispose={null}><planeGeometry args={[4.6, 4.6]} /></mesh>
       <primitive object={model.car} dispose={null} />
-      <group ref={bar} position={[0, 3.9, 0]}>
+      <group ref={bar} position={[0, BAR_UP_M, 0]}>
         <mesh renderOrder={8}><planeGeometry args={[BAR_M, 0.3]} /><meshBasicMaterial color="#1a1210" transparent opacity={0.75} depthTest={false} fog={false} /></mesh>
         <mesh ref={fill} position={[0, 0, 0.01]} renderOrder={9}><planeGeometry args={[2.4, 0.2]} /><meshBasicMaterial color="#ff5a3c" transparent depthTest={false} fog={false} toneMapped={false} /></mesh>
       </group>

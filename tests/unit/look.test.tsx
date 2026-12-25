@@ -1,14 +1,15 @@
 // @vitest-environment jsdom
 import { cleanup, render } from "@testing-library/react";
 import { readFileSync } from "node:fs";
-import { InstancedMesh, Matrix4, Mesh, MeshBasicMaterial, MeshLambertMaterial, MeshStandardMaterial, ShaderLib, Vector3, type BufferGeometry, type InstancedBufferGeometry } from "three";
+import { InstancedMesh, Matrix4, Mesh, MeshBasicMaterial, MeshLambertMaterial, MeshStandardMaterial, Object3D, PerspectiveCamera, ShaderLib, Vector3, type BufferGeometry, type InstancedBufferGeometry } from "three";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createCarGeometry, createCarModel, createWheelGeometry, WHEEL_SPOTS } from "../../src/game/carModel";
 import { cameraReach, chaseShot } from "../../src/game/ChaseCamera";
-import { buildCityGeometry, fleetPaint, openUp } from "../../src/game/CityScene";
+import { cameraReach, chaseShot } from "../../src/game/ChaseCamera";
+import { buildCityGeometry, faceBar, fleetPaint, openUp } from "../../src/game/CityScene";
 import { CombatEffects } from "../../src/game/CombatEffects";
 import { createParticles, upClose } from "../../src/game/particles";
-import { barScale, cloudInTheWay, hidesPlayer } from "../../src/game/sightline";
+import { cloudInTheWay, hidesPlayer } from "../../src/game/sightline";
 import { createStreetMarks } from "../../src/game/streetMarks";
 import { parseCity } from "../../src/maps/midtown";
 import { createCityMatch, PLAYER_ID } from "../../src/sim/combat";
@@ -345,6 +346,8 @@ it("fire and smoke in front of the player's car thin out, and a fire beside, beh
   const cloud = (x: number, z: number) => cloudInTheWay(camera, me, { x, z, size: 1 });
   expect(cloud(0.5, -5)).toBe(1);
   for (const [x, z] of [[5, -4], [0, 0], [1, 0.5], [0, 6], [0, -12]] as const) expect(cloud(x, z)).toBe(0);
+  // A blast close behind the car hides it just as well.
+  expect(cloud(0.5, -2)).toBe(1);
   // It gives way step by step at the edge, never all at once.
   const edge = [3, 2.7, 2.4, 2.1, 1.8].map((x) => cloud(x, -5));
   expect(edge).toEqual([...edge].sort((a, b) => a - b));
@@ -364,9 +367,37 @@ it("fire and smoke in front of the player's car thin out, and a fire beside, beh
 });
 
 it("a rival's health bar never takes more than a fifth of the view", () => {
-  const share = (away: number, aspect: number) => (2.5 * barScale(2.5, away, 60, aspect)) / (2 * away * Math.tan(Math.PI / 6) * aspect);
+  let shown = 0;
   for (const aspect of [390 / 844, 844 / 390, 16 / 9]) {
-    for (const away of [3, 6, 12, 25, 60]) expect(share(away, aspect)).toBeLessThanOrEqual(0.2001);
-    expect(barScale(2.5, 200, 60, aspect)).toBe(1);
+    for (const speed of [0, 30]) {
+      const shot = chaseShot({ x: 0, z: 0, heading: 0, speed }, 0, 30, cameraReach(aspect));
+      const camera = new PerspectiveCamera(shot.fov, aspect, 0.5, 1100);
+      camera.position.set(...shot.position);
+      camera.lookAt(...shot.look);
+      camera.rotateZ(0.09);
+      camera.updateMatrixWorld();
+      const forward = camera.getWorldDirection(new Vector3());
+      // Every spot a rival can take around the player's car, also right beside the camera.
+      for (let x = -16; x <= 16; x += 0.5) {
+        for (let z = -20; z <= 40; z += 0.5) {
+          const bar = new Object3D();
+          bar.position.set(x, 3.9, z);
+          if (!faceBar(bar, new Vector3(x, 0, z), camera)) continue;
+          bar.updateMatrixWorld();
+          // A hard hit pushes the camera after the bars are sized, so the ends are measured from there.
+          const jolted = camera.clone();
+          jolted.position.addScaledVector(forward, 0.45);
+          jolted.updateMatrixWorld();
+          const [left, right] = [-1.25, 1.25].map((end) => new Vector3(end, 0, 0).applyMatrix4(bar.matrixWorld).project(jolted));
+          shown += 1;
+          expect(Math.abs(right!.x - left!.x) / 2, `a rival at ${x}, ${z}`).toBeLessThanOrEqual(0.2);
+        }
+      }
+      // Far away it keeps its real size.
+      const far = new Object3D();
+      expect(faceBar(far, new Vector3(0, 0, 200), camera)).toBe(true);
+      expect(far.scale.x).toBe(1);
+    }
   }
+  expect(shown).toBeGreaterThan(1000);
 });
