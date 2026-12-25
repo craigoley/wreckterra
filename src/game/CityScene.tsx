@@ -547,7 +547,7 @@ function Fighter({ live, entry, color, sheen, contact }: { live: MutableRefObjec
     m.spin = (m.spin + (car.speed * dt) / WHEEL_RADIUS) % (Math.PI * 2);
     model.setWheels(m.spin, m.steer, !car.alive);
     if (entry.bot) {
-      const seen = hidesPlayer(camera.position, snapshot.vehicles[0]!, car) ? SEE_THROUGH : 1;
+      const seen = hidesPlayer(camera.position, snapshot.vehicles[0]!, car, !car.alive) ? SEE_THROUGH : 1;
       paint.opacity = tyre.opacity = paint.opacity + (seen - paint.opacity) * settle;
     }
     lamps.visible = car.alive && paint.opacity > 0.8;
