@@ -4,6 +4,7 @@ import { MINE_MAX_LIVE, PLAYER_ID } from "../sim/combat";
 import { TICK_RATE } from "../sim/contracts";
 import { minesOut } from "./TouchControls";
 import { accuracy, currentCall, hurtMarks, MEDALS, NO_FIGHT, type FightLog } from "./fight";
+import { incomingMissiles } from "./incoming";
 import { TRAINING_STEPS, type TrainingDone } from "./training";
 
 const SPECIAL_NAMES: Record<SpecialKind, string> = { repair: "Repair kit", shockwave: "Shockwave", afterburner: "Afterburner" };
@@ -16,7 +17,7 @@ function clock(seconds: number): string {
 const RADAR_METRES = 160;
 const RADAR_RADIUS = 46;
 
-interface RadarMark { id: string; pickup: "health" | "other" | null; x: number; y: number; far: boolean; locked: boolean; rammer?: boolean; minelayer?: boolean }
+interface RadarMark { id: string; pickup: "health" | "other" | null; x: number; y: number; far: boolean; locked: boolean; rammer?: boolean; minelayer?: boolean; missile?: boolean }
 
 /** Where each ready pickup and living bot sits on the radar, relative to the car; null with no player car. */
 function radarMarks(snapshot: CombatSnapshot): RadarMark[] | null {
@@ -38,6 +39,10 @@ function radarMarks(snapshot: CombatSnapshot): RadarMark[] | null {
   return [
     ...snapshot.pickups.filter((p) => p.ready).map((p) => ({ id: p.id, pickup: p.kind === "health" ? "health" as const : "other" as const, ...place(p.x, p.z), locked: false })),
     ...snapshot.vehicles.filter((v) => v.bot && v.alive).map((v) => ({ id: v.playerId, pickup: null, ...place(v.x, v.z), locked: me.lockId === v.playerId, ...(v.role === "rammer" ? { rammer: true } : {}), ...(v.role === "minelayer" ? { minelayer: true } : {}) })),
+    ...incomingMissiles(snapshot, PLAYER_ID).flatMap((incoming) => {
+      const missile = snapshot.missiles.find((m) => m.id === incoming.id);
+      return missile ? [{ id: `missile-${incoming.id}`, pickup: null, ...place(missile.x, missile.z), locked: false, missile: true }] : [];
+    }),
   ];
 }
 
@@ -50,19 +55,22 @@ const RadarView = memo(function RadarView({ marks }: { marks: RadarMark[] }) {
       {marks.filter((m) => m.pickup).map((m) => (
         <rect key={m.id} x={m.x - 2} y={m.y - 2} width="4" height="4" fill={m.pickup === "health" ? "#53e08a" : "#ffb340"} opacity={m.far ? 0.4 : 0.9} />
       ))}
-      {marks.filter((m) => !m.pickup).map((m) => m.rammer ? (
+      {marks.filter((m) => !m.pickup && !m.missile).map((m) => m.rammer ? (
         <polygon key={m.id} role="img" aria-label="Rammer" points={`${m.x},${m.y - 6} ${m.x + 5},${m.y} ${m.x},${m.y + 6} ${m.x - 5},${m.y}`} fill="#ffc21a" stroke={m.locked ? "#ffffff" : "#1d2126"} strokeWidth="1.5" opacity={m.far ? 0.7 : 1} />
       ) : m.minelayer ? (
         <rect key={m.id} role="img" aria-label="Minelayer" x={m.x - 4.5} y={m.y - 4.5} width="9" height="9" fill="#ffb000" stroke={m.locked ? "#ffffff" : "#1d2126"} strokeWidth="1.5" opacity={m.far ? 0.7 : 1} />
       ) : (
         <circle key={m.id} cx={m.x} cy={m.y} r={m.far ? 3 : 4} fill="#e8553f" stroke={m.locked ? "#ffffff" : "none"} strokeWidth="1.5" />
       ))}
+      {marks.filter((m) => m.missile).map((m) => (
+        <circle key={m.id} className="radar-missile" role="img" aria-label="Missile" cx={m.x} cy={m.y} r={m.far ? 2 : 2.6} fill="#ff2a1a" stroke="#ffffff" strokeWidth="0.8" />
+      ))}
       <polygon points="0,-6 4,5 0,3 -4,5" fill="#35b6ff" />
     </svg>
   );
 }, (before, after) => before.marks.length === after.marks.length && before.marks.every((m, i) => {
   const n = after.marks[i]!;
-  return m.id === n.id && m.pickup === n.pickup && m.x === n.x && m.y === n.y && m.far === n.far && m.locked === n.locked && m.rammer === n.rammer && m.minelayer === n.minelayer;
+  return m.id === n.id && m.pickup === n.pickup && m.x === n.x && m.y === n.y && m.far === n.far && m.locked === n.locked && m.rammer === n.rammer && m.minelayer === n.minelayer && m.missile === n.missile;
 }));
 
 /** Bots and pickups around you, in the direction you are facing, so a fight in the streets is never lost behind a block. */
@@ -89,6 +97,19 @@ function RamWarning({ snapshot }: { snapshot: CombatSnapshot }) {
   });
   return <p className="ram-warning" aria-live="assertive" hidden={!charging}>{charging ? "Rammer charging!" : ""}</p>;
 }
+
+/** "Missile incoming!" while a bot's missile is flying at the player's car. */
+function MissileWarning({ snapshot }: { snapshot: CombatSnapshot }) {
+  const missiles = incomingMissiles(snapshot, PLAYER_ID);
+  const flying = missiles.length > 0;
+  // A missile coming from ahead draws its arrow at the top of the ring, where the text would sit in a short window:
+  // then the text drops below the ring, which no arrow ever reaches.
+  const lane = missiles.some((missile) => Math.abs(missile.angle) <= AHEAD_ARROW_DEGREES) ? "below-ring" : "below-ram";
+  return <p className="missile-warning" data-lane={lane} aria-live="assertive" hidden={!flying}>{flying ? "Missile incoming!" : ""}</p>;
+}
+
+/** How far either side of straight ahead an arrow can still reach the text's usual place under the Rammer warning. */
+const AHEAD_ARROW_DEGREES = 50;
 
 /** The moves to learn in a training run, each with its done state for assistive tech. */
 function TrainingChecklist({ done }: { done: TrainingDone }) {
@@ -166,6 +187,15 @@ function HurtRing({ snapshot, fight }: { snapshot: CombatSnapshot; fight: FightL
   </svg>;
 }
 
+/** A red arrow on the same ring for each missile flying at the car, turned towards that missile. */
+function IncomingRing({ snapshot }: { snapshot: CombatSnapshot }) {
+  const missiles = incomingMissiles(snapshot, PLAYER_ID);
+  if (missiles.length === 0) return null;
+  return <svg className="incoming-ring" viewBox="-50 -50 100 100" aria-hidden="true">
+    {missiles.map((missile) => <path key={missile.id} className="incoming-mark" d="M-11 -40L0 -49.5L11 -40L4 -40L4 -34L-4 -34L-4 -40Z" transform={`rotate(${missile.angle})`} />)}
+  </svg>;
+}
+
 /** What the driver just did: a car wrecked, or the name of the medal it earned. */
 const Callout = memo(function Callout({ text, medal }: { text: string | null; medal: boolean }) {
   return <p className="callout" role="status">{text && <span key={text} className={medal ? "callout-medal" : undefined}>{text}</span>}</p>;
@@ -175,6 +205,7 @@ function FightOverlay({ snapshot, fight }: { snapshot: CombatSnapshot; fight: Fi
   const shown = currentCall(fight, snapshot.tick);
   return <>
     <HurtRing snapshot={snapshot} fight={fight} />
+    <IncomingRing snapshot={snapshot} />
     <Callout text={shown?.text ?? null} medal={shown?.medal ?? false} />
   </>;
 }
@@ -224,6 +255,7 @@ export function DriveHud({ snapshot, fight = NO_FIGHT }: { snapshot: CombatSnaps
     <div className={`hud${isCritical(player) ? " hud-critical" : ""}`}>
       <CarPanel player={player} mines={minesOut(snapshot)} />
       <ScanPanel snapshot={snapshot} player={player} />
+      <MissileWarning snapshot={snapshot} />
       <FightOverlay snapshot={snapshot} fight={fight} />
     </div>
   );
@@ -254,6 +286,7 @@ export function Hud({ snapshot, fight = NO_FIGHT, onRestart, muted, onToggleSoun
         <div className="hud-stats"><span>Bots left {match.botsAlive}/{bots}</span></div>
         <RamWarning snapshot={snapshot} />
       </div>
+      <MissileWarning snapshot={snapshot} />
       <div className="hud-actions">
         {onPause && <PauseButton onPause={onPause} />}
         <SoundSwitch muted={muted} onToggle={onToggleSound} />
