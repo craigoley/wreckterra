@@ -703,12 +703,13 @@ function createMatch(place: Place, options: CombatOptions, freeDrive: CombatOpti
       return other.alive && other.playerId !== car.playerId && gap <= LOCK_RANGE
         && place.cover(car.x, car.z, other.x - car.x, other.z - car.z, gap) >= gap;
     };
+    // The angle first: it is far cheaper than a ray through the city, and most cars are not in the cone.
     const kept = carById(car.lockId);
-    if (kept && visible(kept) && angleTo(kept) <= LOCK_KEEP_CONE) return;
+    if (kept && angleTo(kept) <= LOCK_KEEP_CONE && visible(kept)) return;
     let best: Car | null = null;
     let bestDistance = Infinity;
     for (const other of cars) {
-      if (!visible(other) || angleTo(other) > LOCK_CONE) continue;
+      if (angleTo(other) > LOCK_CONE || !visible(other)) continue;
       const d = Math.hypot(other.x - car.x, other.z - car.z);
       if (d < bestDistance) {
         bestDistance = d;
