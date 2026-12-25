@@ -1,4 +1,4 @@
-import { lazy, memo, Suspense, useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
+import { lazy, memo, Suspense, useCallback, useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from "react";
 import cityFile from "../public/maps/midtown/city.json";
 import { Garage, RewardSummary } from "./game/Garage";
 import { Hud, PausePanel } from "./game/Hud";
@@ -139,6 +139,8 @@ function CombatSurface({ city, place, vehicle, difficulty, training, challenge, 
   const graphicsRef = useRef<GraphicsState>("ok");
   const [failure, setFailure] = useState<string | null>(null);
   const award = useMatchReward(progress, snapshot, vehicle, place, training);
+  // The goal follows the saved profile, so a win saved from another tab moves it as it moves RewardSummary.
+  const { profile } = useSyncExternalStore(progress.subscribe, progress.state, progress.state);
   const [trained, setTrained] = useState<TrainingDone>(NO_TRAINING_DONE);
   const [shared, setShared] = useState<{ outcome: ShareOutcome; url: string } | null>(null);
   const status = snapshot?.match.status;
@@ -235,7 +237,7 @@ function CombatSurface({ city, place, vehicle, difficulty, training, challenge, 
   const endedTick = won && !training ? result.endedTick : null;
   const myTicks = endedTick !== null && endedTick >= 1 && endedTick <= MATCH_TICKS ? endedTick : null;
   // One next thing to try. A training run, an accepted challenge's own comparison and a place with no tour name offer none.
-  const goal = result && award && !training && !challenge ? nextGoal(progress.state().profile, award.record, SUGGESTED_PLACES.map((p) => p.name)) : null;
+  const goal = result && award && !training && !challenge ? nextGoal(profile, award.record, SUGGESTED_PLACES.map((p) => p.name)) : null;
   const goalPlace = goal?.kind === "city" ? SUGGESTED_PLACES.find((p) => p.name === goal.place) : undefined;
   const shareLink = () => {
     if (myTicks === null || !result) return;

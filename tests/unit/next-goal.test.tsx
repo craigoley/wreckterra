@@ -255,3 +255,20 @@ it("WRECK-T55: training, an accepted challenge and a place with no tour name off
   expect(savedMatches().at(-1)).toMatchObject({ passport: null, outcome: "won" });
   expect(TOUR).toHaveLength(4);
 });
+
+it("WRECK-T55: the offered city follows a win saved from another tab, with the reward line", async () => {
+  openApp();
+  fireEvent.click(screen.getByRole("radio", { name: /Normal/ }));
+  fireEvent.click(screen.getByRole("button", { name: /Rivet/ }));
+  await pressPlay();
+  const won = finish("won", 6000);
+  expect(actions()[0]).toBe(`Play ${CHICAGO}`);
+  expect(won.getByText(`Next on the World Tour: ${CHICAGO}`)).toBeTruthy();
+
+  // Another tab wins the offered city and saves; this tab hears the storage event.
+  seed(...savedMatches(), rec("other-tab", { passport: CHICAGO, ticks: 6100 }));
+  act(() => { window.dispatchEvent(new StorageEvent("storage", { key: PROFILE_KEY })); });
+  expect(won.getByText(`Next on the World Tour: ${SAN_FRANCISCO}`)).toBeTruthy();
+  expect(actions()[0]).toBe(`Play ${SAN_FRANCISCO}`);
+  expect(won.queryByRole("button", { name: `Play ${CHICAGO}` })).toBeNull();
+});
