@@ -51,8 +51,9 @@ async function thumbs(page: Page): Promise<Drive> {
 const look = (page: Page) =>
   page.evaluate(() => {
     const stats = [...document.querySelectorAll(".hud-stats > span")].map((stat) => stat.textContent).join("\n");
-    // Most cars are dots. The Rammer is a diamond, so its place is the middle of its corners.
-    const cars = [...document.querySelectorAll<SVGGraphicsElement>(".radar circle[cx], .radar polygon[aria-label]")].map((car) => {
+    // Most cars are dots. The Rammer is a diamond and the Minelayer a square, so their place is the middle of the shape.
+    // A missile is a dot too, but nothing to drive at.
+    const cars = [...document.querySelectorAll<SVGGraphicsElement>(".radar circle[cx]:not(.radar-missile), .radar polygon[aria-label], .radar rect[aria-label]")].map((car) => {
       const box = car.getBBox();
       return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
     });
