@@ -8,7 +8,8 @@ import type { EventBus } from "../sim/world";
 import { CombatEffects, wantsCalm } from "./CombatEffects";
 import { createCarModel, WHEEL_RADIUS } from "./carModel";
 import { angleDelta, ChaseCamera, type CameraRebase, type ChaseTarget, type FrameShift } from "./ChaseCamera";
-import { createCityMaterials, createSkyGeometry, FACADE_PALETTES, facadeVariant, GROUND_FLOOR_M, HAZE, ROAD_TILE_M, SKY_TOP, TILE_HEIGHT_M, TILE_WIDTH_M, type CityMaterials } from "./cityMaterials";
+import { cityLook, type CityLook } from "./cityLook";
+import { createCityMaterials, createSkyGeometry, FACADE_PALETTES, facadeVariant, GROUND_FLOOR_M, ROAD_TILE_M, TILE_HEIGHT_M, TILE_WIDTH_M, type CityMaterials } from "./cityMaterials";
 import { FRAME_WINDOW, nextQuality, QUALITY_LEVELS, renderPixelRatio, sustainedFrameTime, type QualityLevel } from "./quality";
 import type { Held } from "./TouchControls";
 
@@ -402,14 +403,14 @@ const CityMeshes = memo(function CityMeshes({ city, materials, pose }: { city: C
 
 
 /** Sky and street as bare colours, for the paint and metal of the cars to mirror. */
-function Reflections({ onReady }: { onReady: (texture: Texture | null) => void }) {
+function Reflections({ skyTop, onReady }: { skyTop: string; onReady: (texture: Texture | null) => void }) {
   const gl = useThree((s) => s.gl);
   useEffect(() => {
     const maker = new PMREMGenerator(gl);
     const room = new Scene();
     const dome = new SphereGeometry(10, 16, 12);
     const position = dome.getAttribute("position");
-    const [ground, horizon, top] = [new Color("#3a3a3d"), new Color("#ffe6c4").multiplyScalar(1.5), new Color(SKY_TOP)];
+    const [ground, horizon, top] = [new Color("#3a3a3d"), new Color("#ffe6c4").multiplyScalar(1.5), new Color(skyTop)];
     const colors: number[] = [];
     for (let i = 0; i < position.count; i += 1) {
       const y = position.getY(i) / 10;
@@ -425,7 +426,7 @@ function Reflections({ onReady }: { onReady: (texture: Texture | null) => void }
     maker.dispose();
     onReady(target.texture);
     return () => { onReady(null); target.dispose(); };
-  }, [gl, onReady]);
+  }, [gl, skyTop, onReady]);
   return null;
 }
 
@@ -694,7 +695,7 @@ function LockReticle({ live }: { live: MutableRefObject<CombatSnapshot> }) {
 }
 
 /** The sun follows the car so one small, sharp shadow map covers what is on screen. */
-function Sun({ pose, shadowSize }: { pose: RefObject<ChaseTarget>; shadowSize: number }) {
+function Sun({ pose, shadowSize, look }: { pose: RefObject<ChaseTarget>; shadowSize: number; look: CityLook }) {
   const light = useRef<DirectionalLight>(null);
   const scene = useThree((s) => s.scene);
   useEffect(() => {
@@ -707,12 +708,12 @@ function Sun({ pose, shadowSize }: { pose: RefObject<ChaseTarget>; shadowSize: n
     const l = light.current;
     const p = pose.current;
     if (!l || !p) return;
-    l.position.set(p.x + 45, 80, p.z + 30);
+    l.position.set(p.x + look.sunOffset[0], look.sunOffset[1], p.z + look.sunOffset[2]);
     l.target.position.set(p.x, 0, p.z);
     l.target.updateMatrixWorld();
   }, -1);
   return (
-    <directionalLight key={shadowSize} ref={light} intensity={3.1} color="#ffe2b4" castShadow={shadowSize > 0}
+    <directionalLight key={shadowSize} ref={light} intensity={look.sunIntensity} color={look.sunColor} castShadow={shadowSize > 0}
       shadow-mapSize={[Math.max(1, shadowSize), Math.max(1, shadowSize)]} shadow-camera-left={-70} shadow-camera-right={70}
       shadow-camera-top={70} shadow-camera-bottom={-70} shadow-camera-near={1} shadow-camera-far={240} shadow-bias={-0.0004} shadow-normalBias={0.05} />
   );
@@ -785,7 +786,9 @@ export function CityScene({ city, match, shift, bus, colors, maxSpeed }: CitySce
   const rebase = useRef<CameraRebase | null>(null);
   const fleet = useMemo<FleetEntry[]>(() => match.snapshot().vehicles.map((v) => ({ id: v.playerId, kind: v.kind, bot: v.bot, ...(v.role ? { role: v.role } : {}) })), [match]);
   const paints = useMemo(() => fleetPaint(fleet, colors), [fleet, colors]);
-  const materials = useMemo(() => createCityMaterials(), []);
+  // The look is fixed for the scene's life, so a World Drive square keeps the sky and the materials.
+  const [look] = useState(() => cityLook(city.origin));
+  const materials = useMemo(() => createCityMaterials(look), [look]);
   useEffect(() => () => materials.dispose(), [materials]);
   return (
     <div className="city-stage" style={{ position: "absolute", inset: 0 }}>
@@ -798,11 +801,11 @@ export function CityScene({ city, match, shift, bus, colors, maxSpeed }: CitySce
               gl.domElement.addEventListener("webglcontextlost", (event) => { event.preventDefault(); setLost(true); });
               gl.domElement.addEventListener("webglcontextrestored", () => { setLost(false); setEpoch((n) => n + 1); });
             }}>
-            <color attach="background" args={[HAZE]} />
-            <fog attach="fog" args={[HAZE, 110, 620]} />
-            <hemisphereLight args={["#d2dcec", "#b5a48e", 2.2]} />
-            <Sun pose={pose} shadowSize={QUALITY_LEVELS[level]!.shadow} />
-            <Reflections onReady={setSheen} />
+            <color attach="background" args={[look.haze]} />
+            <fog attach="fog" args={[look.haze, look.fogNear, look.fogFar]} />
+            <hemisphereLight args={[look.hemiSky, look.hemiGround, look.hemiIntensity]} />
+            <Sun pose={pose} shadowSize={QUALITY_LEVELS[level]!.shadow} look={look} />
+            <Reflections skyTop={look.skyTop} onReady={setSheen} />
             <SkyDome materials={materials} />
             <CityMeshes city={city} materials={materials} pose={pose} />
             <Hub match={match} live={live} pose={pose} shift={shift} rebase={rebase} />
