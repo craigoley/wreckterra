@@ -4,14 +4,15 @@
 # Any doubt builds. Vercel clones only the last 10 commits, so a base may be missing.
 # The same file is in every managed repository; core's docs/fleet-standard.md explains it.
 unused=(':(exclude,top)plan' ':(exclude,top)docs' ':(exclude,top).github' ':(exclude,top).remudero' ':(exclude,top,glob)*.md')
-same() { git diff --quiet "$1" "$2" -- ':(top)' "${unused[@]}"; }
+same() { git diff --quiet "$1" "$2" -- ':(top)' "${unused[@]}" 2>/dev/null; } # false when a commit is missing
 
 base="$VERCEL_GIT_PREVIOUS_SHA" # the last successful deployment of this branch
 if [ "$VERCEL_ENV" = "preview" ] && [ -z "$base" ]; then
-  # A new branch has no deployment yet. Compare with the newest squash merge on main that it contains. GitHub
-  # commits those and ends the title with the pull request's number, which tells them from Dependabot's and web
-  # edits' commits. A branch that has a deployment is never compared with main: its preview may show other work.
-  base=$(git log --first-parent --no-merges --committer='<noreply@github.com>' --format='%H %s' HEAD | grep -m1 -E ' \(#[0-9]+\)$' | cut -d' ' -f1)
+  # A new branch has no deployment yet. Compare with the newest squash merge on main before HEAD. GitHub commits
+  # those and ends the title with the pull request's number, which tells them from Dependabot's and web edits'
+  # commits. HEAD is left out, because a web edit may have such a title too. A branch that has a deployment is
+  # never compared with main: its preview may show other work.
+  base=$(git log --first-parent --no-merges --committer='<noreply@github.com>' --format='%H %s' HEAD^ | grep -m1 -E ' \(#[0-9]+\)$' | cut -d' ' -f1)
 fi
 # The same commit again is a redeploy, for example to pick up a new setting, so it builds. A quick revert
 # matches the last deployment while the change it undoes is still building, so HEAD^ is compared too.
