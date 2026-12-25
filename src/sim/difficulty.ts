@@ -51,7 +51,7 @@ export const DEFAULT_MATCH_DIFFICULTY: Difficulty = "normal";
 
 const RULES: Record<Difficulty, BotRules> = {
   normal: { botDamageScale: 0.45, botSpread: 0.045, botGraceTicks: 240, botGunAlignment: 0.14, botMissileChance: 0.05 },
-  easy: { botDamageScale: 0.22, botSpread: 0.1, botGraceTicks: 420, botGunAlignment: 0.09, botMissileChance: 0.02, botAttackers: 1 },
+  easy: { botDamageScale: 0.22, botSpread: 0.1, botGraceTicks: 420, botGunAlignment: 0.09, botMissileChance: 0.005, botAttackers: 1 },
   hard: { botDamageScale: 0.62, botSpread: 0.032, botGraceTicks: 150, botGunAlignment: 0.18, botMissileChance: 0.08 },
 };
 
