@@ -1,0 +1,92 @@
+- id: WRECK-T61
+  title: Warn the player when a bot with missiles locks onto their car, naming that bot on screen and ringing it on the radar, so the player can turn out of its sights before it fires
+  repo: wreckterra
+  depends_on: []
+  priority: 1
+  type: implement
+  verify: auto
+  principles:
+    tdd: strict
+  budget_usd: 18
+  risk: high
+  band_meaning: span
+  origin: architect
+  files:
+    - src/game/fight.ts
+    - src/game/incoming.ts
+    - src/game/Hud.tsx
+    - src/styles.css
+    - tests/unit/locked-on.test.tsx
+  status: queued
+  attempts: 0
+  rationale: |
+    Research: the roadmap (https://github.com/craigoley/wreckterra/blob/HEAD/plan/roadmap.md) lists Decided goal 7, "Every hit tells you something": "A player always knows who hit them, from where, and what they just did, and a wreck feels bigger than a scratch. Players who asked for less motion or no sound still get all of it." This task is for Decided goal 7. The feel checklist that goal 2 names (plan/feel-checklist.md, line 3) asks for the same thing: "a missile lock is obvious".
+    What the player notices: today the player's own lock is obvious ("LOCKED" in the car panel, a red ring in the street and the lock tone). A bot's lock on the player is invisible. The first sign is "Missile incoming!" (WRECK-T57), and by then the missile is already flying. After this task, as soon as a bot that still has missiles locks onto the player's car, the screen says "Rivet has a lock on you" (or "2 cars have a lock on you"). That bot's dot on the radar gets a red ring. The line goes away when the bot loses the lock, runs out of missiles or is wrecked. A player who sees it can swing out of that bot's nose, put a building between them or pull away before the shot, and a player under fire learns which car to deal with first. This matters most once a bot has fired: it keeps its lock through its 40-tick missile cooldown, and today nothing says another missile is coming from it. The same line shows during a World Drive encounter. It is text and a radar mark, so a player with the sound off gets all of it. With reduced motion asked for, it does not pulse.
+    Settled by lookup: is this already filed or decided? -> not filed, and named as later work twice. WRECK-T57's note leaves "a warning when a bot first locks on before it fires" for a later goal-7 task. WRECK-T59's note and WRECK-T60's note leave it until WRECK-T57 had merged. WRECK-T57 and WRECK-T59 are now merged. No shard in plan/tasks.d shows a bot's lock on the player.
+    Settled by lookup: which goal comes first? -> goal 7. Goal 1 (World Drive) is reached: WRECK-T26 and T28 to T37 are merged. Goal 2 has no device report naming another missed line of plan/feel-checklist.md (WRECK-T52 and T53 merged, WRECK-T54 closed by PR #184). Goal 3 is merged (WRECK-T5, T20, T22, T30, T38). Goal 4 comes last. Goal 5 is live (WRECK-T39). Goal 6 is reached (Rammer WRECK-T43, Minelayer WRECK-T51). Goal 7 has the attacker marks of PR #193, the incoming-missile warning (WRECK-T57) and the named wreck (WRECK-T59) merged, and the lock-on warning is the one piece its own notes leave open. Goal 8 is reached (WRECK-T56). Goal 9's picked-place slice is open PR #209 (WRECK-T60).
+    Settled by lookup: does the game already know which bot is locked onto the player? -> yes. Every car in the snapshot has `lockId: string | null`, `missiles`, `alive` and an optional `role` of "rammer" or "minelayer" (CombatVehicleState in src/sim/contracts.ts, https://github.com/craigoley/wreckterra/blob/HEAD/src/sim/contracts.ts). src/sim/combat.ts updateLock sets each car's lockId to the nearest visible car inside its nose cone (LOCK_RANGE 55 m, LOCK_CONE 0.4 rad, kept up to LOCK_KEEP_CONE 0.7 rad, blocked by buildings). So nothing in src/sim changes, and seeded matches replay exactly as before.
+    Settled by lookup: which bots can fire on that lock? -> only gunners. In src/sim/bots.ts the missile command needs `self.missiles > 0 && self.lockId !== null`. The Rammer returns before the missile line and the Minelayer's command starts with `!minelayer`. So the warning counts only cars with no role and at least one missile. Otherwise a Rammer or an empty gunner would raise a false alarm.
+    Settled by lookup: does the HUD already show a bot's lock on the player? -> no. src/game/Hud.tsx reads lockId only as `me.lockId === v.playerId` in radarMarks and `!!player.lockId` in CarPanel, which is the player's own lock. MissileWarning and RamWarning are the only warnings, and DriveHud renders MissileWarning.
+    Settled by lookup: is there a name helper to reuse? -> not exported yet. src/game/fight.ts keeps `CAR_NAMES` private, and wreckLine names a car inline ("The Rammer" for the Rammer role, else CAR_NAMES of its kind). This task exports one `carName(` that wreckLine and the new finder both use, so the warning and the wreck line always name a car the same way.
+    Settled by lookup: why no tone? -> on Normal a bot rolls botMissileChance 0.05 a tick once locked (src/sim/difficulty.ts), so a fresh lock is often followed within half a second by WRECK-T57's incoming tone. Two warning tones back to back would blur into one, and a lock tone would also need src/App.tsx and src/game/WorldDrive.tsx to track each bot's previous lock, because cuesFor sees only the player's own lock. src/App.tsx is edited by open PR #209. The roadmap's "no sound still get all of it" asks for the warning to be visible, and this task makes it visible. A tone can be a later task if a play report asks for one.
+    Settled by lookup: does it clash with open work? -> no. Open PR #209 (WRECK-T60) edits src/progress/place-bests.ts, src/progress/next-goal.ts and src/App.tsx, none of which this task touches.
+    Settled by lookup: is it copied from an existing game? -> no. The text is plain English and the car names are this repository's own.
+    Docs: README.md does not describe the HUD (WRECK-T57 found no HUD or sound lines in it), so it needs no change.
+    Sizing (Rule 19): risk high, band_meaning span. The finder (incoming.ts with the shared name in fight.ts) and the HUD that shows it (Hud.tsx, styles.css) must land together. A finder nothing shows changes nothing a player sees. A HUD line with no finder has nothing to show, and the class names must match in Hud.tsx and styles.css.
+  design: |
+    INVARIANT missile-warning: "Missile incoming!", its ring arrow and its radar dot still show while a bot missile flies at the player and clear when it is gone (WRECK-T57).
+    INVARIANT drive-missile-warning: the World Drive HUD still shows the incoming-missile warning (WRECK-T57).
+    INVARIANT ram-warning: the Rammer still shows on the radar and "Rammer charging!" still shows when it charges (WRECK-T43).
+    INVARIANT wreck-words: the wreck line still names the car, the weapon and the health that car had left in the same words (WRECK-T59).
+    INVARIANT drive-hud: the World Drive HUD still follows a missile and the player's own lock in an encounter (WRECK-T36).
+    1. src/game/fight.ts: export `carName(car: { kind: VehicleKind; role?: "rammer" | "minelayer" }): string`, which gives "The Rammer" for the Rammer role and CAR_NAMES of its kind for any other car. wreckLine uses it in place of its inline name, and its words do not change. followFight, hurtMarks and the medals are unchanged.
+    2. src/game/incoming.ts exports `export interface LockedOn { id: string; name: string; angle: number; metres: number }` and `export function lockedOnPlayer(snapshot: CombatSnapshot, playerId: string): LockedOn[]`. It returns every car that is alive, is not the player, has `lockId === playerId`, has no `role`, and has `missiles > 0`, sorted nearest first. `name` is `carName(` of that car. `angle` and `metres` use the same projection as incomingMissiles. It returns an empty list when the player's car is missing or wrecked. It reads only. incomingMissiles is unchanged.
+    3. src/game/Hud.tsx:
+       - A new `LockWarning({ snapshot })` renders `<p className="lock-warning" aria-live="polite" hidden={...}>`. The text is "<name> has a lock on you" when lockedOnPlayer( returns one car and "<n> cars have a lock on you" when it returns more. The paragraph is empty and hidden when the list is empty, or while incomingMissiles( returns a missile, because "Missile incoming!" then has the line. Hud renders it beside MissileWarning and RamWarning. DriveHud renders it beside MissileWarning.
+       - radarMarks sets a new `lockingYou: true` on the mark of each bot in lockedOnPlayer(. Its dot is drawn with the class `radar-locking`, a red ring around the dot. The circle, the Rammer diamond, the Minelayer square, the missile dot, the player's own `locked` mark and the pinning to the rim are unchanged.
+    4. src/styles.css: `.lock-warning` uses the shape of `.missile-warning` in amber and sits just below it. `.radar-locking` draws a red ring around a radar dot with a gentle pulse. `@media (prefers-reduced-motion: reduce)` turns the pulse off.
+    5. Nothing in src/sim, src/game/sound.ts, src/App.tsx or src/game/WorldDrive.tsx changes.
+    6. tests/unit/locked-on.test.tsx, with these exact titles (the acceptance proofs name them):
+       - "WRECK-T61: the finder returns only bots with missiles that are locked onto the player, nearest first": using snapshots built by hand, a gunner with missiles locked on the player is found with its name and an angle of 180 when it is straight behind. A gunner locked on another bot, a gunner with 0 missiles, a wrecked gunner, the Rammer and the Minelayer locked on the player, and the player's own lock are not found. Two lockers come nearest first. A wrecked or missing player car gives an empty list.
+       - "WRECK-T61: the match HUD names the bot locked onto the player, rings it on the radar and clears when the lock is gone": a Hud given a snapshot with Rivet locked on the player shows "Rivet has a lock on you" and one `radar-locking` mark. With two lockers it shows "2 cars have a lock on you". Given the next snapshot with Rivet's lockId null, the text and the ring are gone.
+       - "WRECK-T61: the lock warning gives way to Missile incoming! while a missile flies at the player": a Hud given a snapshot with a locker and a missile flying at the player shows "Missile incoming!" and hides the lock line. The locker's radar ring still shows.
+       - "WRECK-T61: World Drive names the bot locked onto the car": DriveHud given a snapshot with a locked gunner shows "<name> has a lock on you" and the radar ring.
+  acceptance:
+    - claim: "invariant:missile-warning — Missile incoming!, its arrow and its radar dot still show while a bot missile flies at the player and clear after"
+      kind: guard
+      proof: "unit test: WRECK-T57: the match HUD warns of a missile flying at the player, points at it and clears when it is gone"
+    - claim: "invariant:drive-missile-warning — the World Drive HUD still shows the incoming-missile warning"
+      kind: guard
+      proof: "unit test: WRECK-T57: World Drive warns of a missile flying at the car"
+    - claim: "invariant:ram-warning — the Rammer still shows on the radar and still warns when it charges"
+      kind: guard
+      proof: "unit test: WRECK-T43: the rammer looks different, shows on the radar and warns when it charges"
+    - claim: "invariant:wreck-words — the wreck line still names the car, the weapon and the health that car had left in the same words"
+      kind: guard
+      proof: "unit test: WRECK-T59: the wreck line names the car, the weapon and the health that car had left"
+    - claim: "invariant:drive-hud — the World Drive HUD still follows a missile and the player's own lock in an encounter"
+      kind: guard
+      proof: "unit test: WRECK-T36: the World Drive HUD follows a missile and the lock in an encounter"
+    - claim: "The finder returns only bots with missiles that are locked onto the player, nearest first, each with its name and direction"
+      proof: "unit test: WRECK-T61: the finder returns only bots with missiles that are locked onto the player, nearest first"
+    - claim: "The match HUD names the bot locked onto the player, rings it on the radar, and clears both when the lock is gone"
+      proof: "unit test: WRECK-T61: the match HUD names the bot locked onto the player, rings it on the radar and clears when the lock is gone"
+    - claim: "The lock line gives way to Missile incoming! while a missile flies at the player"
+      proof: "unit test: WRECK-T61: the lock warning gives way to Missile incoming! while a missile flies at the player"
+    - claim: "The World Drive HUD shows the same lock warning"
+      proof: "unit test: WRECK-T61: World Drive names the bot locked onto the car"
+    - claim: "The finder is exported from the incoming module"
+      proof: "grep: export function lockedOnPlayer( in src/game/incoming.ts"
+    - claim: "The HUD calls the finder (the runtime call site)"
+      proof: "grep: lockedOnPlayer( in src/game/Hud.tsx"
+  falsifier: |
+    Each of these should fail a test:
+    - Warn for any car whose lockId is the player, the Rammer and the Minelayer included: the finder test finds them.
+    - Warn for a gunner with no missiles left: the finder test finds it.
+    - Read the player's own lockId instead of the bots': the finder test and the HUD test fail.
+    - Keep the line after the bot's lock is gone: the HUD test still finds it on the second snapshot.
+    - Show both lines while a missile flies: the gives-way test finds the lock line.
+    - Render LockWarning in Hud but not DriveHud: the World Drive test fails.
+    - Rename a car in carName: the WRECK-T59 wreck-words guard fails.
+  note: |
+    Filed by the architect (PLAN expand) for roadmap Decided goal 7, as the follow-up that WRECK-T57's, WRECK-T59's and WRECK-T60's notes name. It changes nothing in src/sim, so seeded replays are unchanged. It shares no file with open PR #209. Left out on purpose: a lock tone (see the rationale), and naming the firing car in "Missile incoming!", which would change WRECK-T57's tested text. Physical-device receipts stay with WRECK-T6.
