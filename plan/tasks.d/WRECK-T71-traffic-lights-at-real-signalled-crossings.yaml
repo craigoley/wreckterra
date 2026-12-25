@@ -1,0 +1,120 @@
+- id: WRECK-T71
+  title: Put a traffic light over the street at every crossing that the map says has signals, standing upright in the American cities and hanging sideways in Shibuya, so a city's junctions look like that city's and not like empty asphalt
+  repo: wreckterra
+  depends_on: []
+  priority: 1
+  type: implement
+  verify: auto
+  principles:
+    tdd: strict
+  budget_usd: 20
+  risk: high
+  band_meaning: span
+  origin: architect
+  files:
+    - src/maps/city-compiler.ts
+    - src/maps/midtown.ts
+    - src/maps/tile-city.ts
+    - src/game/trafficSignals.ts
+    - src/game/cityLook.ts
+    - src/game/CityScene.tsx
+    - public/maps/midtown/city.json
+    - public/maps/midtown/NOTICE.txt
+    - public/maps/chicago-loop/city.json
+    - public/maps/chicago-loop/NOTICE.txt
+    - public/maps/sf-downtown/city.json
+    - public/maps/sf-downtown/NOTICE.txt
+    - public/maps/shibuya/city.json
+    - public/maps/shibuya/NOTICE.txt
+    - tests/unit/traffic-signals.test.tsx
+  status: queued
+  attempts: 0
+  rationale: |
+    Research: the roadmap (https://github.com/craigoley/wreckterra/blob/HEAD/plan/roadmap.md) lists Decided goal 8, "Each city looks like itself": "Someone who sees a picture from two tour cities can tell which is which, by light, colour, streets and buildings ... The streets and the shapes of the buildings stay real, and a phone keeps its steady frame rate." This task is for Decided goal 8, the "streets" part. Wikipedia's "Traffic light" (https://en.wikipedia.org/wiki/Traffic_light) shows "Horizontally-mounted signals in Japan", says that in the United States "The signals must be arranged in red, amber, and green, either vertically (top to bottom) or horizontally", and notes that "the red light should be on the left side of a horizontal traffic signal, and vice versa for left-hand traffic". Japan drives on the left, so its horizontal red lamp is on the right.
+    What the player notices: today a city's streets have no traffic lights at all. Every junction of Midtown, The Loop, Downtown San Francisco and Shibuya is bare asphalt with lamp posts, although the pinned map data marks 86, 110, 110 and 47 of their crosswalks as controlled by signals ("crossing":"traffic_signals" on the crossing footways in public/maps/*/source.osm.json). After this task, a traffic light on a pole and arm hangs over the street at each of those real crossings, facing the oncoming cars. In the American cities its head stands upright with red at the top and green at the bottom. In Shibuya it hangs sideways with Japan's blue-green on the left and red on the right. The two streets of a junction show opposite lights, one red and one green. A chase down The Loop's avenues or across Shibuya's junctions now passes under real signals, and a picture of a Shibuya junction no longer has the bare look of every other city.
+    Settled by lookup: is this already filed or decided? -> no. No shard in plan/tasks.d mentions traffic lights or signals as street furniture. WRECK-T70's note names "Japan's diamond marking before a crosswalk and painted words" and keep-left driving as later goal-8 work, not signals. PR #237 (merged) left "rivers, bridges, fountains and statues" for later and #238 (merged) adds missing landmarks; neither draws signals. The one open pull request, #241 ("fix(sim): keep cars fast off the road"), is in src/sim.
+    Settled by lookup: which goal comes first? -> goal 8, the earliest goal with work left that can be built without the owner. Goals 1, 3, 5, 6, 7 and 9 are reached (WRECK-T26 and T28 to T37; T5, T20, T22, T30, T38, T69; T39; T43, T51; T57, T59, T61, T65 to T68; T55, T58, T60). Goal 2's feel-checklist lines all have merged work, and github.com/craigoley/wreckterra/issues has no open issue or play report naming a missed line. Goal 4 needs an online service, which is in "Not now" until the owner approves one. Goal 8 has light and colour (T56), buildings and landmarks (#237, #238) and Shibuya's centre line (T70) merged; street furniture is the part with nothing yet. The roadmap has no Proposed goal.
+    Settled by lookup: is the data real, or would this invent signals? -> real. The pinned sources carry no nodes tagged highway=traffic_signals, but they carry the crossing footways tagged crossing=traffic_signals, each drawn across a street from kerb to kerb. A light is placed only where such a crossing meets a compiled street. Live places from map tiles get none, because the OpenMapTiles transportation layer carries no crossing tags; src/maps/tile-city.ts already gives live cities no trees or lamps for the same reason ("no tile carries them").
+    Settled by lookup: does it need new map downloads? -> no. source.osm.json and its SHA-256 do not change; only city.json is recompiled from it with `node scripts/acquire-city.mjs <id> --compile-only` (and scripts/acquire-midtown.mjs --compile-only), which tests/unit/pinned-cities.test.ts and tests/unit/city-compiler.test.ts already check byte for byte.
+    Settled by lookup: does it touch the rules or a replay? -> no. Lights are drawn only; they are not solid and nothing in src/sim reads them, so seeded matches, Training and World Drive replay exactly as before.
+    Settled by lookup: does it keep the phone's frame rate? -> yes. All lights of a city are three instanced draw calls (pole and arm, red-lit heads, green-lit heads), about the cost of the lamp posts, whose two instanced meshes already draw hundreds of posts.
+    Settled by lookup: is it original? -> yes. A plain box head with round lenses, built by this repository's own geometry code.
+    Docs: each pinned city's NOTICE.txt states what city.json compiles to, so its count line gains the number of traffic lights. README.md does not list street furniture, so it needs no change.
+    Sizing (Rule 19, #588 merits test): risk high with band_meaning span. The files touch the compiler and its data (src/maps, public/maps) and the scene (src/game). The task asserts one cross-file outcome that no half can meet alone: "WRECK-T71: the city scene hangs Shibuya's lights sideways and the other cities' upright" renders the pinned Shibuya city.json and passes only when the compiler wrote its signals into the committed file AND the scene draws them in the look's style. A compiler-only task shows the player nothing, and a scene-only task has no lights to draw.
+  design: |
+    INVARIANT pinned-city-bytes: every pinned tour city is still a SHA-verified OpenStreetMap extract whose city.json is exactly the compiler's output (WRECK-T19).
+    INVARIANT compiler-deterministic: the city compiler still yields the same bytes for the same snapshot, equal to the committed Midtown city.json (WRECK-T11).
+    INVARIANT training-replay: Training and World Drive still replay exactly as before (WRECK-T62).
+    INVARIANT match-replay: a match without training still replays exactly as before (WRECK-T24).
+    INVARIANT few-draw-calls: the 3D city still merges into few draw calls (WRECK-T11).
+    INVARIANT default-look: Midtown, Training and places that are not tour cities keep today's sky, light and colours (WRECK-T56).
+    INVARIANT centre-lines: every place other than Shibuya keeps its double yellow centre line (WRECK-T70).
+    INVARIANT one-view-handoff: a city scene given a new World Drive square still keeps its canvas, materials and graphics level (WRECK-T33).
+    1. src/maps/city-compiler.ts:
+       - `export interface TrafficSignal { x: number; z: number; heading: number; reach: number }`: where the pole stands, the heading of travel on the street it controls (radians, the same convention as Spawn.heading), and how far the arm reaches over the street, in metres. All rounded with round2/round3 like the rest of the file.
+       - CityData gains `signals?: TrafficSignal[]` (optional, so hand-built cities in tests and cities cached by earlier versions stay valid).
+       - In compileCity, after the roads are read: for each way tagged highway=footway (or highway=path) with crossing=traffic_signals, find the compiled road it crosses: first a node id it shares with a road's nodeIds, else the first road segment its segments intersect (segmentsIntersect). With none, skip it. The heading is the road's direction at that point, in point order. The pole stands at the end of the crossing way that lies to the right of that direction, pushed out so it is at least road.width / 2 + 0.6 m from the road's centre line; reach is that distance minus 0.8 m, clamped to 1.5 to 6 m. Drop a signal within 4 m of one already placed. Iterate ways in id order so the output is deterministic. Store them as `signals`, sorted by the crossing way id.
+       - Nothing else in compileCity changes, so every other field of every city.json keeps its bytes.
+    2. src/maps/midtown.ts parseCity: when `signals` is present it must be an array of entries with finite x, z, heading and reach (else "signal <i> is malformed"); when absent the parsed city has `signals: []`.
+    3. src/maps/tile-city.ts: the live city sets `signals: [] as TrafficSignal[]` beside trees and lamps, with the same reason in the comment (no tile carries crossing tags).
+    4. src/game/trafficSignals.ts (new):
+       - `export type SignalStyle = "vertical" | "horizontal";`
+       - `createSignalPostGeometry(): BufferGeometry`: a pole 5.4 m tall (radius 0.09) and an arm 1 m long along +x at its top, merged into one geometry, so one instance matrix scales the arm's length by reach.
+       - `createSignalHeadGeometry(style: SignalStyle, lit: "red" | "green"): BufferGeometry` with vertex colours: a dark housing ("#1d2023"), 1.0 m tall by 0.36 m wide for "vertical" or 1.0 m wide by 0.36 m tall for "horizontal", 0.28 m deep, and three round lenses on its face (+z). Vertical: red top, amber middle, green bottom. Horizontal: green on the left, amber middle, red on the right, as seen by the driver. The lit lens is bright (red "#ff3b2f", green "#2fe08a" upright, blue-green "#19d3b0" sideways); the other two are dark ("#2b2b2b").
+       - `signalLit(heading: number): "red" | "green"`: "green" when the street runs nearer the z axis (|cos heading| >= |sin heading| in the Spawn convention) and "red" otherwise, so the two streets of a junction show opposite lights.
+    5. src/game/cityLook.ts: CityLook gains `signal: SignalStyle` (a type-only import from trafficSignals.ts). DEFAULT_LOOK, Chicago and San Francisco are "vertical"; Shibuya is "horizontal". No other value of any look changes.
+    6. src/game/CityScene.tsx: CityMeshes takes `signalStyle` (from the `look` it already holds at its call site) and, from `city.signals ?? []`, draws three InstancedMeshes: the post geometry with the existing `street.post` material (so the pole thins out between the camera and the car like the lamp posts), and the red-lit and green-lit heads from `createSignalHeadGeometry(signalStyle, …)` with one shared MeshBasicMaterial({ vertexColors: true, toneMapped: false }), so a lit lens glows at Shibuya's dusk. Each post stands at (x, 0, z), turned so its arm points toward the street's centre line and scaled to reach; each head hangs under the arm's end at about 5.0 m, its face toward cars coming along heading. A city with no signals draws none of the three. Geometries and the head material are made once per scene and disposed with it, so a World Drive square handoff builds no new material.
+    7. Recompile public/maps/{midtown,chicago-loop,sf-downtown,shibuya}/city.json from their unchanged source.osm.json, and add the traffic-light count to the compiled-counts sentence of each NOTICE.txt.
+    8. src/sim does not change.
+    9. tests/unit/traffic-signals.test.tsx, with these exact titles (the acceptance proofs name them):
+       - "WRECK-T71: a crossing the map marks as signalled gets one traffic light at its kerb facing the traffic": a hand-built snapshot with one two-way street and a footway crossing tagged crossing=traffic_signals sharing a node with it gives exactly one signal: within 1 m of the crossing end to the right of the street's direction, at least width / 2 + 0.6 m from its centre line, heading along the street, reach in 1.5 to 6. The same snapshot with crossing=marked, crossing=uncontrolled, or a signalled crossing that meets no street gives none. Two compiles give the same bytes.
+       - "WRECK-T71: the pinned cities carry their real signalled crossings and live places carry none": parseCity of each committed city.json (Midtown, The Loop, Downtown San Francisco, Shibuya) has at least one signal and no more than the source's crossing=traffic_signals ways; every signal lies within 15 m of a road of that city. A live city from buildTileCity on the existing tile fixture has `signals: []`. parseCity of a city file without "signals" gives `signals: []`, and one with a NaN signal is refused.
+       - "WRECK-T71: the city scene hangs Shibuya's lights sideways and the other cities' upright": cityLook(Shibuya).signal is "horizontal" and every other look in CITY_LOOKS is "vertical". The horizontal head is wider than tall with its red lens right of its green; the vertical one taller than wide with red above green. Rendering the city scene for the pinned Shibuya city gives exactly three signal InstancedMeshes whose head instance counts add up to city.signals.length, using the horizontal head; for The Loop, the vertical head. A city with no signals adds no InstancedMesh.
+  acceptance:
+    - claim: "invariant:pinned-city-bytes — every pinned tour city is still a SHA-verified extract whose city.json is exactly the compiler's output"
+      kind: guard
+      proof: "unit test: WRECK-T19: every pinned tour city is a SHA-verified OpenStreetMap extract"
+    - claim: "invariant:compiler-deterministic — the city compiler still gives the same bytes as the committed Midtown city.json"
+      kind: guard
+      proof: "unit test: WRECK-T11: the city compiler is deterministic and yields buildings, roads and road spawns"
+    - claim: "invariant:training-replay — Training and World Drive still replay exactly as before"
+      kind: guard
+      proof: "unit test: WRECK-T62: Training and World Drive replay exactly as before"
+    - claim: "invariant:match-replay — a match without training still replays exactly as before"
+      kind: guard
+      proof: "unit test: WRECK-T24: a match without training replays exactly as before"
+    - claim: "invariant:few-draw-calls — the 3D city still merges into few draw calls"
+      kind: guard
+      proof: "unit test: WRECK-T11: the 3D city merges into few draw calls with outward walls and upward roofs"
+    - claim: "invariant:default-look — Midtown, Training and places that are not tour cities keep today's sky, light and colours"
+      kind: guard
+      proof: "unit test: WRECK-T56: Midtown, Training and other places keep today's look"
+    - claim: "invariant:centre-lines — every place other than Shibuya keeps its double yellow centre line"
+      kind: guard
+      proof: "unit test: WRECK-T70: every other place keeps today's double yellow centre line"
+    - claim: "invariant:one-view-handoff — a city scene given a new square still keeps its canvas, materials and graphics level"
+      kind: guard
+      proof: "unit test: WRECK-T33: a city scene given a new square keeps its canvas, materials and graphics level"
+    - claim: "A crossing the map marks as signalled gets one traffic light at its kerb, facing the traffic, and other crossings get none"
+      proof: "unit test: WRECK-T71: a crossing the map marks as signalled gets one traffic light at its kerb facing the traffic"
+    - claim: "The four pinned cities carry their real signalled crossings, and live places carry none"
+      proof: "unit test: WRECK-T71: the pinned cities carry their real signalled crossings and live places carry none"
+    - claim: "The city scene hangs Shibuya's lights sideways and the other cities' upright, in three draw calls"
+      proof: "unit test: WRECK-T71: the city scene hangs Shibuya's lights sideways and the other cities' upright"
+    - claim: "Shibuya's look names the sideways traffic light"
+      proof: 'grep: signal: "horizontal" in src/game/cityLook.ts'
+    - claim: "The city scene draws the signal heads (the runtime call site)"
+      proof: "grep: createSignalHeadGeometry( in src/game/CityScene.tsx"
+    - claim: "The committed Shibuya city file carries its traffic lights"
+      proof: 'grep: "reach": in public/maps/shibuya/city.json'
+  falsifier: |
+    Each of these should fail a test:
+    - Place lights at every crossing, or at junctions by rule: the crossing=marked and no-street cases of the first test fail.
+    - Compile signals but forget to recompile a city.json: the WRECK-T19 or WRECK-T11 byte guard fails, and the pinned-cities test finds no signals.
+    - Make signals required in parseCity: a cached or hand-built city without them is refused and the pinned-cities test fails.
+    - Give Shibuya "vertical", or draw every city in one style: the third test fails.
+    - Draw one mesh per light: the three-InstancedMesh count fails.
+    - Make lights solid or let src/sim read them: the WRECK-T62 and WRECK-T24 replay guards fail.
+    - Build a new head material on a square handoff: the WRECK-T33 guard fails.
+  note: |
+    Filed by the architect (PLAN expand) for roadmap Decided goal 8, the street-furniture part that no task has touched. It draws only and leaves src/sim alone, so no trace hash moves. Left out on purpose: lights that change colour over time (a static red or green reads in a still picture and costs nothing per frame), pedestrian signals, signals at places built from live tiles (no tile carries crossing tags, and inventing them would break "the streets stay real"), and moving Shibuya's poles to the left kerb for keep-left traffic. Any of these can be a later goal-8 task if a play report asks for it. Physical-device frame-rate receipts stay with WRECK-T6.
