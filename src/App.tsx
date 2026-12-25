@@ -19,7 +19,7 @@ import { createOffThreadCityBuild } from "./maps/off-thread-city";
 import { findPinnedCity, loadPinnedCity } from "./maps/pinned-cities";
 import { loadLiveCity, type LiveCityOutcome } from "./maps/tile-city";
 import { createProgressStore, saveOnInterruption, type ProgressStore } from "./progress/profile";
-import { earnedMedals, MEDAL_ORDER, readMedalBook, recordMedals, saveMedalBook } from "./progress/medals";
+import { earnedMedals, MEDAL_ORDER, MEDALS_KEY, readMedalBook, recordMedals, saveMedalBook } from "./progress/medals";
 import { nextGoal } from "./progress/next-goal";
 import { awardMatch, newMatchId, type Award } from "./progress/rewards";
 import { createCityMatch, MATCH_TICKS, PLAYER_ID } from "./sim/combat";
@@ -107,6 +107,21 @@ function useMedalBook(award: Award | null, fight: FightLog): MedalNote | null {
     const earned = earnedMedals(next);
     setNote({ matchId, fresh: MEDAL_ORDER.filter((medal) => earned.has(medal) && !before.has(medal)), earned });
     // Keyed on the match id alone: the fight log of a finished match no longer changes.
+  }, [matchId]);
+  // Another tab saving to the shared book moves the earned set, so the next medal offered is never one already won.
+  // The first-time notices of this match stay as they were; medals only ever join the set.
+  useEffect(() => {
+    if (matchId === undefined) return undefined;
+    const onStorage = (event: StorageEvent) => {
+      if (event.key !== null && event.key !== MEDALS_KEY) return;
+      const saved = earnedMedals(readMedalBook());
+      setNote((current) => {
+        if (!current || current.matchId !== matchId || MEDAL_ORDER.every((medal) => !saved.has(medal) || current.earned.has(medal))) return current;
+        return { ...current, earned: new Set([...current.earned, ...saved]) };
+      });
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
   }, [matchId]);
   return note?.matchId === matchId ? note : null;
 }

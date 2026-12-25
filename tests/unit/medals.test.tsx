@@ -190,6 +190,28 @@ it("WRECK-T58: the results name a medal earned for the first time and not one ea
   expect(earnedMedals(readMedalBook())).toEqual(new Set(["untouched"]));
 });
 
+it("WRECK-T58: a medal another tab earns moves the offered medal on and keeps this match's notices", async () => {
+  seed(...wonEverywhere(6000));
+  await startMatch();
+  const won = winUntouched();
+  expect(won.getByText("New medal: Hardly a scratch")).toBeTruthy();
+  expect(won.getByText("Next medal: Double wreck — two wrecks in a row")).toBeTruthy();
+  expect(actions()[0]).toBe("Go for Double wreck");
+
+  // A second tab wins Double wreck: the first tab's results stop offering it.
+  const book = readMedalBook();
+  saveMedalBook(recordMedals(book, "other-tab", ["double"]));
+  act(() => { window.dispatchEvent(new StorageEvent("storage", { key: "unrelated" })); });
+  expect(actions()[0]).toBe("Go for Double wreck");
+  act(() => { window.dispatchEvent(new StorageEvent("storage", { key: MEDALS_KEY })); });
+  expect(results().queryByText(/^Next medal: Double wreck/)).toBeNull();
+  expect(results().getByText(new RegExp(`^Next medal: ${MEDALS.long.name} — `))).toBeTruthy();
+  expect(actions()[0]).toBe(`Go for ${MEDALS.long.name}`);
+  // This match's own first-time notice stays, and it is still one entry for the match.
+  expect(results().getByText("New medal: Hardly a scratch")).toBeTruthy();
+  expect(Object.keys(savedBook()!.byMatch)).toHaveLength(2);
+});
+
 it("WRECK-T58: Go for <medal> on the results restarts the same match", async () => {
   seed(...wonEverywhere(6000));
   saveMedalBook(recordMedals(readMedalBook(), "old", ["untouched"]));
