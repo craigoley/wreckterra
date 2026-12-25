@@ -25,7 +25,10 @@ function onLine(camera: Spot, me: Spot, at: Spot): { along: number; aside: numbe
   };
 }
 
-/** Whether a car stands between the camera and the player's car, or lies right on it, and so hides it. */
+/**
+ * Whether a car stands between the camera and the player's car, or reaches over it from the camera's side, and so
+ * hides it. A car past the middle of the player's car, such as a wreck against its nose, is covered by it instead.
+ */
 export function hidesPlayer(camera: Spot, me: Spot, car: Spot): boolean {
   const line = onLine(camera, me, car);
   if (!line || line.along <= -IN_THE_WAY_M || line.along >= line.length) return false;

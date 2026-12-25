@@ -317,11 +317,20 @@ it("a car between the camera and the player turns see-through, and a car beside 
   expect(hidesPlayer(camera, me, { x: 0, z: -10 })).toBe(true);
   expect(hidesPlayer(camera, me, { x: 3.2, z: -4 })).toBe(false);
   expect(hidesPlayer(camera, me, { x: 2, z: 0 })).toBe(false);
-  // A wreck that lies right on the car hides it. One that touches it side by side does not.
-  expect(hidesPlayer(camera, me, { x: 0.9, z: -1.2 })).toBe(true);
-  expect(hidesPlayer(camera, me, { x: 2.3, z: -0.4 })).toBe(false);
   expect(hidesPlayer(camera, me, { x: 0, z: 6 })).toBe(false);
   expect(hidesPlayer(camera, me, { x: 0, z: -15 })).toBe(false);
+});
+
+it("a wreck that reaches over the player's car from the camera's side turns see-through, and one at its side or against its nose stays whole", () => {
+  const camera = { x: 0, z: -9 };
+  const me = { x: 0, z: 0 };
+  for (const [x, z] of [[0.9, -1.2], [0, -0.3], [-1.6, -1]] as const) expect(hidesPlayer(camera, me, { x, z })).toBe(true);
+  expect(hidesPlayer(camera, me, { x: 2.3, z: -0.4 })).toBe(false);
+  // Nose to nose the player's own car is nearer to the camera and covers the wreck, not the other way round.
+  for (const [x, z] of [[0.2, 2.36], [1.5, 1.8]] as const) {
+    expect(hidesPlayer(camera, me, { x, z })).toBe(false);
+    expect(cloudInTheWay(camera, me, { x, z, size: 1 })).toBe(0);
+  }
 });
 
 it("leaves open up between the camera and the car, and so do trunks and lamp posts, and the shaders three ships still have the places we add to", () => {
@@ -342,7 +351,7 @@ it("leaves open up between the camera and the car, and so do trunks and lamp pos
   }
 });
 
-it("fire and smoke in front of the player's car or right on it thin out, and a fire beside or past it does not", () => {
+it("fire and smoke between the camera and the middle of the player's car thin out, and a fire beside or past the car does not", () => {
   const camera = { x: 0, z: -9 };
   const me = { x: 0, z: 0 };
   const cloud = (x: number, z: number) => cloudInTheWay(camera, me, { x, z, size: 1 });
@@ -370,7 +379,7 @@ it("fire and smoke in front of the player's car or right on it thin out, and a f
   }
 });
 
-it("a wreck that lies on the player's car burns see-through and throws small debris there, and a hit on that car still flashes", () => {
+it("torn metal and smoke over the middle of the player's car give way, and a hit on that car still flashes", () => {
   const home = { ...stage.camera.position };
   const debris = vi.spyOn(InstancedMesh.prototype, "setMatrixAt");
   // The fire of the first moment, how large the torn metal is, and the smoke a fifth of a second later.
