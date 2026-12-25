@@ -1,0 +1,101 @@
+- id: WRECK-T58
+  title: Remember on the device each medal a player has earned, say "New medal" on the results the first time one is won, and offer the next medal not yet earned with one "Go for <medal>" button
+  repo: wreckterra
+  depends_on: []
+  priority: 1
+  type: implement
+  verify: auto
+  principles:
+    tdd: strict
+  budget_usd: 20
+  risk: high
+  band_meaning: span
+  origin: architect
+  files:
+    - src/progress/medals.ts
+    - src/progress/next-goal.ts
+    - src/App.tsx
+    - tests/unit/medals.test.tsx
+  status: queued
+  attempts: 0
+  rationale: |
+    Research: the roadmap (https://github.com/craigoley/wreckterra/blob/HEAD/plan/roadmap.md) lists Decided goal 9, "One more match": "After a match the player sees one clear thing to try next, such as a medal not yet earned, a city not yet won or an own best time to beat, and starts it with one tap. New records are new entries beside the saved progress. They stay on the device, and what is saved today keeps its entries and its format." This task is for Decided goal 9. WRECK-T55 built the city and the best-time parts. This task builds the medal part the goal names first.
+    What the player notices: today a match ends with a list of the medals it earned ("Double wreck", "Long shot", "Hardly a scratch" and the rest), but they are forgotten as soon as the next match starts, so a player cannot tell a medal they have never had from one they get every time. After this task, the results say "New medal: Long shot" the first time a medal is earned on this device. Once a player has earned at least one medal and not all six, the results name the next one to go for, with how to earn it, for example "Next medal: Mine trap — a wreck with a mine", and the first results button "Go for Mine trap" starts the same match again with one tap. A World Tour win with cities still to win still offers "Play <city>" first. A player who has every medal sees their best time to beat, as today.
+    Settled by lookup: is this already filed or decided? -> not filed. No shard in plan/tasks.d saves a medal. WRECK-T55's note leaves "any medal, which does not exist yet" for a later goal-9 task. Medals now exist: merged PR #193 added `MEDALS` and `FightLog.medals` in src/game/fight.ts (triple, double, trap, long, close, untouched) and says "They last for that match only; nothing new is saved". src/progress/profile.ts has no medal field.
+    Settled by lookup: which goal comes first? -> goal 9 is the earliest with work left after goal 7, whose remaining gap is WRECK-T57 (filed in this same run). Goal 1 is reached (WRECK-T26, T28 to T37 merged). Goal 2's device report is filed and merged (WRECK-T52, T53; WRECK-T54 closed by PR #184). Goal 3 is merged (WRECK-T5, T20, T22, T30, T38). Goal 4 is "last". Goal 5 is live (WRECK-T39). Goal 6's last bot kind, WRECK-T51, is built and waits on a proof fix in open PR #199. Goal 8 is reached: WRECK-T56 gave each of the four World Tour cities (Midtown, The Loop, Downtown San Francisco, Shibuya) its own sky, light and building colours, on top of PR #184's December work. Goal 9 has the city and best-time slice merged (WRECK-T55) and no medal task.
+    Settled by lookup: can it keep what is saved today in its entries and format? -> yes. The profile is saved under `wreckterra.profile` with PROFILE_VERSION 2 and MatchRecord entries (src/progress/profile.ts). This task stores medals as new entries under their own key, `wreckterra.medals.v1`, keyed by the MatchRecord id of the match that earned them. The profile, its version and its records do not change, so a save written today reads back exactly as before.
+    Settled by lookup: does it keep WRECK-T55's tests true? -> yes. WRECK-T55's unit test calls nextGoal with three arguments, and its app tests win through a mocked snapshot that drains no events, so no medal is earned or saved. With no medal earned, the new rule does not apply and every WRECK-T55 result is unchanged. Those tests stay guards.
+    Settled by lookup: does it clash with queued or open work? -> no file is shared. WRECK-T57 (filed in this run) edits src/game/incoming.ts, Hud.tsx, sound.ts and src/styles.css. WRECK-T51 (PR #199) edits src/sim, CityScene.tsx, Hud.tsx and README.md. Open PR #198 edits CityScene.tsx, CombatEffects.tsx, particles.ts and sightline.ts. The new results lines reuse the existing results paragraph and button styles, so src/styles.css does not change.
+    Settled by lookup: does it change the rules or a replay? -> no. Nothing in src/sim or src/game/fight.ts changes. Medals are earned exactly as today; this task only remembers them.
+    Settled by lookup: does anything leave the device? -> no. The medal book is in localStorage only, as the roadmap's "What a player did is saved on the device only" requires.
+    Docs: README.md does not describe the results screen or medals, so it needs no change.
+    Sizing (Rule 19): risk high, band_meaning span. The medal book (src/progress/medals.ts), the chooser rule (src/progress/next-goal.ts) and the results lines and button (src/App.tsx) must land together. A book nothing writes or shows changes nothing a player sees, and results that name a "new" medal with no book cannot tell new from old.
+  design: |
+    INVARIANT one-reward: a finished match is still rewarded once, and a new play is a new result (WRECK-T5).
+    INVARIANT next-goal-rules: with no medal earned, nextGoal still offers the next unwon tour city after a tour win and the player's best time otherwise (WRECK-T55).
+    INVARIANT play-city: Play <city> on the results still starts that tour city with the same car and level (WRECK-T55).
+    INVARIANT beat-time: Beat <time> still restarts the same match and names a new best (WRECK-T55).
+    INVARIANT no-goal-cases: training, an accepted challenge and a place with no tour name still offer no next goal (WRECK-T55).
+    INVARIANT save-format: the saved profile keeps its format and PROFILE_VERSION 2, and a save written today still reads back with no migration (tests/unit/progress.test.ts).
+    1. New src/progress/medals.ts exports:
+       - `export const MEDALS_KEY = "wreckterra.medals.v1";`
+       - `export const MEDAL_ORDER: readonly Medal[] = ["double", "long", "trap", "untouched", "close", "triple"];` (every Medal from src/game/fight.ts once, easiest first).
+       - `export interface MedalBook { byMatch: Readonly<Record<string, readonly Medal[]>> }`
+       - `export function readMedalBook(storage?: Storage | null): MedalBook`: the saved book, or an empty one when the key is missing, the JSON is garbled, or storage throws. Unknown medal names are dropped. It never touches `wreckterra.profile`.
+       - `export function recordMedals(book: MedalBook, matchId: string, medals: readonly Medal[]): MedalBook`: a new book with the distinct medals of that match under its id. Recording the same id again gives the same book. A match with no medal adds no entry. It does not change its input.
+       - `export function saveMedalBook(book: MedalBook, storage?: Storage | null): void`: writes `{ "version": 1, "byMatch": ... }` under MEDALS_KEY and swallows storage errors.
+       - `export function earnedMedals(book: MedalBook): ReadonlySet<Medal>`.
+    2. src/progress/next-goal.ts: NextGoal gains `{ kind: "medal"; medal: Medal }`. nextGoal gains a fourth parameter `earned: ReadonlySet<Medal> = new Set()`, the medals earned on this device including this match. A new rule runs after rule b (the next tour city) and before rule c (best time): when `earned.size` is at least 1 and some medal of MEDAL_ORDER is not in `earned`, return `{ kind: "medal", medal }` with the first such medal. Rules a to e are otherwise unchanged, so a call with three arguments returns exactly what it does today.
+    3. src/App.tsx, results dialog in CombatSurface: when `award` is present and the match is not training, read the book, take `before = earnedMedals(book)`, record `fight.medals` under `award.record.id` and save it once per award, so re-rendering the results or a second tab cannot record it twice. Then:
+       - for each distinct medal of `fight.medals` not in `before`, in MEDAL_ORDER, a paragraph with class `results-new-medal` reads "New medal: <MEDALS[m].name>";
+       - nextGoal is called with the new fourth argument `earnedMedals(` of the saved book. For kind "medal", a paragraph with class `results-next-medal` reads "Next medal: <name> — <description>" and the first button in `.results-actions` reads "Go for <name>" and calls `restartRef.current()`.
+       Kinds "city" and "best", the challenge lines, the retry one level easier or harder, Change place, the share button and RewardSummary stay as they are.
+    4. src/sim, src/game/fight.ts, src/progress/profile.ts, src/progress/rewards.ts and src/styles.css do not change.
+    5. tests/unit/medals.test.tsx, using the real jsdom localStorage and the mocked-snapshot app pattern of tests/unit/next-goal.test.tsx (the app tests drain a won `match-ended` event so the fight log earns "Hardly a scratch"), with these exact titles (the acceptance proofs name them):
+       - "WRECK-T58: the medal book keeps each match's medals once and reads back after a reload": recording a match twice gives one entry; two matches with the same medal count it as earned once; a match with no medal adds no entry; the saved book reads back equal after the module's storage is read again.
+       - "WRECK-T58: a garbled or missing medal book reads as empty and leaves the saved profile alone": a missing key, garbled JSON, an unknown medal name and a throwing storage all read as an empty or filtered book, and the `wreckterra.profile` text is byte for byte the same before and after a medal is recorded.
+       - "WRECK-T58: nextGoal offers the next medal not yet earned once the player has earned one": with no medal earned the result equals the three-argument result; with "double" earned it offers "long"; with every medal earned it falls back to the best time; a tour win with unwon cities still offers the city first.
+       - "WRECK-T58: the results name a medal earned for the first time and not one earned before": the first won match that earns Hardly a scratch shows "New medal: Hardly a scratch"; a second such match does not; the book has one entry per match.
+       - "WRECK-T58: Go for <medal> on the results restarts the same match": with one medal earned and every tour city won, the results show "Next medal: Double wreck — two wrecks in a row" and the first results button "Go for Double wreck"; pressing it gives a running match at tick 0 at the same place, and no match starts before the press.
+  acceptance:
+    - claim: "invariant:one-reward — a finished match is still rewarded once, and a new play is a new result"
+      kind: guard
+      proof: "unit test: WRECK-T5: the running app awards a finished match once, and again only for a new match"
+    - claim: "invariant:next-goal-rules — with no medal earned, nextGoal still offers the next tour city after a tour win and the best time otherwise"
+      kind: guard
+      proof: "unit test: WRECK-T55: nextGoal offers the next unwon tour city after a tour win and the player's best time otherwise"
+    - claim: "invariant:play-city — Play <city> on the results still starts that tour city with the same car and level"
+      kind: guard
+      proof: "unit test: WRECK-T55: Play <city> on the results starts that tour city with the same car and level"
+    - claim: "invariant:beat-time — Beat <time> still restarts the same match and names a new best"
+      kind: guard
+      proof: "unit test: WRECK-T55: Beat <time> restarts the same match and names a new best"
+    - claim: "invariant:no-goal-cases — training, an accepted challenge and a place with no tour name still offer no next goal"
+      kind: guard
+      proof: "unit test: WRECK-T55: training, an accepted challenge and a place with no tour name offer no next goal"
+    - claim: "invariant:save-format — the saved profile keeps its format, and a save written today still reads back with no migration"
+      kind: guard
+      proof: "unit test: migrates an older save forward and rejects one it has no migration for"
+    - claim: "The medal book keeps each match's medals once and reads back after a reload"
+      proof: "unit test: WRECK-T58: the medal book keeps each match's medals once and reads back after a reload"
+    - claim: "A garbled or missing medal book reads as empty, and recording a medal leaves the saved profile byte for byte the same"
+      proof: "unit test: WRECK-T58: a garbled or missing medal book reads as empty and leaves the saved profile alone"
+    - claim: "Once a medal is earned, the chooser offers the next medal not yet earned, after the next tour city and before the best time"
+      proof: "unit test: WRECK-T58: nextGoal offers the next medal not yet earned once the player has earned one"
+    - claim: "The results name a medal earned for the first time on this device, and not one earned before"
+      proof: "unit test: WRECK-T58: the results name a medal earned for the first time and not one earned before"
+    - claim: "One tap on Go for <medal> restarts the same match"
+      proof: "unit test: WRECK-T58: Go for <medal> on the results restarts the same match"
+    - claim: "The medal book is exported from its own module"
+      proof: "grep: export function recordMedals( in src/progress/medals.ts"
+    - claim: "The results dialog records the match's medals (the runtime call site)"
+      proof: "grep: recordMedals( in src/App.tsx"
+  falsifier: |
+    Each of these should fail a test:
+    - Store medals inside the profile or bump PROFILE_VERSION: the save-format guard or the leaves-the-profile-alone test fails.
+    - Record a match's medals on every render, or append rather than key by match id: the keeps-once test and the results test's one-entry-per-match check fail.
+    - Call a medal "new" when it was earned before: the results test shows "New medal" on the second match.
+    - Put the medal rule before the next tour city, or apply it with no medal earned: the nextGoal medal test fails, and the WRECK-T55 guards fail.
+    - Show the next medal but make the button start another place: the Go for test fails.
+  note: |
+    Filed by the architect (PLAN expand) as the medal slice of roadmap Decided goal 9, after WRECK-T55. It adds new entries under their own key and changes nothing that is saved today. Left for later tasks: carrying the medal book in a backup (WRECK-T22's export and import cover the profile only), a medal shelf in the passport, and a best time at places with no tour name. Physical-device receipts stay with WRECK-T6.
