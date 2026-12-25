@@ -64,7 +64,9 @@ function compile(options) {
   const snapshot = JSON.parse(readFileSync(sourcePath, "utf8"));
   const actual = sha256(snapshot.elements);
   if (actual !== snapshot.wreckterra.sha256) throw new Error(`source.osm.json does not match its pinned SHA-256 (${actual})`);
-  const compiled = limitToPlaySquare(compileCity(snapshot, options));
+  // Heights that the map does not state: measured by scripts/measure-heights.py, or published by the designers.
+  const { heights } = JSON.parse(readFileSync(resolve(dir, "heights.json"), "utf8"));
+  const compiled = limitToPlaySquare(compileCity(snapshot, { ...options, heights }));
   writeFileSync(resolve(dir, "city.json"), serializeCity(compiled));
   console.log(`compiled ${compiled.buildings.length} buildings, ${compiled.roads.length} roads, ${compiled.spawns.length} spawns; rejected ${compiled.rejected.length}`);
 }

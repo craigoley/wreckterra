@@ -27,6 +27,12 @@ pieces and the landmarks drawn as relations, the streets, parks and trees: 9511 
 elements array caf4a147e8a10b4678c98615669fac8eb324f90d18166f47e9a76fd1e0ac4475. city.json compiles to
 804 buildings, 308 roads and 16 spawns, with 1 rejected way.
 
+Heights
+-------
+heights.json holds the heights of buildings that OpenStreetMap gives none. A height that the map states
+is never replaced. The one building in it is Miyashita Park: its designers give the
+height of its roof, 17 m, in https://nikkenren.com/kenchiku/sb/pdf/644/13-066.pdf (read on 2026-12-25).
+
 To refresh it, run on a networked machine:
 
     node scripts/acquire-city.mjs shibuya --skip-invalid
