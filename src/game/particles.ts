@@ -27,6 +27,8 @@ export interface Spawn {
   cool?: boolean;
   /** A smooth glow rather than a cloud. */
   soft?: boolean;
+  /** Comes from the player's own car or from a hit on it: news for the driver, so it stays whole on it. */
+  own?: boolean;
 }
 
 export interface Streak { life: number; x: number; y: number; z: number; toX: number; toY: number; toZ: number; size: number; r: number; g: number; b: number }
@@ -165,7 +167,7 @@ function cloudTexture(): CanvasTexture {
   return new CanvasTexture(canvas);
 }
 
-const REST: Required<Spawn> = { life: 0, delay: 0, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, size: 0.3, grow: 0, gravity: 0, drag: 0, r: 1, g: 1, b: 1, a: 1, stretch: 0, cool: false, soft: false };
+const REST: Required<Spawn> = { life: 0, delay: 0, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, size: 0.3, grow: 0, gravity: 0, drag: 0, r: 1, g: 1, b: 1, a: 1, stretch: 0, cool: false, soft: false, own: false };
 
 /** Smoke covers what is behind it; fire mostly adds light to it. */
 export function createParticles(count: number, kind: "smoke" | "fire"): ParticleLayer {
@@ -236,7 +238,7 @@ export function createParticles(count: number, kind: "smoke" | "fire"): Particle
         // A streak is thin however near it is.
         const line = p.stretch > 0 || p.dx !== 0 || p.dy !== 0 || p.dz !== 0;
         const near = upClose(kind, p.soft && !line, p.size, Math.max(red, green, blue), eye && !line ? Math.hypot(p.x - eye.x, p.y - eye.y, p.z - eye.z) : Infinity);
-        const clear = eye && me && !line ? 1 - IN_THE_WAY_THIN * cloudInTheWay(eye, me, p) : 1;
+        const clear = eye && me && !line ? 1 - IN_THE_WAY_THIN * cloudInTheWay(eye, me, p, p.own) : 1;
         place.setXYZW(live, p.x, p.y, p.z, near.size);
         // Yellow is almost as bright as white, so fire up close is a deep orange.
         tint.setXYZW(live, red * near.dim, green * near.dim * (1 - 0.55 * near.big), blue * near.dim * (1 - 0.7 * near.big), p.a * fade * near.thin * clear);

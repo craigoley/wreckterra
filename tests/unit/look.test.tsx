@@ -321,6 +321,19 @@ it("a car between the camera and the player turns see-through, and a car beside 
   expect(hidesPlayer(camera, me, { x: 0, z: -15 })).toBe(false);
 });
 
+it("a wreck that lies on the player's car turns see-through, and one that touches it side by side does not", () => {
+  const camera = { x: 0, z: -9 };
+  const me = { x: 0, z: 0 };
+  for (const [x, z] of [[0.9, -1.2], [0, -0.3], [-1.6, -1]] as const) expect(hidesPlayer(camera, me, { x, z }, true)).toBe(true);
+  for (const [x, z] of [[2.3, -0.4], [2.3, 0.4], [0, 4]] as const) expect(hidesPlayer(camera, me, { x, z }, true)).toBe(false);
+  // Nose to nose too, with its fire. A rival that still drives stays whole there: the player is fighting it.
+  for (const [x, z] of [[0.2, 2.36], [1.5, 1.8]] as const) {
+    expect(hidesPlayer(camera, me, { x, z }, true)).toBe(true);
+    expect(cloudInTheWay(camera, me, { x, z, size: 1 })).toBe(1);
+    expect(hidesPlayer(camera, me, { x, z })).toBe(false);
+  }
+});
+
 it("leaves open up between the camera and the car, and so do trunks and lamp posts, and the shaders three ships still have the places we add to", () => {
   const reach = { value: 9 };
   for (const [material, { vertexShader, fragmentShader }] of [[new MeshLambertMaterial(), ShaderLib.lambert], [new MeshStandardMaterial(), ShaderLib.standard]] as const) {
@@ -339,12 +352,17 @@ it("leaves open up between the camera and the car, and so do trunks and lamp pos
   }
 });
 
-it("fire and smoke in front of the player's car thin out, and a fire beside, behind or on it does not", () => {
+it("fire and smoke in front of the player's car or right on it thin out, and a fire beside or past it does not", () => {
   const camera = { x: 0, z: -9 };
   const me = { x: 0, z: 0 };
   const cloud = (x: number, z: number) => cloudInTheWay(camera, me, { x, z, size: 1 });
   expect(cloud(0.5, -5)).toBe(1);
-  for (const [x, z] of [[5, -4], [0, 0], [1, 0.5], [0, 6], [0, -12]] as const) expect(cloud(x, z)).toBe(0);
+  for (const [x, z] of [[5, -4], [3.5, 0], [0, 3.5], [0, 6], [0, -12]] as const) expect(cloud(x, z)).toBe(0);
+  // The flames of a wreck that lies against the car stand over it.
+  for (const [x, z] of [[0, 0], [1, -1], [-1, 0.3]] as const) expect(cloud(x, z)).toBe(1);
+  // Smoke from the player's own car is news on the car, and in the way once the car has driven ahead of it.
+  expect(cloudInTheWay(camera, me, { x: 0, z: 1.4, size: 1 }, true)).toBe(0);
+  expect(cloudInTheWay(camera, me, { x: 0, z: -3, size: 1 }, true)).toBe(1);
   // A blast close behind the car hides it just as well.
   expect(cloud(0.5, -2)).toBe(1);
   // It gives way step by step at the edge, never all at once.
@@ -363,6 +381,44 @@ it("fire and smoke in front of the player's car thin out, and a fire beside, beh
     };
     expect(opacity(-10)).toBeLessThan(opacity(5) * 0.1);
   }
+});
+
+it("a wreck that lies on the player's car burns see-through and throws small debris there, and a hit on that car still flashes", () => {
+  const home = { ...stage.camera.position };
+  const debris = vi.spyOn(InstancedMesh.prototype, "setMatrixAt");
+  // The fire of the first moment, how large the torn metal is, and the smoke a fifth of a second later.
+  const blast = (off: number, event: (at: { x: number; z: number }) => object) => {
+    made.particles.length = 0;
+    const fx = effects();
+    Object.assign(stage.camera.position, { x: fx.me.x - Math.sin(fx.me.heading) * 10, y: 5, z: fx.me.z - Math.cos(fx.me.heading) * 10 });
+    fx.bus.current.events.push({ v: CONTRACT_VERSION, tick: 1, ...event({ x: fx.me.x + Math.cos(fx.me.heading) * off, z: fx.me.z - Math.sin(fx.me.heading) * off }) } as SimEvent);
+    fx.frame();
+    const [smoke, fire] = made.particles as ReturnType<typeof createParticles>[];
+    const shown = ({ mesh }: ReturnType<typeof createParticles>) => {
+      const tint = mesh.geometry.getAttribute("tint");
+      return Array.from({ length: drawn(mesh) }, (_, i) => tint.getW(i)).reduce((sum, opacity) => sum + opacity, 0);
+    };
+    // The flash and its glow are the only fire that is smooth and does not fly.
+    const { tint, look, along } = fire!.mesh.geometry.attributes as Record<string, { getX(i: number): number; getY(i: number): number; getW(i: number): number }>;
+    const flash = Array.from({ length: drawn(fire!.mesh) }, (_, i) => (look!.getY(i) === 1 && along!.getX(i) === 0 ? tint!.getW(i) : 0)).reduce((sum, opacity) => sum + opacity, 0);
+    debris.mockClear();
+    fx.frame();
+    const metal = Math.max(...debris.mock.calls.map(([, matrix]) => new Vector3().setFromMatrixScale(matrix).x));
+    for (let i = 0; i < 10; i += 1) fx.frame();
+    const cover = shown(smoke!);
+    cleanup();
+    return { flash, metal, cover };
+  };
+  try {
+    const wreck = (at: object) => ({ kind: "wrecked", playerId: "bot-1", byId: PLAYER_ID, ...at });
+    const [onCar, away] = [blast(0.6, wreck), blast(12, wreck)];
+    expect(onCar.cover).toBeLessThan(away.cover * 0.35);
+    expect(onCar.metal).toBeLessThan(away.metal * 0.3);
+    // The driver must see that they were struck: the flash is whole, and what follows gives way.
+    const hit = (targetId: string) => (at: object) => ({ kind: "hit", weapon: "missile", playerId: "bot-1", targetId, damage: 20, ...at });
+    const [mine, theirs] = [blast(0, hit(PLAYER_ID)), blast(0, hit("bot-1"))];
+    expect(mine.flash).toBeGreaterThan(theirs.flash * 5);
+  } finally { Object.assign(stage.camera.position, home); }
 });
 
 it("a rival's health bar never takes more than a fifth of the view", () => {

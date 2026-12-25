@@ -5,6 +5,7 @@ import { PLAYER_ID } from "../sim/combat";
 import { TICK_RATE, type CombatSnapshot, type CombatVehicleState, type SimEvent } from "../sim/contracts";
 import type { EventBus } from "../sim/world";
 import { createParticles, type ParticleLayer } from "./particles";
+import { cloudInTheWay } from "./sightline";
 import { createStreetMarks, type StreetMarks } from "./streetMarks";
 
 /** A visual the renderer should show for one simulation event. Pure data, so it can be tested without WebGL. */
@@ -17,6 +18,8 @@ export interface Effect {
   toZ?: number;
   /** A wreck going up rather than a missile burst. */
   big?: boolean;
+  /** A blast that struck the player's own car. */
+  own?: boolean;
 }
 
 /** A car-to-car impact at least this hard throws sparks where the cars met. */
@@ -30,7 +33,8 @@ export function effectsFromEvents(events: readonly SimEvent[]): Effect[] {
       out.push({ kind: "muzzle", tick: e.tick, x: e.x, z: e.z });
       out.push({ kind: "tracer", tick: e.tick, x: e.x, z: e.z, toX: e.toX, toZ: e.toZ });
     } else if (e.kind === "hit") {
-      out.push({ kind: e.weapon === "missile" || e.weapon === "mine" ? "explosion" : "sparks", tick: e.tick, x: e.x, z: e.z });
+      if (e.weapon === "missile" || e.weapon === "mine") out.push({ kind: "explosion", tick: e.tick, x: e.x, z: e.z, ...(e.targetId === PLAYER_ID ? { own: true } : {}) });
+      else out.push({ kind: "sparks", tick: e.tick, x: e.x, z: e.z });
     } else if (e.kind === "wrecked") {
       out.push({ kind: "explosion", tick: e.tick, x: e.x, z: e.z, big: true });
     } else if (e.kind === "impact" && e.otherId !== undefined && e.x !== undefined && e.z !== undefined && e.speed >= BUMP_SPARK_SPEED && e.playerId < e.otherId) {
@@ -66,6 +70,8 @@ const JUMP_M = 40;
 const SKID_ANGLE = 0.16;
 const SKID_SPEED = 7;
 const SKID_LENGTH_M = 1;
+/** How much a piece of torn metal shrinks when it is right in front of the player's car. */
+const DEBRIS_THIN = 0.85;
 /** How far ahead of a car its missile is after its first step. */
 const POINT_BLANK_M = 2.6;
 
@@ -146,11 +152,14 @@ function sparks(fx: Fx, x: number, y: number, z: number, count: number, speed: n
   }
 }
 
-/** A blast: a flash, a ball of fire that rolls up into black smoke, sparks, torn metal and a scorched street. */
-function explode(fx: Fx, x: number, z: number, big: boolean): void {
+/**
+ * A blast: a flash, a ball of fire that rolls up into black smoke, sparks, torn metal and a scorched street. When it
+ * struck the player's own car (`own`) the flash and its glow stay whole in front of the car: they are over in half a second.
+ */
+function explode(fx: Fx, x: number, z: number, big: boolean, own = false): void {
   const scale = big ? 1.5 : 1;
-  if (!fx.calm) fx.fire.spawn({ life: 0.13, x, y: 1.4, z, size: 6.5 * scale, r: 3.2, g: 2.3, b: 1.3, soft: true });
-  fx.fire.spawn({ life: 0.45, x, y: 1.2, z, size: 5 * scale, grow: 5, r: 1.1, g: 0.42, b: 0.1, a: 0.6, soft: true });
+  if (!fx.calm) fx.fire.spawn({ life: 0.13, x, y: 1.4, z, size: 6.5 * scale, r: 3.2, g: 2.3, b: 1.3, soft: true, own });
+  fx.fire.spawn({ life: 0.45, x, y: 1.2, z, size: 5 * scale, grow: 5, r: 1.1, g: 0.42, b: 0.1, a: 0.6, soft: true, own });
   for (let i = 0; i < 16 * scale; i += 1) {
     const a = fx.rand() * Math.PI * 2;
     const s = between(fx, 1, 6) * scale;
@@ -182,7 +191,7 @@ function emit(fx: Fx, effect: Effect): void {
     // Where the shot lands: dust off a wall, or metal off a car (the hit adds its own sparks).
     fx.smoke.spawn({ life: 0.45, x: toX, y: 1.2, z: toZ, vy: 1.2, size: 0.25, grow: 1.4, r: 0.26, g: 0.23, b: 0.2, a: 0.32 });
   } else if (effect.kind === "sparks") sparks(fx, effect.x, 1.2, effect.z, 9, 9);
-  else explode(fx, effect.x, effect.z, effect.big === true);
+  else explode(fx, effect.x, effect.z, effect.big === true, effect.own === true);
 }
 
 const rearWheel = (car: Spot, side: number): [number, number] => {
@@ -195,6 +204,7 @@ const rearWheel = (car: Spot, side: number): [number, number] => {
 function carEffects(fx: Fx, car: CombatVehicleState, tick: number, onBeat: boolean): void {
   const fx0 = Math.sin(car.heading);
   const fz0 = Math.cos(car.heading);
+  const own = car.playerId === PLAYER_ID;
   const was = fx.trails.get(car.playerId);
   // A fast screen draws the same tick more than once. A car that has had no time to move has not stopped sliding.
   const dt = was ? (tick - was.tick) / TICK_RATE : 0;
@@ -202,8 +212,8 @@ function carEffects(fx: Fx, car: CombatVehicleState, tick: number, onBeat: boole
     const health = car.health / car.maxHealth;
     if (health < 0.45 && onBeat) {
       const grey = health < 0.25 ? 0.05 : 0.13;
-      fx.smoke.spawn({ life: between(fx, 0.8, 1.3), x: car.x + fx0 * 1.4, y: 1.3, z: car.z + fz0 * 1.4, vx: between(fx, -0.4, 0.4), vy: 2.4, vz: between(fx, -0.4, 0.4), size: 0.35 + (0.45 - health) * 1.2, grow: 1.1, r: grey, g: grey, b: grey, a: 0.6 });
-      if (health < 0.25) fx.fire.spawn({ life: 0.35, x: car.x + fx0 * 1.3, y: 1.15, z: car.z + fz0 * 1.3, vy: 1.9, size: 0.55, grow: -0.5, r: 1.9, g: 0.8, b: 0.2, cool: true });
+      fx.smoke.spawn({ life: between(fx, 0.8, 1.3), x: car.x + fx0 * 1.4, y: 1.3, z: car.z + fz0 * 1.4, vx: between(fx, -0.4, 0.4), vy: 2.4, vz: between(fx, -0.4, 0.4), size: 0.35 + (0.45 - health) * 1.2, grow: 1.1, r: grey, g: grey, b: grey, a: 0.6, own });
+      if (health < 0.25) fx.fire.spawn({ life: 0.35, x: car.x + fx0 * 1.3, y: 1.15, z: car.z + fz0 * 1.3, vy: 1.9, size: 0.55, grow: -0.5, r: 1.9, g: 0.8, b: 0.2, cool: true, own });
     }
     if (car.boost > 0 && (!was || dt > 0)) {
       for (const side of [-0.5, 0.5]) fx.fire.spawn({ life: 0.16, x: car.x - fx0 * 2.4 + fz0 * side, y: 0.6, z: car.z - fz0 * 2.4 - fx0 * side, vx: -fx0 * 9, vz: -fz0 * 9, size: 0.3, grow: -1, stretch: 0.13, r: 0.7, g: 1.4, b: 2.6 });
@@ -224,7 +234,7 @@ function carEffects(fx: Fx, car: CombatVehicleState, tick: number, onBeat: boole
             const [x0, z0] = rearWheel(rubber, side);
             const [x1, z1] = rearWheel(here, side);
             fx.marks.skid(x0, z0, x1, z1);
-            fx.smoke.spawn({ life: 0.8, x: x1, y: 0.35, z: z1, vx: between(fx, -0.8, 0.8), vy: 0.9, vz: between(fx, -0.8, 0.8), size: 0.45, grow: 1.5, r: 0.3, g: 0.29, b: 0.28, a: 0.2 });
+            fx.smoke.spawn({ life: 0.8, x: x1, y: 0.35, z: z1, vx: between(fx, -0.8, 0.8), vy: 0.9, vz: between(fx, -0.8, 0.8), size: 0.45, grow: 1.5, r: 0.3, g: 0.29, b: 0.28, a: 0.2, own });
           }
           rubber = here;
         }
@@ -304,8 +314,10 @@ export function CombatEffects({ live, bus }: { live: MutableRefObject<CombatSnap
     if (onBeat) fx.beat %= 0.05;
     for (const car of snapshot.vehicles) carEffects(fx, car, snapshot.tick, onBeat);
 
-    fx.smoke.update(dt, camera.position, me);
-    fx.fire.update(dt, camera.position, me);
+    // What stands in front of the player's car gives way. Once that car is a wreck there is nothing left to drive.
+    const seen = me?.alive ? me : undefined;
+    fx.smoke.update(dt, camera.position, seen);
+    fx.fire.update(dt, camera.position, seen);
     fx.marks.update();
 
     let count = 0;
@@ -318,7 +330,8 @@ export function CombatEffects({ live, bus }: { live: MutableRefObject<CombatSnap
       chunk.turn += chunk.spin * dt;
       dummy.position.set(chunk.x, chunk.y, chunk.z);
       dummy.rotation.set(chunk.turn, chunk.turn * 0.7, 0);
-      dummy.scale.setScalar(chunk.size * Math.min(1, Math.max(0, chunk.life) * 2));
+      const hides = seen ? cloudInTheWay(camera.position, seen, chunk) : 0;
+      dummy.scale.setScalar(chunk.size * Math.min(1, Math.max(0, chunk.life) * 2) * (1 - DEBRIS_THIN * hides));
       dummy.updateMatrix();
       fx.debris.setMatrixAt(count++, dummy.matrix);
     }
