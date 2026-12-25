@@ -1,5 +1,5 @@
 import { memo } from "react";
-import type { CombatSnapshot, CombatVehicleState, SpecialKind } from "../sim/contracts";
+import type { CombatSnapshot, CombatVehicleState, Ramp, SpecialKind } from "../sim/contracts";
 import { MINE_MAX_LIVE, PLAYER_ID } from "../sim/combat";
 import { TICK_RATE } from "../sim/contracts";
 import { minesOut } from "./TouchControls";
@@ -17,27 +17,45 @@ function clock(seconds: number): string {
 const RADAR_METRES = 160;
 const RADAR_RADIUS = 46;
 
-interface RadarMark { id: string; pickup: "health" | "other" | null; x: number; y: number; far: boolean; locked: boolean; rammer?: boolean; minelayer?: boolean; missile?: boolean; lockingYou?: boolean }
+interface RadarMark { id: string; pickup: "health" | "other" | null; x: number; y: number; far: boolean; locked: boolean; rammer?: boolean; minelayer?: boolean; missile?: boolean; lockingYou?: boolean; ramp?: boolean; angle?: number }
 
-/** Where each ready pickup and living bot sits on the radar, relative to the car; null with no player car. */
-function radarMarks(snapshot: CombatSnapshot): RadarMark[] | null {
-  const me = snapshot.vehicles.find((v) => v.playerId === PLAYER_ID);
-  if (!me) return null;
+/** Where a point of the arena sits on the radar, relative to the car; clamped to the rim, with `far` set, beyond RADAR_METRES. */
+function radarPlace(me: CombatVehicleState, x: number, z: number): { x: number; y: number; far: boolean } {
   const fx = Math.sin(me.heading);
   const fz = Math.cos(me.heading);
-  const place = (x: number, z: number): { x: number; y: number; far: boolean } => {
-    const dx = x - me.x;
-    const dz = z - me.z;
-    // Right of travel is (-fz, fx); ahead is up the screen.
-    let px = ((dx * -fz + dz * fx) / RADAR_METRES) * RADAR_RADIUS;
-    let py = -((dx * fx + dz * fz) / RADAR_METRES) * RADAR_RADIUS;
-    const length = Math.hypot(px, py);
-    const far = length > RADAR_RADIUS;
-    if (far) { px = (px / length) * RADAR_RADIUS; py = (py / length) * RADAR_RADIUS; }
-    return { x: px, y: py, far };
-  };
+  const dx = x - me.x;
+  const dz = z - me.z;
+  // Right of travel is (-fz, fx); ahead is up the screen.
+  let px = ((dx * -fz + dz * fx) / RADAR_METRES) * RADAR_RADIUS;
+  let py = -((dx * fx + dz * fz) / RADAR_METRES) * RADAR_RADIUS;
+  const length = Math.hypot(px, py);
+  const far = length > RADAR_RADIUS;
+  if (far) { px = (px / length) * RADAR_RADIUS; py = (py / length) * RADAR_RADIUS; }
+  return { x: px, y: py, far };
+}
+
+/**
+ * Where each jump ramp sits on the radar, with its heading relative to the car's in degrees clockwise, folded into -90 to 90
+ * because a ramp works both ways. A ramp with no heading counts as heading 0. Empty with no player car.
+ */
+export function rampMarks(snapshot: CombatSnapshot, ramps: readonly Ramp[]): { id: string; x: number; y: number; far: boolean; angle: number }[] {
+  const me = snapshot.vehicles.find((v) => v.playerId === PLAYER_ID);
+  if (!me) return [];
+  return ramps.map((ramp, index) => {
+    // The sim's heading turns from +z towards +x, which the radar draws anticlockwise (right of travel is -x at heading 0).
+    const turned = ((((-(ramp.heading ?? 0) + me.heading) * 180) / Math.PI) % 180 + 180) % 180;
+    return { id: `ramp-${index}`, ...radarPlace(me, ramp.x, ramp.z), angle: turned > 90 ? turned - 180 : turned };
+  });
+}
+
+/** Where each ready pickup, living bot and jump ramp sits on the radar, relative to the car; null with no player car. */
+function radarMarks(snapshot: CombatSnapshot, ramps: readonly Ramp[] = []): RadarMark[] | null {
+  const me = snapshot.vehicles.find((v) => v.playerId === PLAYER_ID);
+  if (!me) return null;
+  const place = (x: number, z: number) => radarPlace(me, x, z);
   const lockers = new Set(lockedOnPlayer(snapshot, PLAYER_ID).map((locker) => locker.id));
   return [
+    ...rampMarks(snapshot, ramps).map((mark) => ({ ...mark, pickup: null, locked: false, ramp: true })),
     ...snapshot.pickups.filter((p) => p.ready).map((p) => ({ id: p.id, pickup: p.kind === "health" ? "health" as const : "other" as const, ...place(p.x, p.z), locked: false })),
     ...snapshot.vehicles.filter((v) => v.bot && v.alive).map((v) => ({ id: v.playerId, pickup: null, ...place(v.x, v.z), locked: me.lockId === v.playerId, ...(v.role === "rammer" ? { rammer: true } : {}), ...(v.role === "minelayer" ? { minelayer: true } : {}), ...(lockers.has(v.playerId) ? { lockingYou: true } : {}) })),
     ...incomingMissiles(snapshot, PLAYER_ID).flatMap((incoming) => {
@@ -53,10 +71,13 @@ const RadarView = memo(function RadarView({ marks }: { marks: RadarMark[] }) {
     <svg className="radar" viewBox="-50 -50 100 100" role="img" aria-label="Radar">
       <circle r="49" fill="#0d1510" stroke="#324534" strokeWidth="1.5" />
       <circle r="24" fill="none" stroke="#243428" strokeWidth="0.8" />
+      {marks.filter((m) => m.ramp).map((m) => (
+        <polygon key={m.id} role="img" aria-label="Jump ramp" points={`${m.x},${m.y - 3.5} ${m.x + 3.5},${m.y + 3.5} ${m.x},${m.y + 1.5} ${m.x - 3.5},${m.y + 3.5}`} transform={`rotate(${m.angle ?? 0} ${m.x} ${m.y})`} fill="#ffd21a" stroke="#1d2126" strokeWidth="1" strokeLinejoin="round" opacity={m.far ? 0.45 : 1} />
+      ))}
       {marks.filter((m) => m.pickup).map((m) => (
         <rect key={m.id} x={m.x - 2} y={m.y - 2} width="4" height="4" fill={m.pickup === "health" ? "#53e08a" : "#ffb340"} opacity={m.far ? 0.4 : 0.9} />
       ))}
-      {marks.filter((m) => !m.pickup && !m.missile).map((m) => m.rammer ? (
+      {marks.filter((m) => !m.pickup && !m.missile && !m.ramp).map((m) => m.rammer ? (
         <polygon key={m.id} role="img" aria-label="Rammer" points={`${m.x},${m.y - 6} ${m.x + 5},${m.y} ${m.x},${m.y + 6} ${m.x - 5},${m.y}`} fill="#ffc21a" stroke={m.locked ? "#ffffff" : "#1d2126"} strokeWidth="1.5" opacity={m.far ? 0.7 : 1} />
       ) : m.minelayer ? (
         <rect key={m.id} role="img" aria-label="Minelayer" x={m.x - 4.5} y={m.y - 4.5} width="9" height="9" fill="#ffb000" stroke={m.locked ? "#ffffff" : "#1d2126"} strokeWidth="1.5" opacity={m.far ? 0.7 : 1} />
@@ -74,12 +95,12 @@ const RadarView = memo(function RadarView({ marks }: { marks: RadarMark[] }) {
   );
 }, (before, after) => before.marks.length === after.marks.length && before.marks.every((m, i) => {
   const n = after.marks[i]!;
-  return m.id === n.id && m.pickup === n.pickup && m.x === n.x && m.y === n.y && m.far === n.far && m.locked === n.locked && m.rammer === n.rammer && m.minelayer === n.minelayer && m.missile === n.missile && m.lockingYou === n.lockingYou;
+  return m.id === n.id && m.pickup === n.pickup && m.x === n.x && m.y === n.y && m.far === n.far && m.locked === n.locked && m.rammer === n.rammer && m.minelayer === n.minelayer && m.missile === n.missile && m.lockingYou === n.lockingYou && m.ramp === n.ramp && m.angle === n.angle;
 }));
 
-/** Bots and pickups around you, in the direction you are facing, so a fight in the streets is never lost behind a block. */
-function Radar({ snapshot }: { snapshot: CombatSnapshot }) {
-  const marks = radarMarks(snapshot);
+/** Bots, pickups and jump ramps around you, in the direction you are facing, so a fight in the streets is never lost behind a block. */
+function Radar({ snapshot, ramps }: { snapshot: CombatSnapshot; ramps?: readonly Ramp[] }) {
+  const marks = radarMarks(snapshot, ramps);
   return marks && <RadarView marks={marks} />;
 }
 
@@ -254,9 +275,9 @@ function CarPanel({ player, mines }: { player: CombatVehicleState; mines: number
 }
 
 /** Where the others are and how fast the car goes, in the top right corner. */
-function ScanPanel({ snapshot, player }: { snapshot: CombatSnapshot; player: CombatVehicleState }) {
+function ScanPanel({ snapshot, player, ramps }: { snapshot: CombatSnapshot; player: CombatVehicleState; ramps?: readonly Ramp[] }) {
   return <div className="hud-scan">
-    <Radar snapshot={snapshot} />
+    <Radar snapshot={snapshot} ramps={ramps} />
     <div className="hud-stats"><SpeedStat speed={player.speed} /></div>
   </div>;
 }
@@ -277,11 +298,13 @@ export function DriveHud({ snapshot, fight = NO_FIGHT }: { snapshot: CombatSnaps
 }
 
 /** Health, ammo, special, lock and match state, laid over the edges of the arena, with the pause, sound and restart buttons. */
-export function Hud({ snapshot, fight = NO_FIGHT, onRestart, muted, onToggleSound, onPause, training }: {
+export function Hud({ snapshot, fight = NO_FIGHT, onRestart, muted, onToggleSound, onPause, training, ramps }: {
   snapshot: CombatSnapshot;
   fight?: FightLog;
   /** The finished training steps; given only in a training run, which shows the checklist. */
   training?: TrainingDone;
+  /** The match's jump ramps, marked on the radar; absent where there are none. */
+  ramps?: readonly Ramp[];
   onRestart: () => void;
   muted: boolean;
   onToggleSound: () => void;
@@ -308,7 +331,7 @@ export function Hud({ snapshot, fight = NO_FIGHT, onRestart, muted, onToggleSoun
         <SoundSwitch muted={muted} onToggle={onToggleSound} />
         <button type="button" className="restart" onClick={onRestart}>Restart</button>
       </div>
-      <ScanPanel snapshot={snapshot} player={player} />
+      <ScanPanel snapshot={snapshot} player={player} ramps={ramps} />
       <FightOverlay snapshot={snapshot} fight={fight} />
       {training && <TrainingChecklist done={training} />}
       {match.status !== "running" && (
