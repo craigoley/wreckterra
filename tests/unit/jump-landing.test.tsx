@@ -1,11 +1,26 @@
+// @vitest-environment jsdom
+import { cleanup, render } from "@testing-library/react";
 import { readFileSync } from "node:fs";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { CombatEffects } from "../../src/game/CombatEffects";
+import type { createParticles } from "../../src/game/particles";
 import { hasLanded, hasRelaunched, LANDING_PUFFS, LANDING_SHAKE, landingDust, landingShake } from "../../src/game/landing";
 import { createMatchSound } from "../../src/game/sound";
 import type { CityData } from "../../src/maps/city-compiler";
 import { parseCity } from "../../src/maps/midtown";
 import { createCityMatch, PLAYER_ID, type CityMatchAuthority } from "../../src/sim/combat";
-import { CONTRACT_VERSION, TICK_SECONDS, type CombatVehicleState, type SimEvent } from "../../src/sim/contracts";
+import { CONTRACT_VERSION, TICK_SECONDS, type CombatSnapshot, type CombatVehicleState, type SimEvent } from "../../src/sim/contracts";
+
+const stage = vi.hoisted(() => ({ frame: (_state: unknown, _delta: number) => {}, camera: { position: { x: 0, y: 5, z: 0 } } }));
+vi.mock("@react-three/fiber", () => ({
+  useFrame: (frame: typeof stage.frame) => { stage.frame = frame; },
+  useThree: (pick: (state: unknown) => unknown) => pick(stage),
+}));
+const made = vi.hoisted(() => ({ particles: [] as unknown[] }));
+vi.mock(import("../../src/game/particles"), async (original) => {
+  const real = await original();
+  return { ...real, createParticles: (count, kind) => { const layer = real.createParticles(count, kind); made.particles.push(layer); return layer; } };
+});
 
 const midtown = parseCity(JSON.parse(readFileSync("public/maps/midtown/city.json", "utf8")));
 
@@ -43,7 +58,42 @@ class FakeAudio {
   createBufferSource = vi.fn(sourceNode);
 }
 
-afterEach(() => vi.restoreAllMocks());
+beforeEach(() => {
+  made.particles.length = 0;
+  Object.assign(stage.camera.position, { x: 0, y: 5, z: 0 });
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+  vi.spyOn(console, "error").mockImplementation(() => {}); // React does not know the names of three's own elements
+});
+afterEach(() => {
+  cleanup();
+  Reflect.deleteProperty(window, "matchMedia");
+  vi.restoreAllMocks();
+});
+
+/**
+ * The renderer over a real opening snapshot: one car goes from airtime `before` to `after` on a frame that runs `ticks`
+ * ticks (a regular two-tick frame can span a touchdown and the relaunch). Returns the dust it drew and whether the
+ * camera moved.
+ */
+function landOnAFrame(who: "player" | "bot", calm: boolean, before: number, after: number, ticks: number) {
+  Object.defineProperty(window, "matchMedia", { configurable: true, writable: true, value: (query: string) => ({ matches: calm, media: query }) });
+  const live = { current: structuredClone(createCityMatch(midtown, { seed: 3, playerVehicle: "switchback" }).snapshot()) as CombatSnapshot };
+  const bus = { current: { events: [] as SimEvent[] } };
+  render(<CombatEffects live={live} bus={bus} />);
+  const dust = (made.particles.slice(-2) as ReturnType<typeof createParticles>[])[0]!;
+  const drawn = () => (dust.mesh.visible ? (dust.mesh.geometry as { instanceCount: number }).instanceCount : 0);
+  const car = live.current.vehicles[who === "player" ? 0 : 1]!;
+  expect(car.playerId === PLAYER_ID).toBe(who === "player");
+  const frame = (n: number) => { live.current.tick += n; stage.frame({}, 1 / 60); };
+  frame(1);
+  car.airborne = before;
+  frame(1);
+  expect(drawn()).toBe(0);
+  const at = { ...stage.camera.position };
+  car.airborne = after;
+  frame(ticks);
+  return { puffs: drawn(), jolted: stage.camera.position.x !== at.x || stage.camera.position.y !== at.y || stage.camera.position.z !== at.z };
+}
 
 it("WRECK-T63: a car is landed only on the frame its airtime runs out", () => {
   expect(hasLanded(5, { alive: true, airborne: 0 })).toBe(true);
@@ -184,4 +234,21 @@ it("WRECK-T63: a landing raises dust round the car and jolts the camera only for
   expect(landingShake({ playerId: PLAYER_ID }, PLAYER_ID, false)).toBe(LANDING_SHAKE);
   expect(landingShake({ playerId: "bot-1" }, PLAYER_ID, false)).toBe(0);
   expect(landingShake({ playerId: PLAYER_ID }, PLAYER_ID, true)).toBe(0);
+
+  // The renderer: a touchdown the picture sees as airtime 1 then a fresh 40 (one two-tick frame), and a plain touchdown.
+  for (const [after, ticks] of [[40, 2], [0, 1]] as const) {
+    expect(landOnAFrame("player", false, 1, after, ticks)).toEqual({ puffs: LANDING_PUFFS, jolted: true });
+    cleanup();
+    made.particles.length = 0;
+    // A bot's landing kicks up dust but never jolts the player's camera.
+    expect(landOnAFrame("bot", false, 1, after, ticks)).toEqual({ puffs: LANDING_PUFFS, jolted: false });
+    cleanup();
+    made.particles.length = 0;
+    // With less motion the dust still shows (it is not a flash) and the camera stays still.
+    expect(landOnAFrame("player", true, 1, after, ticks)).toEqual({ puffs: LANDING_PUFFS, jolted: false });
+    cleanup();
+    made.particles.length = 0;
+  }
+  // A car still flying and counting down raises no dust and no jolt.
+  expect(landOnAFrame("player", false, 30, 28, 2)).toEqual({ puffs: 0, jolted: false });
 });
