@@ -3,6 +3,7 @@
  * whether progress is on the device, and offer the way to recover it when it is not.
  */
 import { useState, useSyncExternalStore, type ChangeEvent } from "react";
+import { backupWithBooks, restoreBooks } from "../progress/backup";
 import type { ProblemKind, ProgressState, ProgressStore } from "../progress/profile";
 import { bestWinLevels, garagePoints, garageView, passportBadges, tourProgress, type Award, type GarageRow } from "../progress/rewards";
 import { DIFFICULTIES, type Difficulty } from "../sim/difficulty";
@@ -67,7 +68,13 @@ function Backup({ store }: { store: ProgressStore }) {
   const restore = () => {
     const result = store.importBackup(text);
     if (!result.ok) { setMessage(result.reason); return; }
-    const count = `Restored ${result.added} ${result.added === 1 ? "result" : "results"}`;
+    const books = restoreBooks(text);
+    const parts = [
+      `${result.added} ${result.added === 1 ? "result" : "results"}`,
+      ...(books.medals > 0 ? [`${books.medals} ${books.medals === 1 ? "medal" : "medals"}`] : []),
+      ...(books.bestTimes > 0 ? [`${books.bestTimes} best ${books.bestTimes === 1 ? "time" : "times"}`] : []),
+    ];
+    const count = `Restored ${parts.length === 1 ? parts[0] : `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}`}`;
     setMessage(result.state.saved ? `${count}.` : `${count}, not saved yet.`);
   };
   const chooseFile = (event: ChangeEvent<HTMLInputElement>) => {
@@ -77,7 +84,8 @@ function Backup({ store }: { store: ProgressStore }) {
   };
   return <details className="backup">
     <summary>Back up or restore progress</summary>
-    <button type="button" onClick={() => setBackup(store.exportBackup())}>Show backup</button>
+    <p>A backup holds your match results, medals and best times at places you picked.</p>
+    <button type="button" onClick={() => setBackup(backupWithBooks(store.exportBackup()))}>Show backup</button>
     {backup === null ? null : <>
       <label>Your backup<textarea readOnly rows={4} value={backup} onFocus={(event) => event.target.select()} /></label>
       <a download="wreckterra-progress.json" href={`data:application/json;charset=utf-8,${encodeURIComponent(backup)}`}>Download backup file</a>
