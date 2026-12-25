@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { afterEach, expect, it, vi } from "vitest";
-import { hasLanded, LANDING_PUFFS, LANDING_SHAKE, landingDust, landingShake } from "../../src/game/landing";
+import { hasLanded, hasRelaunched, LANDING_PUFFS, LANDING_SHAKE, landingDust, landingShake } from "../../src/game/landing";
 import { createMatchSound } from "../../src/game/sound";
 import type { CityData } from "../../src/maps/city-compiler";
 import { parseCity } from "../../src/maps/midtown";
@@ -51,6 +51,12 @@ it("WRECK-T63: a car is landed only on the frame its airtime runs out", () => {
   expect(hasLanded(0, { alive: true, airborne: 0 })).toBe(false);
   expect(hasLanded(undefined, { alive: true, airborne: 0 })).toBe(false);
   expect(hasLanded(5, { alive: false, airborne: 0 })).toBe(false);
+  // A touchdown and the next launch inside one frame: airtime went up while the car was in the air.
+  expect(hasRelaunched(1, { alive: true, airborne: 39 })).toBe(true);
+  expect(hasRelaunched(5, { alive: true, airborne: 4 })).toBe(false);
+  expect(hasRelaunched(0, { alive: true, airborne: 40 })).toBe(false);
+  expect(hasRelaunched(undefined, { alive: true, airborne: 40 })).toBe(false);
+  expect(hasRelaunched(1, { alive: false, airborne: 39 })).toBe(false);
 });
 
 it("WRECK-T63: a real jump in a city match ends in exactly one landing", () => {
@@ -69,6 +75,40 @@ it("WRECK-T63: a real jump in a city match ends in exactly one landing", () => {
   expect(launchedAt).not.toBeNull();
   expect(landings).toHaveLength(1);
   expect(landings[0]!).toBeGreaterThan(launchedAt!);
+});
+
+it("WRECK-T63: a landing is seen however many ticks a frame runs, even one that spans a touchdown and a relaunch", () => {
+  // Every frame size the loop can run (1 to MAX_STEPS_PER_ADVANCE ticks): each real touchdown is seen once, on the
+  // frame it falls in, whether the snapshot shows the car on the ground or already in the air again.
+  for (const perFrame of [1, 2, 3, 4, 5]) {
+    const match = createCityMatch(street({ x: -60, z: 0, heading: Math.PI / 2 }), { seed: 62 });
+    let before: CombatVehicleState = match.snapshot().vehicles[0]!;
+    let grounded = 0;
+    let seen = 0;
+    let truth = 0;
+    let previous = before.airborne;
+    for (let t = 0; t < 600; t += 1) {
+      step(match, 1);
+      const now = match.snapshot().vehicles[0]!;
+      if (previous > 0 && now.airborne === 0) truth += 1;
+      previous = now.airborne;
+      if ((t + 1) % perFrame !== 0) continue;
+      if (hasLanded(before.airborne, now)) grounded += 1;
+      if (hasLanded(before.airborne, now) || hasRelaunched(before.airborne, now)) seen += 1;
+      before = now;
+    }
+    expect(truth).toBe(1);
+    expect(seen).toBe(truth);
+    expect(grounded).toBeLessThanOrEqual(seen);
+  }
+  // A touchdown on the last tick of the airtime and the relaunch on the next, seen as one frame: 1 then a fresh jump.
+  const touchdown = (airborne: number[]) => airborne.slice(1).filter((now, i) => {
+    const car = { alive: true, airborne: now };
+    return hasLanded(airborne[i], car) || hasRelaunched(airborne[i], car);
+  }).length;
+  expect(touchdown([2, 1, 40, 38])).toBe(1);
+  expect(touchdown([2, 1, 0, 0])).toBe(1);
+  expect(touchdown([30, 28, 26])).toBe(0);
 });
 
 it("WRECK-T63: the player's landing plays one thud and the sound switch silences it", () => {
@@ -104,6 +144,22 @@ it("WRECK-T63: the player's landing plays one thud and the sound switch silences
   sound.engine(car(20));
   sound.engine(car(0));
   expect(broken.createBufferSource).toHaveBeenCalledTimes(1);
+  // A frame that spans the touchdown and the next launch (airtime 1, then a fresh 40) still thuds once; a car still
+  // flying and counting down, and a muted sound, do not.
+  const bounce = new FakeAudio();
+  const sound2 = createMatchSound({ context: () => bounce as unknown as AudioContext, muted: false });
+  sound2.engine(car(3));
+  sound2.engine(car(1));
+  expect(bounce.createBufferSource).not.toHaveBeenCalled();
+  sound2.engine(car(40));
+  expect(bounce.createBufferSource).toHaveBeenCalledTimes(1);
+  sound2.engine(car(38));
+  expect(bounce.createBufferSource).toHaveBeenCalledTimes(1);
+  const hush = new FakeAudio();
+  const quiet = createMatchSound({ context: () => hush as unknown as AudioContext, muted: true });
+  quiet.engine(car(1));
+  quiet.engine(car(40));
+  expect(hush.createBufferSource).not.toHaveBeenCalled();
 });
 
 it("WRECK-T63: a landing raises dust round the car and jolts the camera only for the player and only without less motion", () => {

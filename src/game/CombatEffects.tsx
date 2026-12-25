@@ -4,7 +4,7 @@ import { BoxGeometry, DynamicDrawUsage, InstancedMesh, MeshLambertMaterial, Obje
 import { PLAYER_ID } from "../sim/combat";
 import { TICK_RATE, type CombatSnapshot, type CombatVehicleState, type SimEvent } from "../sim/contracts";
 import type { EventBus } from "../sim/world";
-import { hasLanded, landingDust, landingShake } from "./landing";
+import { hasLanded, hasRelaunched, landingDust, landingShake } from "./landing";
 import { createParticles, type ParticleLayer } from "./particles";
 import { cloudInTheWay } from "./sightline";
 import { createStreetMarks, type StreetMarks } from "./streetMarks";
@@ -221,7 +221,8 @@ function carEffects(fx: Fx, car: CombatVehicleState, tick: number, onBeat: boole
     }
     if (was && dt <= 0) return;
     // The frame a jump's airtime runs out: dust kicks up round the wheels, and the player's camera jolts (dust shows with less motion too).
-    if (hasLanded(was?.airborne, car)) {
+    // (A touchdown and the next launch inside one frame count too: airtime went up while the car was in the air.)
+    if (hasLanded(was?.airborne, car) || hasRelaunched(was?.airborne, car)) {
       for (const puff of landingDust(car)) {
         fx.smoke.spawn({ life: between(fx, 0.6, 0.9), x: puff.x, y: 0.3, z: puff.z, vx: puff.vx, vy: between(fx, 0.5, 1), vz: puff.vz, drag: 2, size: between(fx, 0.5, 0.8), grow: 1.8, r: 0.3, g: 0.29, b: 0.28, a: 0.5, own });
       }

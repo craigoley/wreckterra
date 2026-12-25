@@ -16,6 +16,16 @@ export function hasLanded(wasAirborne: number | undefined, car: Pick<CombatVehic
   return wasAirborne !== undefined && wasAirborne > 0 && car.alive && car.airborne === 0;
 }
 
+/**
+ * A car that touched down and took off again between two frames. A slow frame runs several ticks (up to
+ * MAX_STEPS_PER_ADVANCE), so a touchdown on a ramp's last tick and the relaunch on the next can fall inside one frame and
+ * the snapshots never show airtime 0. Airtime only counts down except at a launch, so airtime that went UP while the car
+ * was in the air means it landed in between.
+ */
+export function hasRelaunched(wasAirborne: number | undefined, car: Pick<CombatVehicleState, "alive" | "airborne">): boolean {
+  return wasAirborne !== undefined && wasAirborne > 0 && car.alive && car.airborne > wasAirborne;
+}
+
 /** The camera jolt for a landing: the player's own car only, and none when the player asked for less motion. */
 export function landingShake(car: Pick<CombatVehicleState, "playerId">, playerId: string, calm: boolean): number {
   return car.playerId === playerId && !calm ? LANDING_SHAKE : 0;

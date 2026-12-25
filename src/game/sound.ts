@@ -1,7 +1,7 @@
 import { CITY_SPEED_SCALE } from "../maps/midtown";
 import { VEHICLE_SPECS } from "../sim/arena";
 import type { CombatVehicleState, SimEvent, VehicleKind } from "../sim/contracts";
-import { hasLanded } from "./landing";
+import { hasLanded, hasRelaunched } from "./landing";
 
 export const SOUND_KEY = "wreckterra.sound.v1";
 const IMPACT_SPEED = 8;
@@ -232,7 +232,9 @@ export function createMatchSound(options: { context: () => AudioContext | null; 
       // A landing is felt before the engine's own checks, so a broken engine note never silences it.
       const was = airborne;
       airborne = car?.alive ? car.airborne ?? 0 : 0;
-      if (car && hasLanded(was, { alive: car.alive, airborne: car.airborne ?? 0 })) playCues([{ kind: "landed", volume: 0.9, pitch: 1 }]);
+      const seen = { alive: car?.alive ?? false, airborne: car?.airborne ?? 0 };
+      // A touchdown and the next launch inside one frame still thuds once.
+      if (car && (hasLanded(was, seen) || hasRelaunched(was, seen))) playCues([{ kind: "landed", volume: 0.9, pitch: 1 }]);
       if (engineFailed) return;
       if (!car?.alive) { stopEngine(); return; }
       const context = options.context();
