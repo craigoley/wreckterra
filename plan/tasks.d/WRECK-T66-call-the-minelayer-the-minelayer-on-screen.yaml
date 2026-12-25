@@ -1,0 +1,63 @@
+- id: WRECK-T66
+  title: Call the Minelayer "The Minelayer" wherever the screen names a car, so a player wrecked by its mine is told the Minelayer did it and not the name of a gunner that may share its body
+  repo: wreckterra
+  depends_on: []
+  priority: 1
+  type: implement
+  verify: auto
+  principles:
+    tdd: strict
+  budget_usd: 8
+  risk: low
+  origin: architect
+  files:
+    - src/game/fight.ts
+    - tests/unit/minelayer-name.test.tsx
+  status: queued
+  attempts: 0
+  rationale: |
+    Research: the roadmap (https://github.com/craigoley/wreckterra/blob/HEAD/plan/roadmap.md) lists Decided goal 7, "Every hit tells you something": "A player always knows who hit them, from where, and what they just did". Goal 6 asks for "three kinds of bot that a player can tell apart from across the street". This task is for Decided goal 7, the "who hit them" part, for the third bot kind that goal 6 added.
+    What the player notices: today the Minelayer has its own mine rack, amber beacon and amber square on the radar named "Minelayer" (WRECK-T51), but every piece of text that names a car calls it by the body the dice gave it. A player who drives onto its mine and is wrecked reads "You drove onto Rivet's mine." on the results, and when the player wrecks it the callout says "Rivet wrecked". A city match has two gunners whose bodies are drawn from the same three kinds, so a gunner Rivet of the same colour is often on the street too, and the player is pointed at the wrong car. After this task the same moments read "You drove onto The Minelayer's mine. The Minelayer had 60% left." and "Minelayer wrecked", as the Rammer already reads "The Rammer rammed you." and "Rammer wrecked". The target panel of open PR #223 (WRECK-T65) takes its name from the same carName( helper, so once both are merged it names the Minelayer too, with no further change.
+    Settled by lookup: is this already filed or decided? -> no. No shard in plan/tasks.d gives the Minelayer a name of its own. WRECK-T61 added `carName(` in src/game/fight.ts with "The Rammer for the Rammer role and CAR_NAMES of its kind for any other car" (WRECK-T61 design step 1), which was written before the Minelayer role existed in that helper's callers. WRECK-T51's notes leave bot mine-avoidance, a World Drive Minelayer and its own warning sound for later, not its name.
+    Settled by lookup: does the code really name it by kind today? -> yes. src/game/fight.ts `carName(` returns "The Rammer" only for `role === "rammer"`, else `CAR_NAMES[car.kind]`. followFight's wreck callout builds `wrecked?.role === "rammer" ? "Rammer" : ... CAR_NAMES[wrecked.kind]`. src/sim/combat.ts sets `car.role = "minelayer"` on bot-3 of a city match and keeps "the kind, special and health the rng drew", and bot-1 and bot-2 draw their kinds from the same VEHICLE_KINDS.
+    Settled by lookup: which goal comes first? -> goal 7. Goal 1 is reached (WRECK-T26, T28 to T37 merged). Goal 2's feel-checklist lines have their tasks (T44, T62, T63, T64 merged) and no play report names a missed line. Goals 3, 5, 6, 8 and 9 are reached (T5, T20, T22, T38, T39, T43, T51, T55, T56, T58, T60 merged). Goal 7 has T57, T59 and T61 merged and T65 in open PR #223, and this naming gap is left. Goal 4 comes last, and there is no Proposed goal.
+    Settled by lookup: does it change rules, replays or saved data? -> no. Only words built in src/game/fight.ts change. src/sim, src/progress and the trace hashes are untouched.
+    Settled by lookup: does it clash with open work? -> lightly. PR #223 (WRECK-T65) also edits src/game/fight.ts, adding a FightLog field, a hit branch in followFight and a new targetLine( function; it does not change carName( or the wreck callout lines this task edits. This task depends on nothing in #223. If #223 merges first, the builder rebases and keeps both.
+    Settled by lookup: is "Minelayer" an original name? -> yes. WRECK-T51 settled it: a plain English noun, already shown on the radar.
+  design: |
+    INVARIANT wreck-line: the wreck line still names the car, the weapon and the health that car had left, with the same words for a gunner and the Rammer (WRECK-T59).
+    INVARIANT special-wreck-callout: a wreck callout still names a gunner by its kind ("Rivet wrecked") and the Rammer as "Rammer wrecked", and a special wreck by its medal.
+    INVARIANT minelayer-marker: the running city match still shows one radar marker named "Minelayer" and one named "Rammer" (WRECK-T51).
+    1. src/game/fight.ts:
+       - `carName(` returns "The Minelayer" for `role === "minelayer"`, "The Rammer" for `role === "rammer"`, else CAR_NAMES of its kind, as today.
+       - followFight's wreck callout names a wrecked Minelayer "Minelayer" (so the callout reads "Minelayer wrecked"), the Rammer "Rammer" and any other car by its kind, as today. A special wreck still shows its medal name.
+       - wreckLine keeps its words and uses carName( as today, so a Minelayer's mine reads "You drove onto The Minelayer's mine." and a live Minelayer adds " The Minelayer had <n>% left.".
+       - Nothing else in the file changes: medals, hurt marks and the fight numbers stay as they are.
+    2. tests/unit/minelayer-name.test.tsx, with these exact titles (the acceptance proofs name them):
+       - "WRECK-T66: carName calls the Minelayer The Minelayer and a gunner of the same body by its kind": a car { kind: "rivet", role: "minelayer" } is "The Minelayer", { kind: "rivet" } is "Rivet", and the Rammer is "The Rammer".
+       - "WRECK-T66: a wreck by the Minelayer's mine and a wreck of the Minelayer name the Minelayer": with a hand-built snapshot where bot-3 is a rivet-bodied Minelayer at 60/100, a mine hit from bot-3 then the player's wreck gives "You drove onto The Minelayer's mine. The Minelayer had 60% left."; the player's plain hit on bot-3 then its wreck gives the callout "Minelayer wrecked"; the same events on a rivet gunner still give "Rivet wrecked".
+    3. README: no change. It already names the Minelayer among the enemies (WRECK-T51).
+  acceptance:
+    - claim: "invariant:wreck-line — the wreck line still names the car, the weapon and the health that car had left"
+      kind: guard
+      proof: "unit test: WRECK-T59: the wreck line names the car, the weapon and the health that car had left"
+    - claim: "invariant:special-wreck-callout — a wreck callout still names a gunner by kind, the Rammer as Rammer, and a special wreck by its medal"
+      kind: guard
+      proof: "unit test: names a special wreck by what made it special"
+    - claim: "invariant:minelayer-marker — the city match still shows one Minelayer and one Rammer radar marker"
+      kind: guard
+      proof: "unit test: WRECK-T51: the minelayer has its own look and radar marker"
+    - claim: "carName calls the Minelayer The Minelayer and a gunner of the same body by its kind"
+      proof: "unit test: WRECK-T66: carName calls the Minelayer The Minelayer and a gunner of the same body by its kind"
+    - claim: "A wreck by the Minelayer's mine and a wreck of the Minelayer name the Minelayer on screen"
+      proof: "unit test: WRECK-T66: a wreck by the Minelayer's mine and a wreck of the Minelayer name the Minelayer"
+    - claim: "The name helper carries the Minelayer's name"
+      proof: "grep: The Minelayer in src/game/fight.ts"
+  falsifier: |
+    Each of these should fail a test:
+    - Leave carName( as it is: the carName test gets "Rivet" for the Minelayer.
+    - Name the Minelayer in carName( but not in the callout: the "Minelayer wrecked" check gets "Rivet wrecked".
+    - Name every rivet "The Minelayer": the same-body gunner check fails.
+    - Reword the wreck line for other cars: the WRECK-T59 guard fails.
+  note: |
+    Filed by the architect (PLAN expand) for roadmap Decided goal 7, "who hit them", while WRECK-T65 (open PR #223) covers "what they just did". It changes words only and does not touch src/sim, so no trace hash moves. Left out on purpose: telling apart two gunners that drew the same body (same name and the same paint in fleetPaint, src/game/CityScene.tsx). That needs a look change, such as a second paint per kind or a driver name per bot, and can be a later goal-7 task once #223 has merged and a play report shows the mix-up.
