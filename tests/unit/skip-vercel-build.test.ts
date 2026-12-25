@@ -82,6 +82,16 @@ it("a new branch that starts with an edit on GitHub's site is compared with the 
   expect(skips("", "preview")).toBe(true);
 });
 
+it("an edit on GitHub's site is not taken for the merge when its title ends in a pull request's number", () => {
+  commit("plan/a.yaml", "text", "docs: follow up (#269)", "noreply@github.com");
+  expect(skips("", "preview")).toBe(true);
+});
+
+it("a site change made on GitHub's site builds when its title ends in a pull request's number", () => {
+  commit("src/game.ts", "changed on the web", "fix: follow up (#269)", "noreply@github.com");
+  expect(skips("", "preview")).toBe(false);
+});
+
 it("a branch restarted from main builds, because its preview may still show the dropped work", () => {
   commit("plan/a.yaml", "text");
   expect(skips("0123456789012345678901234567890123456789", "preview")).toBe(false);
