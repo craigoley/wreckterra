@@ -3,7 +3,7 @@ import type { CombatSnapshot, CombatVehicleState, Ramp, SpecialKind } from "../s
 import { MINE_MAX_LIVE, PLAYER_ID } from "../sim/combat";
 import { TICK_RATE } from "../sim/contracts";
 import { minesOut } from "./TouchControls";
-import { accuracy, currentCall, hurtMarks, MEDALS, NO_FIGHT, type FightLog } from "./fight";
+import { accuracy, currentCall, hurtMarks, MEDALS, NO_FIGHT, targetLine, type FightLog } from "./fight";
 import { incomingMissiles, lockedOnPlayer } from "./incoming";
 import { TRAINING_STEPS, type TrainingDone } from "./training";
 
@@ -261,8 +261,27 @@ export function FightSummary({ fight }: { fight: FightLog }) {
   </div>;
 }
 
-/** The car's own state, in the top left corner: health over the weapons. */
-function CarPanel({ player, mines }: { player: CombatVehicleState; mines: number }) {
+/** The car the player has locked or just hit: its name, a health bar and the damage of the last hit. Text and a bar, no motion. */
+function TargetPanel({ snapshot, fight }: { snapshot: CombatSnapshot; fight: FightLog }) {
+  const target = targetLine(fight, snapshot, PLAYER_ID);
+  if (!target) return null;
+  // Red from the car's real health, not the rounded-up whole number shown: 29.5 of 100 is below 30 %.
+  const car = snapshot.vehicles.find((other) => other.playerId === target.id);
+  const low = !!car && car.maxHealth > 0 && car.health / car.maxHealth < 0.3;
+  return <section className="hud-target" aria-label="Target" style={{ marginTop: ".35rem", padding: ".3rem .6rem .4rem", background: "rgba(12, 18, 15, .66)", borderLeft: `4px solid ${low ? "#ff5a45" : "#e8553f"}`, fontSize: ".85rem", fontWeight: 600 }}>
+    <div style={{ display: "flex", justifyContent: "space-between", gap: ".5rem" }}>
+      <span className="hud-target-name" style={{ fontSize: ".7rem", fontWeight: 600, letterSpacing: ".12em", textTransform: "uppercase", color: "#c9d4c2" }}>{target.name}</span>
+      {target.damage !== null && <span className="hud-target-damage" style={{ color: "#ffd21a" }}>−{target.damage}</span>}
+    </div>
+    <div className="meter" role="meter" aria-label={`${target.name} health`} aria-valuemin={0} aria-valuemax={target.maxHealth} aria-valuenow={target.health}>
+      <div className="meter-fill" style={{ width: `${Math.round((target.health / target.maxHealth) * 100)}%`, transition: "none", background: low ? "#ff5a45" : "#6fd48a" }} />
+    </div>
+    <span className="hud-value" style={{ fontSize: "1rem" }}>{target.health} / {target.maxHealth}</span>
+  </section>;
+}
+
+/** The car's own state, in the top left corner: health over the weapons, and under them the target. */
+function CarPanel({ player, mines, snapshot, fight }: { player: CombatVehicleState; mines: number; snapshot: CombatSnapshot; fight: FightLog }) {
   return <div className="hud-car">
     <HealthBlock health={player.health} maxHealth={player.maxHealth} />
     <div className="hud-stats">
@@ -271,6 +290,7 @@ function CarPanel({ player, mines }: { player: CombatVehicleState; mines: number
       <SpecialStat special={player.special} cooldown={player.specialCooldown} />
       <MineStat cooldown={player.mineCooldown} mines={mines} />
     </div>
+    <TargetPanel snapshot={snapshot} fight={fight} />
   </div>;
 }
 
@@ -288,7 +308,7 @@ export function DriveHud({ snapshot, fight = NO_FIGHT }: { snapshot: CombatSnaps
   if (!player) return null;
   return (
     <div className={`hud${isCritical(player) ? " hud-critical" : ""}`}>
-      <CarPanel player={player} mines={minesOut(snapshot)} />
+      <CarPanel player={player} mines={minesOut(snapshot)} snapshot={snapshot} fight={fight} />
       <ScanPanel snapshot={snapshot} player={player} />
       <MissileWarning snapshot={snapshot} />
       <LockWarning snapshot={snapshot} fight={fight} />
@@ -318,7 +338,7 @@ export function Hud({ snapshot, fight = NO_FIGHT, onRestart, muted, onToggleSoun
   const bots = snapshot.vehicles.filter((v) => v.bot).length;
   return (
     <div className={`hud${isCritical(player) ? " hud-critical" : ""}`}>
-      <CarPanel player={player} mines={minesOut(snapshot)} />
+      <CarPanel player={player} mines={minesOut(snapshot)} snapshot={snapshot} fight={fight} />
       <div className="hud-match">
         <div className="hud-clock" aria-label="Time left">{clock((match.timeLimitTicks - elapsed) / TICK_RATE)}</div>
         <div className="hud-stats"><span>Bots left {match.botsAlive}/{bots}</span></div>
