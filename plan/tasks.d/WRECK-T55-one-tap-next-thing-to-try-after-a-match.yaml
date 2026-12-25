@@ -1,0 +1,98 @@
+- id: WRECK-T55
+  title: After a match, offer one next thing to try with one button that starts it, either the next World Tour city to win or the player's own best time here to beat
+  repo: wreckterra
+  depends_on: []
+  priority: 1
+  type: implement
+  verify: auto
+  principles:
+    tdd: strict
+  budget_usd: 20
+  risk: high
+  band_meaning: span
+  origin: architect
+  files:
+    - src/progress/next-goal.ts
+    - src/App.tsx
+    - tests/unit/next-goal.test.tsx
+  status: queued
+  attempts: 0
+  rationale: |
+    Research: the roadmap (https://github.com/craigoley/wreckterra/blob/HEAD/plan/roadmap.md) lists Decided goal 9, "One more match": "After a match the player sees one clear thing to try next, such as a medal not yet earned, a city not yet won or an own best time to beat, and starts it with one tap. New records are new entries beside the saved progress. They stay on the device, and what is saved today keeps its entries and its format." This task is for Decided goal 9.
+    What the player notices: today the results only say "Next on the World Tour: <city>" in plain text (WRECK-T38). To play that city the player has to press Change place, find it in Suggested places, pick it and press Play. After this task, the results show one button for the next thing to try, first in the row of results buttons. After a win at a World Tour city while other tour cities are still unwon, it reads "Play <city>" and one tap starts that city with the same car and level. Otherwise, when the player has won at this tour city before with this car on this level, the results say "Your best here: 1:42.3" (or "New best here: 1:38.0" when this win was faster) and the button "Beat 1:42.3" restarts the same match. A player on a bus sees one clear next match and starts it with one tap.
+    Settled by lookup: is this already filed or decided? -> not filed. No shard in plan/tasks.d offers a one-tap next match. WRECK-T38's note says "a 'Play <city>' button on the results screen [is] left out". WRECK-T21 and W1-T15938 only offer a retry one level easier or harder. WRECK-T39 compares with a friend's time, not the player's own. No file in src mentions a best time of the player's own.
+    Settled by lookup: which goal comes first? -> goal 9. Goal 1 (World Drive) is reached: WRECK-T26 and T28 to T37 are merged. Goal 2 says "A line that a real device misses is the next task", and the one device report's findings are filed (WRECK-T52 merged, WRECK-T53 in PR #190, WRECK-T54 held on PR #184). Goal 3 is merged (WRECK-T5, T20, T22, T30, T38). Goal 4 is "last". Goal 5 is live (WRECK-T39). Goal 6's last bot kind is filed as WRECK-T51 (queued). Goal 7's December 2026 work and goal 8's (PR #184) are in flight, and the roadmap says not to redo them. Goal 9 has no task.
+    Settled by lookup: is there a medal to suggest? -> no. src has no medal (grep "medal" finds nothing), so this task suggests a city or a time and invents no medal.
+    Settled by lookup: can the best time come from what is saved today? -> yes, for tour cities. Each MatchRecord in src/progress/profile.ts already keeps vehicle, outcome, ticks, difficulty and passport (the tour city's name). For a won match, ticks is the time to win (awardMatch in src/progress/rewards.ts stores endedTick). A place with no tour name stores no place, so this task offers it no best time. It reads the save and writes no new entry, so PROFILE_VERSION stays 2 and every saved entry keeps its format. A best time for any place would need new entries and is left for a later goal-9 task.
+    Settled by lookup: does a results button that starts a city break the "menus start play" rule? -> no. src/ui/StartScreen.tsx holds "INVARIANT menus-start-play: starting a run requires an explicit Play, retry, Training, Restart, World Drive or Continue action". "Play <city>" is a pressed Play, and "Beat <time>" is a Restart. App.tsx already starts a place this way in acceptChallenge (flow.pick then flow.play), and this task reuses that path.
+    Settled by lookup: does it clash with open or queued work? -> no file is shared. PR #190 (WRECK-T53) edits src/ui/StartScreen.tsx. WRECK-T51 edits src/sim, src/game/CityScene.tsx, src/game/Hud.tsx and README.md. WRECK-T54 edits src/game/clear-shot.ts and CityScene.tsx. PR #184 is about cars, smoke, light and street details. This task touches none of those, and not src/styles.css: the button reuses the results-actions button style.
+    Settled by lookup: does it change the rules or a replay? -> no. Nothing in src/sim changes. The reward stays the one WRECK-T5 gives, once per match.
+    Docs: README.md does not describe the results screen, so it needs no change.
+    Sizing (Rule 19): risk high, band_meaning span. The chooser (src/progress/next-goal.ts) and the results button (src/App.tsx) must land together. A chooser with no button changes nothing a player sees, and a button with no chooser cannot decide what to offer. The app test that presses the button needs both.
+  design: |
+    INVARIANT one-reward: a finished match is still rewarded once, and a new play is a new result (WRECK-T5).
+    INVARIANT retry-offer: after a loss on Normal the results still offer "Retry on Easy", which starts a fresh match on it (WRECK-T21).
+    INVARIANT tour-line: a tour win still names the next World Tour city still to win in the reward line (WRECK-T38).
+    INVARIANT play-only-starts: on the start screen only the Play button still starts a match (WRECK-T15).
+    INVARIANT challenge-time: the results screen still compares the player's time with an accepted challenge (WRECK-T39).
+    INVARIANT save-format: the saved profile keeps its format and PROFILE_VERSION 2, so a save written today still reads back with no migration (tests/unit/progress.test.ts). This task adds no saved entry.
+    1. New src/progress/next-goal.ts exports
+       `export type NextGoal = { kind: "city"; place: string } | { kind: "best"; ticks: number; newBest: boolean }` and
+       `export function nextGoal(profile: Profile, record: MatchRecord, tour: readonly string[]): NextGoal | null`. It reads only, and the first rule that applies wins:
+       a. `record.passport === null` or `record.difficulty === null`: null.
+       b. `record.outcome === "won"` and `tourProgress(profile, tour).toWin` (from src/progress/rewards.ts) is not empty: `{ kind: "city", place: toWin[0] }`. That is the same city that WRECK-T38's line names.
+       c. The earlier wins: records with an id other than `record.id`, outcome "won", the same passport, the same vehicle and the same non-null difficulty. If there are any, `best` is their smallest ticks. A won record faster than `best` gives `{ kind: "best", ticks: record.ticks, newBest: true }`, and any other record gives `{ kind: "best", ticks: best, newBest: false }`.
+       d. No earlier win, and the record is won: `{ kind: "best", ticks: record.ticks, newBest: true }`.
+       e. Otherwise null.
+    2. src/App.tsx, results dialog in CombatSurface: when the match is not training, no accepted challenge is being compared (`challenge` is absent) and `award` is present, compute `nextGoal(progress.state().profile, award.record, SUGGESTED_PLACES.map((p) => p.name))`.
+       - kind "city": the first button in `.results-actions` reads "Play <city>". Pressing it calls a new CombatSurface prop `onPlayPlace(place)` with the SUGGESTED_PLACES entry of that name. App implements it the way acceptChallenge does: `flow.pick(place, true)` and then `flow.play(place)`, keeping the selected car and `flow.difficulty`. It saves progress first, as leaveMatch does.
+       - kind "best": a paragraph with class `results-best` reads "New best here: <formatRaceTime(ticks)>" when newBest is true and "Your best here: <formatRaceTime(ticks)>" otherwise. The first button in `.results-actions` reads "Beat <formatRaceTime(ticks)>" and calls `restartRef.current()`.
+       - null: no new paragraph and no new button.
+       Restart, the retry one level easier or harder, Change place, the challenge lines, the share button and RewardSummary stay as they are.
+    3. src/sim, src/progress/profile.ts, src/progress/rewards.ts, src/game/Garage.tsx, src/ui/StartScreen.tsx and src/styles.css do not change.
+    4. tests/unit/next-goal.test.tsx, using the backup-import store pattern of tests/unit/tour-progress.test.tsx and the mocked-snapshot app pattern of tests/unit/difficulty-step.test.tsx, with these exact titles (the acceptance proofs name them):
+       - "WRECK-T55: nextGoal offers the next unwon tour city after a tour win and the player's best time otherwise": a tour win with unwon cities gives the first unwon city. A win when every tour city is won gives a best, and newBest is true only when it is faster than every earlier win with the same car and level. Earlier wins in another car, on another level, at another city, with no recorded level, or with the same id are ignored. A loss with an earlier win gives that win's time with newBest false. A loss with none, a place with no tour name and a record with no level give null. The profile passed in is not changed.
+       - "WRECK-T55: Play <city> on the results starts that tour city with the same car and level": after a won match at Midtown on Normal with no other tour wins, the results show "Play The Loop, Chicago" as the first results button. Pressing it starts a match at The Loop, Chicago (the header names it) on Normal with the same car, and no match starts before the press.
+       - "WRECK-T55: Beat <time> restarts the same match and names a new best": with an earlier faster win saved at the same tour city, car and level, and every tour city won, a win shows "Your best here: <earlier time>" and "Beat <earlier time>". Pressing the button gives a running match at tick 0. A win faster than every earlier one shows "New best here: <its time>".
+       - "WRECK-T55: training, an accepted challenge and a place with no tour name offer no next goal": none of the three shows a "results-best" paragraph, a "Play " button or a "Beat " button, and the save holds the same number of records before and after the results are shown, apart from the match's one award.
+  acceptance:
+    - claim: "invariant:one-reward — a finished match is still rewarded once, and a new play is a new result"
+      kind: guard
+      proof: "unit test: WRECK-T5: the running app awards a finished match once, and again only for a new match"
+    - claim: "invariant:retry-offer — after a loss the results still offer a retry one level easier that starts a fresh match"
+      kind: guard
+      proof: "unit test: WRECK-T21: retry on an easier level starts a fresh match on it"
+    - claim: "invariant:tour-line — a tour win still names the next World Tour city still to win"
+      kind: guard
+      proof: "unit test: WRECK-T38: a tour win names the next World Tour city still to win"
+    - claim: "invariant:play-only-starts — on the start screen only the Play button still starts a match"
+      kind: guard
+      proof: "unit test: WRECK-T15: only the Play button starts a match"
+    - claim: "invariant:challenge-time — the results screen still compares the player's time with the challenge"
+      kind: guard
+      proof: "unit test: WRECK-T39: the results screen compares the player's time with the challenge"
+    - claim: "invariant:save-format — the saved profile keeps its format, and a save written today still reads back with no migration"
+      kind: guard
+      proof: "unit test: migrates an older save forward and rejects one it has no migration for"
+    - claim: "The chooser offers the next unwon tour city after a tour win, and otherwise the player's own best time with this car and level"
+      proof: "unit test: WRECK-T55: nextGoal offers the next unwon tour city after a tour win and the player's best time otherwise"
+    - claim: "One tap on Play <city> in the results starts that tour city with the same car and level"
+      proof: "unit test: WRECK-T55: Play <city> on the results starts that tour city with the same car and level"
+    - claim: "One tap on Beat <time> restarts the match, and a faster win is named a new best"
+      proof: "unit test: WRECK-T55: Beat <time> restarts the same match and names a new best"
+    - claim: "Training, an accepted challenge and a place with no tour name offer no next goal"
+      proof: "unit test: WRECK-T55: training, an accepted challenge and a place with no tour name offer no next goal"
+    - claim: "The chooser is exported from its own module"
+      proof: "grep: export function nextGoal( in src/progress/next-goal.ts"
+    - claim: "The results dialog calls the chooser (the runtime call site)"
+      proof: "grep: nextGoal( in src/App.tsx"
+  falsifier: |
+    Each of these should fail a test:
+    - Show the button but only name the city, or start it on the old place: the Play <city> test finds no match at The Loop, Chicago.
+    - Start the next city on Easy or in the starter car instead of the player's choice: the Play <city> test fails on the level or car.
+    - Count wins in another car or on another level toward the best: the nextGoal test fails.
+    - Mark every win a new best: the nextGoal and Beat tests fail.
+    - Offer a best time during a challenge or training: the no-next-goal test fails.
+    - Save a new entry or bump the profile version: the save-format guard or the no-next-goal record count fails.
+  note: |
+    Filed by the architect (PLAN expand) as the first slice of roadmap Decided goal 9. It uses only what is saved today. Left for later goal-9 tasks: a best time at places with no tour name (new saved entries beside today's records), and any medal, which does not exist yet. Physical-device receipts stay with WRECK-T6.
