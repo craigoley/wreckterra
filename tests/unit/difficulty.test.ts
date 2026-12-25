@@ -68,7 +68,8 @@ describe("WRECK-T18: difficulty levels for the bots", () => {
     const [easy, normal, hard] = [mean("easy"), mean("normal"), mean("hard")];
     expect(easy).toBeGreaterThan(normal);
     expect(normal).toBeGreaterThan(hard);
-  });
+    // Sixty matches of up to 2,700 ticks each: far over vitest's 30s default on a loaded host.
+  }, 180_000);
 
   it("WRECK-T18: bots keep to the streets on every difficulty", () => {
     for (const level of ["easy", "hard"] as const) {
