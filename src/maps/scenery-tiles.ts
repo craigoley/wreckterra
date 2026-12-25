@@ -1,5 +1,5 @@
 /**
- * Scenery detail: the statues, fountains, trees and bridges around a picked point, from the same Overture Maps release as
+ * Scenery detail: the statues, fountains, trees, bridges, lamps and open ground around a picked point, from the same Overture Maps release as
  * the buildings (see detail-tiles.ts). The map tiles already hold rivers, woods and streets; these smaller things they
  * leave out. Optional in the same way: without it, a place simply shows none of them.
  */
@@ -7,7 +7,7 @@ import { classifyRings, VectorTile } from "@mapbox/vector-tile";
 import { PbfReader } from "pbf";
 import { mapColour, mapNumber } from "./building-look";
 import { readTheme, type DetailOptions } from "./detail-tiles";
-import { BRIDGE_STRUCTURES, STATUE_KINDS, type BridgeStructure, type StatueKind } from "./scenery";
+import { BRIDGE_STRUCTURES, STATUE_KINDS, type BridgeStructure, type GroundKind, type StatueKind } from "./scenery";
 import type { MappedScenery } from "./scenery-builder";
 import { tilePointToLonLat, type LonLat, type TileCoord, type TileRequest } from "./tile-city";
 
@@ -18,6 +18,20 @@ export interface SceneryDetail { release: string; features: MappedScenery[] }
 
 /** Works of art that stand free. A mural or a plaque hangs on a wall the game draws already. */
 const STATUES: Record<string, StatueKind> = { ...Object.fromEntries(STATUE_KINDS.map((k) => [k, k])), sculpture: "sculpture", installation: "sculpture", stone: "sculpture", obelisk: "obelisk" };
+const HARD_COURT = /tennis|basketball|netball|padel|pickleball|squash|skateboard|roller/;
+/** What a mapped area is made of, or null for one that is not open ground at street level. */
+function groundOf(name: string, p: Record<string, unknown>, tags: Record<string, unknown>): GroundKind | null {
+  if (Number(p.level ?? 0) !== 0 || tags.tunnel === "yes") return null;
+  const surface = String(tags.surface ?? p.surface);
+  if (name === "infrastructure") return p.class === "parking" && !/underground|multi-storey|rooftop|lane/.test(String(tags.parking)) ? "parking" : null;
+  if (p.class === "beach" || p.class === "sand") return "sand";
+  if (name !== "land_use") return null;
+  if (p.class === "pedestrian" || p.class === "plaza") return "paving";
+  if (p.class === "grass" || p.class === "garden") return "grass";
+  if (p.class !== "pitch") return null;
+  if (/sand/.test(surface) || /beach/.test(String(tags.sport))) return "sand";
+  return HARD_COURT.test(String(tags.sport)) || /asphalt|concrete|tartan|paved|acrylic/.test(surface) ? "court" : "turf";
+}
 const NOT_A_BASIN = /drinking|bottle_refill|nozzle/;
 
 function tagsOf(value: unknown): Record<string, unknown> {
@@ -34,7 +48,7 @@ function tagsOf(value: unknown): Record<string, unknown> {
 export function decodeScenery(bytes: Uint8Array, tile: TileCoord): MappedScenery[] {
   const decoded = new VectorTile(new PbfReader(bytes));
   const features: MappedScenery[] = [];
-  for (const name of ["infrastructure", "land"] as const) {
+  for (const name of ["infrastructure", "land", "land_use"] as const) {
     const layer = decoded.layers[name];
     if (!layer) continue;
     for (let i = 0; i < layer.length; i += 1) {
@@ -44,12 +58,16 @@ export function decodeScenery(bytes: Uint8Array, tile: TileCoord): MappedScenery
       const id = String(p.id ?? `${name}-${i}`);
       const point = (): LonLat => at(feature.loadGeometry()[0]![0]!);
       const outlines = (): LonLat[][] => classifyRings(feature.loadGeometry()).map((polygon) => polygon[0]!.map(at));
-      if (name === "land") {
-        if (p.class === "tree" && feature.type === 1) features.push({ kind: "tree", id, at: point() });
+      if (feature.type === 1 && (p.class === "tree" || p.class === "street_lamp" || p.class === "traffic_signals")) {
+        features.push({ kind: p.class === "tree" ? "tree" : p.class === "street_lamp" ? "lamp" : "light", id, at: point() });
         continue;
       }
-      if (p.class !== "artwork" && p.class !== "fountain" && p.subtype !== "bridge") continue;
+      if (feature.type === 2 && p.class === "tree_row") features.push({ kind: "row", id, lines: feature.loadGeometry().map((line) => line.map(at)) });
+      if (feature.type !== 3 && p.class !== "artwork" && p.class !== "fountain") continue;
       const tags = tagsOf(p.source_tags);
+      const surface = feature.type === 3 ? groundOf(name, p, tags) : null;
+      if (surface) { features.push({ kind: "ground", id, surface, outlines: outlines() }); continue; }
+      if (name !== "infrastructure") continue;
       const height = mapNumber(p.height ?? tags.height);
       if (p.class === "artwork" && feature.type === 1) {
         const type = STATUES[String(tags.artwork_type)];

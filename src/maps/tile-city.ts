@@ -168,11 +168,11 @@ export type LiveCityOutcome = LiveCitySuccess | (Omit<LiveCityFailure, "kind"> &
 const RETRY_DETAIL_MS = 24 * 60 * 60 * 1000;
 
 /**
- * A kept place stays as it is once it has all its detail. One from before there was scenery, or whose detail came too
+ * A kept place stays as it is once it has all its detail. One from before there was scenery or open ground, or whose detail came too
  * late, is built again; one whose detail could not be had is asked for again after a day.
  */
 function isSettled({ source, scenery }: CityData, now: number): boolean {
-  if (!source.credits || source.unfinished || !scenery) return false;
+  if (!source.credits || source.unfinished || !scenery?.ground) return false;
   return Boolean(scenery.full && source.credits.length > 0) || now - Date.parse(source.retrievedAt) < RETRY_DETAIL_MS;
 }
 

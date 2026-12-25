@@ -8,7 +8,9 @@ export const BRIDGE_STRUCTURES = ["suspension", "cable-stayed", "arch", "truss"]
 export type BridgeStructure = (typeof BRIDGE_STRUCTURES)[number];
 export const STATUE_KINDS = ["statue", "bust", "sculpture", "obelisk"] as const;
 export type StatueKind = (typeof STATUE_KINDS)[number];
-
+/** What open ground is made of. Where two lie on each other, the later one is on top. */
+export const GROUND_KINDS = ["grass", "sand", "paving", "parking", "turf", "court"] as const;
+export type GroundKind = (typeof GROUND_KINDS)[number];
 
 /**
  * The steel or stone that stands above a bridge's deck, from one end of the water to the other. Where the map has the
@@ -18,6 +20,8 @@ export interface Span { a: Vec2; b: Vec2; width: number; structure: BridgeStruct
 /** Water lies left of the line from a to b. `pool` marks the edge of a small basin, which has a lower wall. */
 export interface Bank { a: Vec2; b: Vec2; pool?: true }
 export interface Fountain { x: number; z: number; jet: number }
+/** Lights at a junction or a crossing, on a pole at the kerb. `turn` is the way the street runs, in radians. */
+export interface TrafficLight { x: number; z: number; turn: number }
 export interface Statue { x: number; z: number; type: StatueKind; height: number; turn: number }
 
 export interface Scenery {
@@ -30,6 +34,9 @@ export interface Scenery {
   spans: Span[];
   fountains: Fountain[];
   statues: Statue[];
+  /** Squares, car parks, lawns, beaches and sports pitches: polygons with their holes, clear of each other and of water. */
+  ground?: { kind: GroundKind; polygons: Vec2[][][] }[];
+  lights?: TrafficLight[];
   /** The small things were read too, not only what the map tiles hold. */
   full?: true;
 }

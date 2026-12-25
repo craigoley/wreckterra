@@ -175,7 +175,7 @@ function addScenery(square: CityData, tiles: TileSet, center: LatLon, half: numb
   const city = { ...square, buildings: openArchways(square.buildings, square.roads) };
   const of = (layer: TileLayerName) => tiles.features.filter((f) => f.layer === layer);
   const ways = of("transportation");
-  const { scenery, trees, bridgeTowers } = buildScenery({
+  const { scenery, trees, lamps, bridgeTowers } = buildScenery({
     center,
     half,
     water: of("water").filter((f) => f.properties.brunnel !== "tunnel" && !f.properties.intermittent).flatMap((f) => f.parts.map((part, i) => [part, ...(f.islands?.[i] ?? [])])),
@@ -188,7 +188,7 @@ function addScenery(square: CityData, tiles: TileSet, center: LatLon, half: numb
     mapped: tiles.scenery?.features ?? null,
   });
   const marks = of("poi").flatMap((f) => f.parts.map((part) => project(part[0]![1], part[0]![0], center)));
-  return { ...city, scenery, trees, buildings: markMonuments(city.buildings, marks, bridgeTowers) };
+  return { ...city, scenery, trees, lamps, buildings: markMonuments(city.buildings, marks, bridgeTowers) };
 }
 
 /** The building a monument's label lies on is that monument, unless the map says what else it is. A bridge's tower is one too. */
@@ -297,7 +297,7 @@ export function buildTileCity(tiles: TileSet, center: LatLon, options: { halfSiz
     sha256: sha256Hex(JSON.stringify(elements)),
     bbox: box,
     origin: { lat: center.lat, lon: center.lon },
-    note: `OpenFreeMap vector tiles, version ${tiles.tileVersion}, z${TILE_ZOOM}${detailed ? `; buildings from Overture Maps ${tiles.detail!.release}` : ""}${tiles.scenery ? `; statues, fountains, trees and bridges from Overture Maps ${tiles.scenery.release}` : ""}`,
+    note: `OpenFreeMap vector tiles, version ${tiles.tileVersion}, z${TILE_ZOOM}${detailed ? `; buildings from Overture Maps ${tiles.detail!.release}` : ""}${tiles.scenery ? `; sights, trees, lamps and open ground from Overture Maps ${tiles.scenery.release}` : ""}`,
   };
   const snapshot: OsmSnapshot = { wreckterra: receipt, elements };
   let compiled: CityData;
@@ -327,9 +327,8 @@ export function buildTileCity(tiles: TileSet, center: LatLon, options: { halfSiz
   const placed = addScenery(square, tiles, center, half);
   const credits = detailed || tiles.scenery ? ["Overture Maps Foundation", ...[...sources].sort()] : [];
   const city: CityData = {
-    // The trees are the mapped ones. The compiler scatters lamps by rule, and no tile carries those.
+    // The trees and lamps are the mapped ones, not those the compiler scatters by rule.
     ...placed,
-    lamps: [] as Vec2[],
     source: {
       ...compiled.source,
       attribution: [OPENMAPTILES_ATTRIBUTION, ...credits].join(", "),

@@ -149,7 +149,8 @@ export function buildCityGeometry(city: CityData, look: CityLook = cityLook(city
   const region = regionStyle(city.origin);
   for (const b of city.buildings) addBuilding(b, look, region, buildings);
   // Banks, bridges and statues join the roofs: plain painted faces, so they cost no draw call of their own.
-  const { water, decks, spray } = addScenery(city, buildings.roof[0]!);
+  const parks = new MeshBuilder();
+  const { water, decks, spray } = addScenery(city, buildings.roof[0]!, parks);
   const { upper, ground, roof } = buildings;
   const roadBuilders = new Map<string, { lanes: number; oneway: boolean; builder: MeshBuilder }>();
   for (const road of city.roads) {
@@ -165,7 +166,6 @@ export function buildCityGeometry(city: CityData, look: CityLook = cityLook(city
   addCrossings(city.roads, crossings);
   const sidewalks = new MeshBuilder();
   for (const s of city.sidewalks) addSidewalk(s.a, s.b, s.width, sidewalks);
-  const parks = new MeshBuilder();
   for (const p of city.parks) parks.polygon(p.ring, 0.012, 8);
   const made = (b: MeshBuilder) => (b.empty ? null : b.toGeometry());
   const result: CityGeometry = {

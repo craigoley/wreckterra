@@ -3,19 +3,23 @@
  * around a point. Pure and free of three.js and of tile decoding, so it runs in the build worker and under Node.
  *
  * INVARIANT real-data-only: everything here stands where the map puts it. Only what the map leaves out is filled in: how
- * high a jet or an unmeasured statue is, how wide a point fountain is, and where in a mapped wood each tree grows.
+ * high a jet or an unmeasured statue is, how wide a point fountain is, and where in a mapped wood or row each tree grows.
+ * A lamp or a traffic light that the map puts on a street stands at the nearest kerb.
  *
  * INVARIANT way-across: water stops cars, but never where a street, path or railway crosses it. Those strips are cut out
  * of the water, so the street graph stays drivable.
  */
 import { differenceD, EndType, FillRule, inflatePathsD, intersectD, JoinType, simplifyPathsD, unionD, type PathsD } from "clipper2-ts";
 import { closestOnSegment, pointInRing, project, SIDEWALK_WIDTH_M, signedArea, type Building, type Road, type Vec2 } from "./city-compiler";
-import { statueHalf, type Bank, type BridgeStructure, type Fountain, type Scenery, type Span, type Statue, type StatueKind } from "./scenery";
+import { GROUND_KINDS, statueHalf, type Bank, type BridgeStructure, type Fountain, type GroundKind, type Scenery, type Span, type Statue, type StatueKind, type TrafficLight } from "./scenery";
 import type { LonLat } from "./tile-city";
 
 /** A thing on the map, in degrees, as the tiles give it. */
 export type MappedScenery =
-  | { kind: "tree"; id: string; at: LonLat }
+  | { kind: "tree" | "lamp" | "light"; id: string; at: LonLat }
+  /** Trees in a line. */
+  | { kind: "row"; id: string; lines: LonLat[][] }
+  | { kind: "ground"; id: string; surface: GroundKind; outlines: LonLat[][] }
   | { kind: "statue"; id: string; at: LonLat; type: StatueKind; height?: number }
   | { kind: "fountain"; id: string; at?: LonLat; outlines?: LonLat[][] }
   | { kind: "bridge"; id: string; outlines: LonLat[][]; structure?: BridgeStructure; colour?: string };
@@ -47,7 +51,16 @@ const MIN_TOWER_M = 12;
 /** The game's built-in cities have as many trees at most, so a phone is known to draw them. */
 export const MAX_TREES = 600;
 const MAX_STATUES = 80;
+/** The nearest ones; all of them together are two draw calls. */
+const MAX_LAMPS = 300;
+const MAX_LIGHTS = 120;
+/** Lights nearer to each other than this belong to one crossing. */
+const LIGHTS_APART_M = 6;
+const KERB_M = 0.7;
+/** How far past the play square open ground is drawn. */
+const GROUND_VIEW_M = 120;
 const WOOD_STEP_M = 8;
+const ROW_STEP_M = 9;
 const POINT_FOUNTAIN_M = 2.4;
 
 const cm = (v: number): number => Math.round(v * 100) / 100;
@@ -113,7 +126,7 @@ const middleOf = (ring: readonly Vec2[]): Vec2 => [ring.reduce((sum, p) => sum +
 const round2 = ([x, z]: Vec2): Vec2 => [cm(x), cm(z)];
 
 /** Work out the scenery around a point, and which buildings are the towers of a bridge. Deterministic: the same map gives the same scenery. */
-export function buildScenery(input: SceneryInput): { scenery: Scenery; trees: Vec2[]; bridgeTowers: Set<number> } {
+export function buildScenery(input: SceneryInput): { scenery: Scenery; trees: Vec2[]; lamps: Vec2[]; bridgeTowers: Set<number> } {
   const { center, half, roads, buildings, mapped } = input;
   const local = (ring: readonly LonLat[]): Vec2[] => ring.map(([lon, lat]) => round2(project(lat, lon, center)));
   const view = half + VIEW_M;
@@ -136,7 +149,7 @@ export function buildScenery(input: SceneryInput): { scenery: Scenery; trees: Ve
 
   // A shape near a tile's edge is in both tiles, each time with the same id.
   const once = new Set<string>();
-  const things = (mapped ?? []).filter((f) => { if (f.kind === "bridge") return true; const key = `${f.kind}|${f.id}`; if (once.has(key)) return false; once.add(key); return true; });
+  const things = (mapped ?? []).filter((f) => { if (f.kind === "bridge" || f.kind === "ground" || f.kind === "row") return true; const key = `${f.kind}|${f.id}`; if (once.has(key)) return false; once.add(key); return true; });
 
   /* ---- fountains are basins of water, so they come first */
   const basins: { ring: Vec2[]; x: number; z: number; r: number }[] = [];
@@ -236,6 +249,19 @@ export function buildScenery(input: SceneryInput): { scenery: Scenery; trees: Ve
   /* ---- trees: the mapped ones, then the mapped woods */
   const room = (p: Vec2): boolean => inPlay(p, 60) && !onStreet(p, 0.8) && !built(p, 0.8) && !inWater(p);
   const single = things.flatMap((f) => (f.kind === "tree" ? [local([f.at])[0]!] : [])).filter(room);
+  for (const f of things) if (f.kind === "row") for (const row of f.lines.map(local)) {
+    let next = 0;
+    for (let i = 1; i < row.length; i += 1) {
+      const [a, b] = [row[i - 1]!, row[i]!];
+      const length = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      for (; next < length; next += ROW_STEP_M) {
+        const p = round2([a[0] + ((b[0] - a[0]) * next) / length, a[1] + ((b[1] - a[1]) * next) / length]);
+        // A row is often mapped twice: as a line and as its trees.
+        if (room(p) && !single.some((q) => Math.hypot(q[0] - p[0], q[1] - p[1]) < ROW_STEP_M * 0.7)) single.push(p);
+      }
+      next -= length;
+    }
+  }
   let trees = single.length <= MAX_TREES ? single
     : single.map((p, i) => ({ p, i, at: spread(i) })).sort((a, b) => a.at - b.at).slice(0, MAX_TREES).sort((a, b) => a.i - b.i).map(({ p }) => p);
   if (trees.length < MAX_TREES) {
@@ -254,5 +280,50 @@ export function buildScenery(input: SceneryInput): { scenery: Scenery; trees: Ve
     trees = [...trees, ...(grown.length <= left ? grown : grown.map((p, i) => ({ p, at: spread(i) })).sort((a, b) => a.at - b.at).slice(0, left).map(({ p }) => p))];
   }
 
-  return { scenery: { water, decks, banks, spans, fountains, statues, ...(mapped ? { full: true as const } : {}) }, trees, bridgeTowers };
+  /* ---- lamps and traffic lights, at the kerb */
+  const atKerb = (p: Vec2): { at: Vec2; turn: number } | null => {
+    let near = Infinity, at = p, turn = 0;
+    for (const g of segments) {
+      const c = closestOnSegment(p, g.a, g.b);
+      const d = Math.hypot(p[0] - c[0], p[1] - c[1]);
+      if (d - g.half >= near) continue;
+      near = d - g.half;
+      const length = Math.hypot(g.b[0] - g.a[0], g.b[1] - g.a[1]) || 1;
+      const [ux, uz] = [(g.b[0] - g.a[0]) / length, (g.b[1] - g.a[1]) / length];
+      // On the middle line there is no nearer side; the right one is taken.
+      const side = (p[0] - c[0]) * -uz + (p[1] - c[1]) * ux < -0.01 ? -1 : 1;
+      const out = g.half + KERB_M;
+      at = d - g.half < KERB_M ? round2([c[0] - uz * side * out, c[1] + ux * side * out]) : p;
+      turn = cm(Math.atan2(ux, uz));
+    }
+    return inPlay(at, 60) && !onStreet(at, KERB_M - 0.1) && !built(at, 0.2) && !inWater(at) ? { at, turn } : null;
+  };
+  const byDistance = <T extends { at: Vec2 }>(found: T[]): T[] => found.sort((a, b) => Math.hypot(...a.at) - Math.hypot(...b.at));
+  const standing = (kind: "lamp" | "light") => byDistance(things.flatMap((f) => {
+    const p = f.kind === kind ? local([f.at])[0]! : null;
+    // A tile is far larger than the square, so most of what it holds is out of reach.
+    const spot = p && inPlay(p, 80) ? atKerb(p) : null;
+    return spot ? [spot] : [];
+  }));
+  const lamps = standing("lamp").slice(0, MAX_LAMPS).map(({ at }) => at);
+  const lights: TrafficLight[] = [];
+  for (const { at: [x, z], turn } of standing("light")) {
+    if (lights.length < MAX_LIGHTS && !lights.some((l) => Math.hypot(l.x - x, l.z - z) < LIGHTS_APART_M)) lights.push({ x, z, turn });
+  }
+
+  /* ---- open ground, each kind clear of those on top of it */
+  const ground: { kind: GroundKind; polygons: Vec2[][][] }[] = [];
+  const near = half + GROUND_VIEW_M;
+  const nearFrame = toPaths([[[-near, -near], [near, -near], [near, near], [-near, near]]]);
+  let above: PathsD = toPaths(water.flat());
+  for (const kind of [...GROUND_KINDS].reverse()) {
+    const rings = things.flatMap((f) => (f.kind === "ground" && f.surface === kind ? f.outlines.map(local) : [])).filter((ring) => ring.length >= 3 && meets(boxOf(ring), [-near, -near, near, near])).map((ring) => wound(ring, true));
+    if (rings.length === 0) continue;
+    const whole = intersectD(unionD(toPaths(rings), FillRule.NonZero, PRECISION), nearFrame, FillRule.NonZero, PRECISION);
+    const polygons = polygonsOf(differenceD(whole, above, FillRule.NonZero, PRECISION));
+    above = unionD([...above, ...whole], FillRule.NonZero, PRECISION);
+    if (polygons.length > 0) ground.unshift({ kind, polygons });
+  }
+
+  return { scenery: { water, decks, banks, spans, fountains, statues, ground, lights, ...(mapped ? { full: true as const } : {}) }, trees, lamps, bridgeTowers };
 }
