@@ -1,6 +1,6 @@
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject, type RefObject } from "react";
-import { BackSide, BufferGeometry, Color, DirectionalLight, Float32BufferAttribute, Group, IcosahedronGeometry, InstancedMesh, Mesh, MeshBasicMaterial, MeshLambertMaterial, MeshStandardMaterial, Object3D, PMREMGenerator, Scene, ShapeUtils, SphereGeometry, Vector2, type Material, type Texture } from "three";
+import { BackSide, BufferGeometry, Color, DirectionalLight, Float32BufferAttribute, Group, IcosahedronGeometry, InstancedMesh, Mesh, MeshBasicMaterial, MeshLambertMaterial, MeshStandardMaterial, Object3D, PMREMGenerator, Scene, ShapeUtils, SphereGeometry, Vector2, Vector3, type Material, type PerspectiveCamera, type Texture } from "three";
 import type { Building, CityData, Road, Vec2 } from "../maps/city-compiler";
 import { CITY_PAD_RADIUS, MAX_BOTS, MINE_MAX_LIVE, MINE_TRIGGER_RADIUS } from "../sim/combat";
 import type { CombatAuthority, CombatSnapshot } from "../sim/contracts";
@@ -10,6 +10,7 @@ import { createCarModel, WHEEL_RADIUS } from "./carModel";
 import { angleDelta, ChaseCamera, type CameraRebase, type ChaseTarget, type FrameShift } from "./ChaseCamera";
 import { cityLook, type CityLook } from "./cityLook";
 import { createCityMaterials, createSkyGeometry, FACADE_PALETTES, facadeVariant, GROUND_FLOOR_M, ROAD_TILE_M, TILE_HEIGHT_M, TILE_WIDTH_M, type CityMaterials } from "./cityMaterials";
+import { barScale, hidesPlayer } from "./sightline";
 import { FRAME_WINDOW, nextQuality, QUALITY_LEVELS, renderPixelRatio, sustainedFrameTime, type QualityLevel } from "./quality";
 import type { Held } from "./TouchControls";
 
@@ -329,12 +330,11 @@ const placePole = (_: number, p: Vec2, d: Object3D, c: Color) => { d.position.se
 const placeLamp = (_: number, p: Vec2, d: Object3D, c: Color) => { d.position.set(p[0], 6.9, p[1]); c.set("#ffe7a8"); };
 
 /**
- * Leaves that open up between the camera and the player's car, so a tree top never fills the screen. They thin out in
- * a fine dot pattern, which needs no sorting and costs nothing extra on a phone. `reach` is how far away the car is.
+ * Trees and lamp posts open up between the camera and the player's car, so none of them ever fills the screen or
+ * hides the car. They thin out in a fine dot pattern, which needs no sorting and costs nothing extra on a phone.
+ * `reach` is how far away the car is.
  */
-export function createLeaves(): { material: MeshLambertMaterial; reach: { value: number } } {
-  const reach = { value: 0 };
-  const material = new MeshLambertMaterial({ flatShading: true });
+export function openUp<M extends Material>(material: M, reach: { value: number }): M {
   material.onBeforeCompile = (shader) => {
     shader.uniforms.reach = reach;
     shader.fragmentShader = shader.fragmentShader
@@ -344,7 +344,7 @@ export function createLeaves(): { material: MeshLambertMaterial; reach: { value:
   float dots = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
   if (smoothstep(reach * 0.5, reach * 0.9, vViewPosition.z) <= dots) discard;`);
   };
-  return { material, reach };
+  return material;
 }
 
 /** A tree top of three clumps in one geometry. */
@@ -370,11 +370,18 @@ const CityMeshes = memo(function CityMeshes({ city, materials, pose }: { city: C
   useEffect(() => () => geometry.dispose(), [geometry]);
   const canopy = useMemo(createCanopyGeometry, []);
   useEffect(() => () => canopy.dispose(), [canopy]);
-  const leaves = useMemo(createLeaves, []);
-  useEffect(() => () => leaves.material.dispose(), [leaves]);
+  const street = useMemo(() => {
+    const reach = { value: 0 };
+    return {
+      reach,
+      tree: openUp(new MeshLambertMaterial({ flatShading: true }), reach),
+      post: openUp(new MeshStandardMaterial({ roughness: 0.6, metalness: 0.5 }), reach),
+    };
+  }, []);
+  useEffect(() => () => { street.tree.dispose(); street.post.dispose(); }, [street]);
   useFrame(({ camera }) => {
     const car = pose.current;
-    if (car) leaves.reach.value = Math.hypot(camera.position.x - car.x, camera.position.y - 1, camera.position.z - car.z);
+    if (car) street.reach.value = Math.hypot(camera.position.x - car.x, camera.position.y - 1, camera.position.z - car.z);
   });
   const { bounds } = city;
   const size = Math.max(bounds.maxX - bounds.minX, bounds.maxZ - bounds.minZ) + 1600;
@@ -391,9 +398,9 @@ const CityMeshes = memo(function CityMeshes({ city, materials, pose }: { city: C
       {geometry.upper.map((g, i) => g && <mesh key={`u${i}`} geometry={g} material={materials.upper[i]} castShadow receiveShadow dispose={null} />)}
       {geometry.ground.map((g, i) => g && <mesh key={`g${i}`} geometry={g} material={materials.ground[i]} castShadow receiveShadow dispose={null} />)}
       {geometry.roof.map((g, i) => g && <mesh key={`r${i}`} geometry={g} material={materials.roof[i]} castShadow receiveShadow dispose={null} />)}
-      <Instanced points={city.trees} build={placeTrunk}><cylinderGeometry args={[0.22, 0.32, 2.2, 6]} /><meshLambertMaterial /></Instanced>
-      <Instanced points={city.trees} build={placeCanopy}><primitive object={canopy} attach="geometry" dispose={null} /><primitive object={leaves.material} attach="material" dispose={null} /></Instanced>
-      <Instanced points={city.lamps} build={placePole}><cylinderGeometry args={[0.07, 0.1, 6.8, 6]} /><meshStandardMaterial roughness={0.6} metalness={0.5} /></Instanced>
+      <Instanced points={city.trees} build={placeTrunk}><cylinderGeometry args={[0.22, 0.32, 2.2, 6]} /><primitive object={street.tree} attach="material" dispose={null} /></Instanced>
+      <Instanced points={city.trees} build={placeCanopy}><primitive object={canopy} attach="geometry" dispose={null} /><primitive object={street.tree} attach="material" dispose={null} /></Instanced>
+      <Instanced points={city.lamps} build={placePole}><cylinderGeometry args={[0.07, 0.1, 6.8, 6]} /><primitive object={street.post} attach="material" dispose={null} /></Instanced>
       <Instanced points={city.lamps} build={placeLamp}><boxGeometry args={[0.7, 0.18, 0.35]} /><meshStandardMaterial emissive="#ffd88a" emissiveIntensity={1.2} /></Instanced>
     </group>
   );
@@ -481,18 +488,20 @@ export function fleetPaint(fleet: readonly FleetEntry[], colors: Record<string, 
 }
 
 const SEE_THROUGH = 0.22;
-/** A car this near the line from the camera to the player's car is in the way, in metres, and so is one this near the camera. */
-const IN_THE_WAY_M = 2.6;
+/** A rival's health bar, in metres. */
+const BAR_M = 2.5;
+/** How high it hangs over the street. */
+const BAR_UP_M = 3.9;
+const sight = new Vector3();
+const toBar = new Vector3();
 
-/** Whether a car stands between the camera and the player's car, and so hides it. */
-export function hidesPlayer(camera: { x: number; z: number }, me: { x: number; z: number }, car: { x: number; z: number }): boolean {
-  const dx = me.x - camera.x;
-  const dz = me.z - camera.z;
-  const length = Math.hypot(dx, dz);
-  if (length < 1e-6) return false;
-  const along = ((car.x - camera.x) * dx + (car.z - camera.z) * dz) / length;
-  const aside = Math.abs((car.x - camera.x) * dz - (car.z - camera.z) * dx) / length;
-  return aside < IN_THE_WAY_M && along > -IN_THE_WAY_M && along < length - 1.5;
+/** Turns the bar over the car at `car` to the camera and fits it to the view. False when there is nothing left to see. */
+export function faceBar(bar: Object3D, car: Vector3, camera: PerspectiveCamera): boolean {
+  bar.quaternion.copy(camera.quaternion);
+  const depth = toBar.set(car.x, BAR_UP_M, car.z).sub(camera.position).dot(sight.set(0, 0, -1).applyQuaternion(camera.quaternion));
+  const scale = barScale(BAR_M, depth, camera.fov, camera.aspect);
+  if (scale > 0) bar.scale.setScalar(scale);
+  return scale > 0;
 }
 
 function Fighter({ live, entry, color, sheen, contact }: { live: MutableRefObject<CombatSnapshot>; entry: FleetEntry; color: string; sheen: Texture | null; contact: Material }) {
@@ -550,8 +559,8 @@ function Fighter({ live, entry, color, sheen, contact }: { live: MutableRefObjec
     paint.emissive.setRGB(flare * 0.42, flare * 0.2, flare * 0.12);
     const g = bar.current;
     if (g) {
-      g.visible = car.alive && entry.bot;
-      g.quaternion.copy(camera.quaternion);
+      // A see-through car shows no bar either: it would hang in front of the player's car.
+      g.visible = car.alive && entry.bot && paint.opacity > 0.8 && faceBar(g, r.position, camera as PerspectiveCamera);
     }
     if (fill.current) {
       const share = Math.max(0.001, car.health / car.maxHealth);
@@ -563,8 +572,8 @@ function Fighter({ live, entry, color, sheen, contact }: { live: MutableRefObjec
     <group ref={root}>
       <mesh rotation-x={-Math.PI / 2} position={[0, MINE_DISC_Y - 0.02, 0]} material={contact} renderOrder={1} dispose={null}><planeGeometry args={[4.6, 4.6]} /></mesh>
       <primitive object={model.car} dispose={null} />
-      <group ref={bar} position={[0, 3.9, 0]}>
-        <mesh renderOrder={8}><planeGeometry args={[2.5, 0.3]} /><meshBasicMaterial color="#1a1210" transparent opacity={0.75} depthTest={false} fog={false} /></mesh>
+      <group ref={bar} position={[0, BAR_UP_M, 0]}>
+        <mesh renderOrder={8}><planeGeometry args={[BAR_M, 0.3]} /><meshBasicMaterial color="#1a1210" transparent opacity={0.75} depthTest={false} fog={false} /></mesh>
         <mesh ref={fill} position={[0, 0, 0.01]} renderOrder={9}><planeGeometry args={[2.4, 0.2]} /><meshBasicMaterial color="#ff5a3c" transparent depthTest={false} fog={false} toneMapped={false} /></mesh>
       </group>
     </group>

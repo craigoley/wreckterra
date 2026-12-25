@@ -3,6 +3,7 @@
  * Only the live ones are uploaded and drawn. Pure visuals: nothing here can reach the simulation.
  */
 import { CanvasTexture, CustomBlending, DynamicDrawUsage, InstancedBufferAttribute, InstancedBufferGeometry, Mesh, OneFactor, OneMinusSrcAlphaFactor, PlaneGeometry, ShaderMaterial } from "three";
+import { cloudInTheWay } from "./sightline";
 
 export interface Spawn {
   /** Seconds it lives. */
@@ -37,14 +38,17 @@ export interface ParticleLayer {
   spawn(p: Spawn): void;
   /** A straight line that fades: a tracer. */
   streak(p: Streak): void;
-  /** `eye` is where the camera is; without it nothing counts as close. */
-  update(dt: number, eye?: { x: number; y: number; z: number }): void;
+  /** `eye` is where the camera is, and `me` the player's car, which no cloud may hide. Without them nothing counts as close or in the way. */
+  update(dt: number, eye?: { x: number; y: number; z: number }, me?: { x: number; z: number }): void;
   clear(): void;
   dispose(): void;
 }
 
 /** The most a glow may span: its radius for each metre between it and the camera. */
 const GLOW_SPAN = 0.22;
+
+/** How much of a cloud goes when it stands right in front of the player's car. Many lie over each other, so nearly all of it. */
+const IN_THE_WAY_THIN = 0.93;
 
 /** How a particle is drawn once it would cover a good part of the view, so nothing that burns close by blinds the driver. */
 export interface UpClose {
@@ -208,7 +212,7 @@ export function createParticles(count: number, kind: "smoke" | "fire"): Particle
       const slot = put({ life: p.life, x: (p.x + p.toX) / 2, y: (p.y + p.toY) / 2, z: (p.z + p.toZ) / 2, size: p.size, r: p.r, g: p.g, b: p.b, soft: true });
       slot.dx = p.toX - p.x; slot.dy = p.toY - p.y; slot.dz = p.toZ - p.z;
     },
-    update(dt, eye) {
+    update(dt, eye, me) {
       let live = 0;
       for (const p of list) {
         if (p.life <= 0) continue;
@@ -232,9 +236,10 @@ export function createParticles(count: number, kind: "smoke" | "fire"): Particle
         // A streak is thin however near it is.
         const line = p.stretch > 0 || p.dx !== 0 || p.dy !== 0 || p.dz !== 0;
         const near = upClose(kind, p.soft && !line, p.size, Math.max(red, green, blue), eye && !line ? Math.hypot(p.x - eye.x, p.y - eye.y, p.z - eye.z) : Infinity);
+        const clear = eye && me && !line ? 1 - IN_THE_WAY_THIN * cloudInTheWay(eye, me, p) : 1;
         place.setXYZW(live, p.x, p.y, p.z, near.size);
         // Yellow is almost as bright as white, so fire up close is a deep orange.
-        tint.setXYZW(live, red * near.dim, green * near.dim * (1 - 0.55 * near.big), blue * near.dim * (1 - 0.7 * near.big), p.a * fade * near.thin);
+        tint.setXYZW(live, red * near.dim, green * near.dim * (1 - 0.55 * near.big), blue * near.dim * (1 - 0.7 * near.big), p.a * fade * near.thin * clear);
         along.setXYZ(live, p.dx + p.vx * p.stretch, p.dy + p.vy * p.stretch, p.dz + p.vz * p.stretch);
         look.setXYZ(live, p.turn, p.soft || p.stretch > 0 ? 1 : 0, near.big);
         live += 1;
