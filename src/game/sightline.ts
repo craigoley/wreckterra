@@ -3,8 +3,11 @@ interface Spot { x: number; z: number }
 
 /** Something this near the line from the camera to the player's car is in the way, in metres, and so is a car this near the camera. */
 const IN_THE_WAY_M = 2.6;
-/** Closer to the player's car than this it is beside it, or part of it, and stays whole. */
-const BESIDE_M = 1.5;
+/** Level with the player's car, from this far before its middle, another car only covers it when they overlap: when it is off the line by less than a car's width. */
+const LEVEL_M = 1.5;
+const OVERLAP_M = 1.9;
+/** Flames and smoke tower over a car, so those this little past the middle of the player's car still cover it. */
+const PAST_M = 0.8;
 /** A cloud gives way over this width at the side, so it does not blink as the camera turns, and over this depth behind the car. */
 const EDGE_M = 1.2;
 const EDGE_DEEP_M = 0.4;
@@ -22,17 +25,18 @@ function onLine(camera: Spot, me: Spot, at: Spot): { along: number; aside: numbe
   };
 }
 
-/** Whether a car stands between the camera and the player's car, and so hides it. */
+/** Whether a car stands between the camera and the player's car, or lies right on it, and so hides it. */
 export function hidesPlayer(camera: Spot, me: Spot, car: Spot): boolean {
   const line = onLine(camera, me, car);
-  return line !== null && line.aside < IN_THE_WAY_M && line.along > -IN_THE_WAY_M && line.along < line.length - BESIDE_M;
+  if (!line || line.along <= -IN_THE_WAY_M || line.along >= line.length) return false;
+  return line.aside < (line.along < line.length - LEVEL_M ? IN_THE_WAY_M : OVERLAP_M);
 }
 
-/** How much a cloud of fire or smoke hides the player's car: 0 not at all, 1 it is right in front. */
+/** How much a cloud of fire or smoke, or a piece of torn metal, hides the player's car: 0 not at all, 1 it is right in front or on it. */
 export function cloudInTheWay(camera: Spot, me: Spot, cloud: Spot & { size: number }): number {
   const line = onLine(camera, me, cloud);
   if (!line || line.along < -cloud.size) return 0;
-  const inside = Math.min((IN_THE_WAY_M + cloud.size * 0.4 - line.aside) / EDGE_M, (line.length - BESIDE_M - line.along) / EDGE_DEEP_M);
+  const inside = Math.min((IN_THE_WAY_M + cloud.size * 0.4 - line.aside) / EDGE_M, (line.length + PAST_M - line.along) / EDGE_DEEP_M);
   return Math.max(0, Math.min(1, inside));
 }
 
