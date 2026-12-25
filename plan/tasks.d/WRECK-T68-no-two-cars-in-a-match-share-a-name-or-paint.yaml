@@ -16,6 +16,9 @@
     - src/game/incoming.ts
     - src/game/CityScene.tsx
     - tests/unit/car-names.test.tsx
+  # refusal-amendment (WRECK-T68, run DAEMON-1798224348429-7@48f5832e12ab136fa9532f4afa08c2f221a8de35, 2026-12-25T18:54:06.263Z): the worker refused criterion 1 [contradicts-another-criterion] — proposed re-scope-criteria: reconcile the contradicting criteria — re-scope one so both can hold at once
+  #   worker evidence: The operator's "emit 'Rivet wrecked' as `minelayer-name.test.tsx` expects" contradicts the design rule that no two cars in a match share a name and that a repeated gunner gets "Dark ".
+  #   this task is held from dispatch until its record changes; an Architect must make the change above
   status: queued
   attempts: 0
   rationale: |
