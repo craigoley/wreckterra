@@ -9,6 +9,7 @@ import { decodeProfile, PROFILE_FORMAT, PROFILE_KEY, type MatchRecord, type Prof
 import { createCityMatch } from "../../src/sim/combat";
 import type { CombatAuthority } from "../../src/sim/contracts";
 import { NOMINATIM_ATTRIBUTION, type PlaceSearch } from "../../src/ui/place-search";
+import { formatRaceTime } from "../../src/ui/challenge";
 import { SUGGESTED_PLACES, type MapFactory } from "../../src/ui/StartScreen";
 
 const outcomes = new WeakMap<CombatAuthority, { status: "won" | "lost"; ticks: number }>();
@@ -102,7 +103,7 @@ function savedMatches() {
 /** The buttons of the results, in order. */
 const actions = () => [...document.querySelectorAll(".results-actions button")].map((button) => button.textContent);
 
-it("WRECK-T55: nextGoal offers the next unwon tour city after a tour win and the player's best time otherwise", () => {
+it("WRECK-T55: nextGoal offers the next unwon tour city after a tour win and the player's best time otherwise", async () => {
   // A tour win with cities still to win names the first of them (the profile already holds the win).
   const win = rec("now", { passport: TOKYO });
   expect(nextGoal(profileOf(win), win, TOUR)).toEqual({ kind: "city", place: MIDTOWN });
@@ -156,6 +157,39 @@ it("WRECK-T55: nextGoal offers the next unwon tour city after a tour win and the
   const before = JSON.stringify(profile);
   nextGoal(profile, mine, TOUR);
   expect(JSON.stringify(profile)).toBe(before);
+
+  // The offer follows the saved profile on screen: a win saved from another tab moves it with the reward line.
+  const otherTab = async (extra: MatchRecord) => {
+    seed(...savedMatches(), extra);
+    await act(async () => { window.dispatchEvent(new StorageEvent("storage", { key: PROFILE_KEY })); });
+  };
+  openApp();
+  fireEvent.click(screen.getByRole("radio", { name: /Normal/ }));
+  fireEvent.click(screen.getByRole("button", { name: /Rivet/ }));
+  await pressPlay();
+  const won = finish("won", 6000);
+  expect(actions()[0]).toBe(`Play ${CHICAGO}`);
+  expect(won.getByText(`Next on the World Tour: ${CHICAGO}`)).toBeTruthy();
+  await otherTab(rec("other-tab", { passport: CHICAGO, ticks: 6100 }));
+  expect(won.getByText(`Next on the World Tour: ${SAN_FRANCISCO}`)).toBeTruthy();
+  expect(actions()[0]).toBe(`Play ${SAN_FRANCISCO}`);
+  expect(won.queryByRole("button", { name: `Play ${CHICAGO}` })).toBeNull();
+  cleanup();
+  createMatch.mockClear();
+  localStorage.clear();
+
+  // The same for a best time: another tab saves a faster win here, and the time to beat follows it.
+  seed(...wonEverywhere(6000));
+  openApp();
+  fireEvent.click(screen.getByRole("radio", { name: /Normal/ }));
+  fireEvent.click(screen.getByRole("button", { name: /Rivet/ }));
+  await pressPlay();
+  const slow = finish("won", 7200);
+  expect(slow.getByText(`Your best here: ${formatRaceTime(6000)}`)).toBeTruthy();
+  expect(actions()[0]).toBe(`Beat ${formatRaceTime(6000)}`);
+  await otherTab(rec("faster-tab", { ticks: 5000 }));
+  expect(slow.getByText(`Your best here: ${formatRaceTime(5000)}`)).toBeTruthy();
+  expect(actions()[0]).toBe(`Beat ${formatRaceTime(5000)}`);
 });
 
 it("WRECK-T55: Play <city> on the results starts that tour city with the same car and level", async () => {
@@ -256,19 +290,3 @@ it("WRECK-T55: training, an accepted challenge and a place with no tour name off
   expect(TOUR).toHaveLength(4);
 });
 
-it("WRECK-T55: the offered city follows a win saved from another tab, with the reward line", async () => {
-  openApp();
-  fireEvent.click(screen.getByRole("radio", { name: /Normal/ }));
-  fireEvent.click(screen.getByRole("button", { name: /Rivet/ }));
-  await pressPlay();
-  const won = finish("won", 6000);
-  expect(actions()[0]).toBe(`Play ${CHICAGO}`);
-  expect(won.getByText(`Next on the World Tour: ${CHICAGO}`)).toBeTruthy();
-
-  // Another tab wins the offered city and saves; this tab hears the storage event.
-  seed(...savedMatches(), rec("other-tab", { passport: CHICAGO, ticks: 6100 }));
-  act(() => { window.dispatchEvent(new StorageEvent("storage", { key: PROFILE_KEY })); });
-  expect(won.getByText(`Next on the World Tour: ${SAN_FRANCISCO}`)).toBeTruthy();
-  expect(actions()[0]).toBe(`Play ${SAN_FRANCISCO}`);
-  expect(won.queryByRole("button", { name: `Play ${CHICAGO}` })).toBeNull();
-});
