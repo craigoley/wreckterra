@@ -3,6 +3,7 @@
  * lane markings, sidewalk slabs and grass. Everything is drawn into small canvases at start-up, so
  * the game ships no image files and every texture is original to this repository.
  */
+import type { CityLook } from "./cityLook";
 import { BackSide, CanvasTexture, Color, LinearMipmapLinearFilter, MeshBasicMaterial, MeshLambertMaterial, RepeatWrapping, SRGBColorSpace, SphereGeometry, type Texture } from "three";
 
 export interface FacadePalette {
@@ -78,7 +79,7 @@ function speckle(ctx: CanvasRenderingContext2D, w: number, h: number, rng: () =>
 }
 
 /** Upper storeys: a wall of windows, no two rows alike. Tile is TILE_WIDTH_M by TILE_HEIGHT_M. */
-export function makeUpperFacade(p: FacadePalette, seed: number): Texture {
+export function makeUpperFacade(p: FacadePalette, seed: number, litChance = 0.14): Texture {
   const [canvas, ctx] = makeCanvas(512, 512);
   const rng = noise(seed);
   const bay = 128;
@@ -99,7 +100,7 @@ export function makeUpperFacade(p: FacadePalette, seed: number): Texture {
       ctx.fillRect(x - 3, y - 2, 82, 86);
       ctx.fillStyle = p.trim;
       ctx.fillRect(x - 5, y - 5, 82, 84);
-      const lit = rng() < 0.14;
+      const lit = rng() < litChance;
       const glass = ctx.createLinearGradient(x, y, x + 40, y + 76);
       // Unlit glass mirrors the sky: brighter at the top, each pane a little different.
       const mirror = 0.55 + rng() * 0.45;
@@ -282,12 +283,13 @@ export function roadKey(lanes: number, oneway: boolean): string {
   return `${Math.max(1, lanes)}-${oneway ? 1 : 0}`;
 }
 
-export function createCityMaterials(): CityMaterials {
+export function createCityMaterials(look?: CityLook): CityMaterials {
   const textures: Texture[] = [];
   const keep = <T extends Texture>(t: T): T => { textures.push(t); return t; };
-  const upper = FACADE_PALETTES.map((p, i) => new MeshLambertMaterial({ map: keep(makeUpperFacade(p, i + 1)) }));
-  const ground = FACADE_PALETTES.map((p, i) => new MeshLambertMaterial({ map: keep(makeGroundFacade(p, i + 1)) }));
-  const roof = FACADE_PALETTES.map((p) => new MeshLambertMaterial({ color: new Color(p.roof) }));
+  const palettes = look?.palettes ?? FACADE_PALETTES;
+  const upper = palettes.map((p, i) => new MeshLambertMaterial({ map: keep(makeUpperFacade(p, i + 1, look?.litChance)) }));
+  const ground = palettes.map((p, i) => new MeshLambertMaterial({ map: keep(makeGroundFacade(p, i + 1)) }));
+  const roof = palettes.map((p) => new MeshLambertMaterial({ color: new Color(p.roof) }));
   const roads = new Map<string, MeshLambertMaterial>();
   const road = (lanes: number, oneway: boolean): MeshLambertMaterial => {
     const key = roadKey(lanes, oneway);
@@ -304,7 +306,7 @@ export function createCityMaterials(): CityMaterials {
   const sidewalk = new MeshLambertMaterial({ map: keep(makeSidewalkTexture()) });
   const grass = new MeshLambertMaterial({ map: keep(makeGrassTexture()), polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
   const base = new MeshLambertMaterial({ color: "#6d706b" });
-  const sky = new MeshBasicMaterial({ map: keep(makeSkyTexture()), side: BackSide, fog: false, depthWrite: false });
+  const sky = new MeshBasicMaterial({ map: keep(makeSkyTexture(look)), side: BackSide, fog: false, depthWrite: false });
   const fixed = [...upper, ...ground, ...roof, junction, paint, contact, sidewalk, grass, base, sky];
   return { upper, ground, roof, road, junction, paint, contact, sidewalk, grass, base, sky, dispose() { for (const t of textures) t.dispose(); for (const m of [...fixed, ...roads.values()]) m.dispose(); } };
 }
@@ -315,17 +317,18 @@ export function createSkyGeometry(): SphereGeometry {
 }
 
 /** Late afternoon: deep blue overhead, warm haze at the horizon to match the fog, and banks of cloud. */
-function makeSkyTexture(): Texture {
+function makeSkyTexture(look?: CityLook): Texture {
+  const { skyTop, skyMid, skyLow, haze, cloud } = look ?? { skyTop: SKY_TOP, skyMid: "#6fa6dc", skyLow: "#b4cbdc", haze: HAZE, cloud: "255,246,232" };
   const [canvas, ctx] = makeCanvas(1024, 512);
   const rng = noise(404);
   const sky = ctx.createLinearGradient(0, 0, 0, 256);
-  sky.addColorStop(0, SKY_TOP);
-  sky.addColorStop(0.6, "#6fa6dc");
-  sky.addColorStop(0.88, "#b4cbdc");
-  sky.addColorStop(1, HAZE);
+  sky.addColorStop(0, skyTop);
+  sky.addColorStop(0.6, skyMid);
+  sky.addColorStop(0.88, skyLow);
+  sky.addColorStop(1, haze);
   ctx.fillStyle = sky;
   ctx.fillRect(0, 0, 1024, 256);
-  ctx.fillStyle = HAZE;
+  ctx.fillStyle = haze;
   ctx.fillRect(0, 256, 1024, 256);
   for (let bank = 0; bank < 15; bank += 1) {
     const x = rng() * 1024;
@@ -338,8 +341,8 @@ function makeSkyTexture(): Texture {
       // Wrapped at the seam, so no cloud is cut in half.
       for (const shift of [-1024, 0, 1024]) {
         const puff = ctx.createRadialGradient(px + shift, py, 0, px + shift, py, radius);
-        puff.addColorStop(0, "rgba(255,246,232,0.34)");
-        puff.addColorStop(1, "rgba(255,240,222,0)");
+        puff.addColorStop(0, `rgba(${cloud},0.34)`);
+        puff.addColorStop(1, `rgba(${cloud},0)`);
         ctx.fillStyle = puff;
         ctx.fillRect(px + shift - radius, py - radius, radius * 2, radius * 2);
       }
