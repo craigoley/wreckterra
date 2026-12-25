@@ -68,3 +68,26 @@ it("WRECK-T22: an unsupported place is told apart from a retryable failure", asy
   expect(offline).toMatchObject({ ok: false, kind: "retryable", reason: expect.stringContaining("network unavailable") });
   expect(offline).not.toHaveProperty("city");
 });
+
+it("a place built ahead is the build Play waits for, and Play tells it to hurry", async () => {
+  const outcome = await loadLiveCity(point, { fetchTiles: async () => emptyTiles });
+  let finish!: (result: LiveCityOutcome) => void;
+  const hurried = vi.fn();
+  const load = vi.fn((_point: LatLon, _report: (message: string) => void, waiting?: Promise<void>) => {
+    void waiting?.then(hurried);
+    return new Promise<LiveCityOutcome>((resolve) => { finish = resolve; });
+  });
+  const request = createCityJobs(load);
+  const ahead = request(point, vi.fn(), true);
+  await Promise.resolve();
+  expect(load.mock.calls[0]![2]).toBeInstanceOf(Promise);
+  expect(hurried).not.toHaveBeenCalled();
+  const played = request(point, vi.fn());
+  expect(played).toBe(ahead);
+  await Promise.resolve();
+  expect(hurried).toHaveBeenCalledTimes(1);
+  finish(outcome);
+  await expect(played).resolves.toBe(outcome);
+  void request(point, vi.fn());
+  expect(load.mock.calls[1]![2]).toBeUndefined();
+});

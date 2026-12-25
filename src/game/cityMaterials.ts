@@ -3,7 +3,7 @@
  * lane markings, sidewalk slabs and grass. Everything is drawn into small canvases at start-up, so
  * the game ships no image files and every texture is original to this repository.
  */
-import { BackSide, CanvasTexture, Color, LinearMipmapLinearFilter, MeshBasicMaterial, MeshLambertMaterial, RepeatWrapping, SRGBColorSpace, SphereGeometry, type Texture } from "three";
+import { BackSide, CanvasTexture, LinearMipmapLinearFilter, MeshBasicMaterial, MeshLambertMaterial, RepeatWrapping, SRGBColorSpace, SphereGeometry, type Texture } from "three";
 
 export interface FacadePalette {
   wall: string;
@@ -88,56 +88,125 @@ function speckle(ctx: CanvasRenderingContext2D, w: number, h: number, rng: () =>
   }
 }
 
-/** Upper storeys: a wall of windows, no two rows alike. Tile is TILE_WIDTH_M by TILE_HEIGHT_M. */
-export function makeUpperFacade(p: FacadePalette, seed: number, litChance = 0.14): Texture {
+/** The kinds of wall above street level. The order is the order of the meshes. */
+export const WALL_KINDS = ["stone", "home", "glass", "panel", "arched"] as const;
+/** What stands at street level: shop fronts, or doors and windows. */
+export const STREET_KINDS = ["shops", "doors"] as const;
+/** Height of a street level of doors and windows. */
+export const DOOR_FLOOR_M = 3.2;
+
+/**
+ * Wall paintings are done in greys that take each building's own colour. What keeps its own colour (glass, awnings,
+ * signs) is marked here with a lower alpha, which the wall shader reads; the walls stay opaque.
+ */
+const OWN_ALPHA = 0.7;
+function keepOwn(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number): void {
+  ctx.globalCompositeOperation = "destination-out";
+  ctx.fillStyle = `rgba(0,0,0,${1 - OWN_ALPHA})`;
+  ctx.fillRect(x, y, w, h);
+  ctx.globalCompositeOperation = "source-over";
+}
+
+/** One pane: unlit glass mirrors the sky, brighter at the top and each a little different; some rooms are lit. */
+function pane(ctx: CanvasRenderingContext2D, p: FacadePalette, rng: () => number, x: number, y: number, w: number, h: number, litChance: number, blinds: boolean): void {
+  const lit = rng() < litChance;
+  const mirror = 0.55 + rng() * 0.45;
+  const glass = ctx.createLinearGradient(x, y, x + w * 0.5, y + h);
+  glass.addColorStop(0, lit ? p.lit : `rgb(${Math.round(150 * mirror)},${Math.round(186 * mirror)},${Math.round(214 * mirror)})`);
+  glass.addColorStop(0.6, lit ? "#d9b366" : p.glass);
+  glass.addColorStop(1, lit ? "#a57c3c" : p.glass);
+  ctx.fillStyle = glass;
+  ctx.fillRect(x, y, w, h);
+  if (blinds && rng() < 0.45) {
+    ctx.fillStyle = lit ? "rgba(255,240,205,0.75)" : "rgba(196,190,176,0.65)";
+    ctx.fillRect(x, y, w, h * (0.15 + rng() * 0.4));
+  }
+  ctx.fillStyle = "rgba(0,0,0,0.45)";
+  ctx.fillRect(x, y, w, 4);
+}
+
+/** Upper storeys, four bays by four floors. Tile is TILE_WIDTH_M by TILE_HEIGHT_M. */
+export function makeUpperFacade(kind: (typeof WALL_KINDS)[number], p: FacadePalette, seed: number, litChance = 0.14): Texture {
   const [canvas, ctx] = makeCanvas(512, 512);
   const rng = noise(seed);
-  const bay = 128;
-  ctx.fillStyle = p.wall;
+  ctx.fillStyle = kind === "panel" ? "#dcdcdc" : "#ececec";
   ctx.fillRect(0, 0, 512, 512);
-  speckle(ctx, 512, 512, rng, 2600, 0.05);
+  if (kind === "stone" || kind === "arched") speckle(ctx, 512, 512, rng, 2600, 0.05);
+  if (kind === "home") {
+    // Boards or courses of brick: the same thin lines at this distance.
+    for (let y = 0; y < 512; y += 8) { ctx.fillStyle = `rgba(0,0,0,${(0.05 + rng() * 0.07).toFixed(3)})`; ctx.fillRect(0, y, 512, 2); }
+  }
+  if (kind === "panel") {
+    for (let x = 0; x < 512; x += 16) { ctx.fillStyle = "rgba(0,0,0,0.13)"; ctx.fillRect(x, 0, 3, 512); ctx.fillStyle = "rgba(255,255,255,0.35)"; ctx.fillRect(x + 3, 0, 2, 512); }
+  }
   for (let floor = 0; floor < 4; floor += 1) {
-    const top = floor * bay;
-    // A string course, and the line of shade under it.
-    ctx.fillStyle = p.trim;
-    ctx.fillRect(0, top, 512, 6);
-    ctx.fillStyle = "rgba(0,0,0,0.28)";
-    ctx.fillRect(0, top + 6, 512, 4);
-    for (let i = 0; i < 4; i += 1) {
-      const x = i * bay + 28;
-      const y = top + 27;
-      ctx.fillStyle = "rgba(0,0,0,0.3)";
-      ctx.fillRect(x - 3, y - 2, 82, 86);
-      ctx.fillStyle = p.trim;
-      ctx.fillRect(x - 5, y - 5, 82, 84);
-      const lit = rng() < litChance;
-      const glass = ctx.createLinearGradient(x, y, x + 40, y + 76);
-      // Unlit glass mirrors the sky: brighter at the top, each pane a little different.
-      const mirror = 0.55 + rng() * 0.45;
-      glass.addColorStop(0, lit ? p.lit : `rgb(${Math.round(150 * mirror)},${Math.round(186 * mirror)},${Math.round(214 * mirror)})`);
-      glass.addColorStop(0.55, lit ? "#d9b366" : p.glass);
-      glass.addColorStop(1, lit ? "#a57c3c" : p.glass);
-      ctx.fillStyle = glass;
-      ctx.fillRect(x, y, 72, 76);
-      if (rng() < 0.45) {
-        // A blind, drawn part of the way down.
-        ctx.fillStyle = lit ? "rgba(255,240,205,0.75)" : "rgba(196,190,176,0.6)";
-        ctx.fillRect(x, y, 72, 12 + rng() * 34);
+    const top = floor * 128;
+    if (kind === "stone") {
+      // A string course, and the line of shade under it.
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(0, top, 512, 6);
+      ctx.fillStyle = "rgba(0,0,0,0.26)";
+      ctx.fillRect(0, top + 6, 512, 4);
+    }
+    if (kind === "glass") {
+      ctx.fillStyle = "#a9a9a9";
+      ctx.fillRect(0, top, 512, 30);
+      for (let i = 0; i < 8; i += 1) {
+        pane(ctx, p, rng, i * 64 + 4, top + 32, 57, 92, litChance, false);
+        keepOwn(ctx, i * 64 + 4, top + 32, 57, 92);
       }
-      ctx.fillStyle = "rgba(0,0,0,0.5)";
-      ctx.fillRect(x, y, 72, 4);
-      ctx.fillRect(x + 35, y, 3, 76);
-      ctx.fillRect(x, y + 35, 72, 3);
-      ctx.fillStyle = p.trim;
-      ctx.fillRect(x - 8, y + 77, 88, 6);
+      continue;
+    }
+    if (kind === "arched") {
+      // Tall round-headed windows, two floors each, for churches, palaces and monuments.
+      if (floor % 2 === 1) continue;
+      ctx.fillStyle = "rgba(0,0,0,0.2)";
+      ctx.fillRect(0, top, 512, 4);
+      for (let i = 0; i < 4; i += 1) {
+        const middle = i * 128 + 64;
+        const arch = (r: number, foot: number): void => { ctx.beginPath(); ctx.arc(middle, top + 86, r, Math.PI, 0); ctx.lineTo(middle + r, foot); ctx.lineTo(middle - r, foot); ctx.closePath(); ctx.fill(); };
+        ctx.fillStyle = "#ffffff";
+        arch(34, top + 214);
+        ctx.fillStyle = "#4a4d52";
+        arch(25, top + 206);
+        ctx.fillStyle = "rgba(255,255,255,0.45)";
+        ctx.fillRect(middle - 1, top + 62, 3, 144);
+        ctx.fillRect(middle - 25, top + 130, 50, 3);
+      }
+      continue;
+    }
+    if (kind === "panel") {
+      // A strip of high windows on every other floor, and a joint between the sheets.
+      ctx.fillStyle = "rgba(0,0,0,0.22)";
+      ctx.fillRect(0, top, 512, 3);
+      if (floor % 2 === 1) continue;
+      for (const i of [0, 2]) { pane(ctx, p, rng, i * 128 + 24, top + 34, 80, 34, litChance * 0.5, false); keepOwn(ctx, i * 128 + 24, top + 34, 80, 34); }
+      continue;
+    }
+    for (let i = 0; i < 4; i += 1) {
+      const home = kind === "home";
+      const [w, h] = home ? [46, 58] : [66, 76];
+      const x = i * 128 + (128 - w) / 2;
+      const y = top + (home ? 36 : 27);
+      ctx.fillStyle = "rgba(0,0,0,0.3)";
+      ctx.fillRect(x - 3, y - 2, w + 10, h + 10);
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(x - 6, y - 6, w + 12, h + 10);
+      pane(ctx, p, rng, x, y, w, h, litChance, true);
+      ctx.fillStyle = "rgba(20,22,24,0.6)";
+      ctx.fillRect(x + w / 2 - 1, y, 3, h);
+      ctx.fillRect(x, y + h / 2 - 1, w, 3);
+      keepOwn(ctx, x, y, w, h);
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(x - 9, y + h + 1, w + 18, 6);
       ctx.fillStyle = "rgba(0,0,0,0.25)";
-      ctx.fillRect(x - 6, y + 83, 86, 4);
-      if (rng() < 0.12) {
+      ctx.fillRect(x - 7, y + h + 7, w + 14, 4);
+      if (!home && rng() < 0.12) {
         // An air conditioner on the sill.
         ctx.fillStyle = "#8d9297";
-        ctx.fillRect(x + 20, y + 52, 36, 26);
+        ctx.fillRect(x + 16, y + h - 26, 34, 26);
         ctx.fillStyle = "rgba(0,0,0,0.45)";
-        for (let k = 0; k < 4; k += 1) ctx.fillRect(x + 23, y + 56 + k * 5, 30, 2);
+        for (let k = 0; k < 4; k += 1) ctx.fillRect(x + 19, y + h - 22 + k * 5, 28, 2);
       }
     }
   }
@@ -146,49 +215,79 @@ export function makeUpperFacade(p: FacadePalette, seed: number, litChance = 0.14
 
 const SIGNS = ["#e4574a", "#f2b13c", "#49a7c9", "#e9ecdf", "#66b36a", "#d77bb0"];
 
-/** Street level: shop fronts with awnings, signs, doors and lit displays. Tile is TILE_WIDTH_M by GROUND_FLOOR_M. */
-export function makeGroundFacade(p: FacadePalette, seed: number): Texture {
-  const [canvas, ctx] = makeCanvas(512, 180);
+/** Street level. Shops: awnings, signs, doors and lit displays, two to a tile of GROUND_FLOOR_M. Doors: DOOR_FLOOR_M. */
+export function makeGroundFacade(kind: (typeof STREET_KINDS)[number], palettes: readonly FacadePalette[], seed: number): Texture {
+  const [canvas, ctx] = makeCanvas(kind === "shops" ? 1024 : 512, kind === "shops" ? 180 : 128);
   const rng = noise(seed ^ 0x5bd1e995);
-  ctx.fillStyle = p.storefront;
-  ctx.fillRect(0, 0, 512, 180);
-  speckle(ctx, 512, 180, rng, 600, 0.06);
-  ctx.fillStyle = p.trim;
-  ctx.fillRect(0, 0, 512, 9);
-  for (let shop = 0; shop < 2; shop += 1) {
-    const x = shop * 256;
-    ctx.fillStyle = shop === 0 ? p.awning : SIGNS[Math.floor(rng() * SIGNS.length)]!;
-    ctx.fillRect(x + 6, 40, 244, 26);
-    ctx.fillStyle = "rgba(255,255,255,0.22)";
-    for (let k = 0; k < 244; k += 28) ctx.fillRect(x + 6 + k, 40, 14, 26);
-    ctx.fillStyle = "rgba(0,0,0,0.4)";
-    ctx.fillRect(x + 6, 66, 244, 6);
-    // The sign: blocks of light that read as lettering from the street.
-    ctx.fillStyle = "#14181b";
-    ctx.fillRect(x + 40, 13, 176, 24);
-    ctx.fillStyle = SIGNS[Math.floor(rng() * SIGNS.length)]!;
-    for (let at = x + 50; at < x + 200;) { const w = 6 + rng() * 14; ctx.fillRect(at, 19, w, 12); at += w + 5; }
-    const glass = ctx.createLinearGradient(0, 72, 0, 168);
-    const open = rng() < 0.7;
-    glass.addColorStop(0, open ? "#f3d9a0" : "#7f9db0");
-    glass.addColorStop(1, open ? "#8f6a3a" : "#263844");
-    ctx.fillStyle = glass;
-    ctx.fillRect(x + 12, 72, 150, 94);
-    ctx.fillRect(x + 184, 72, 56, 104);
-    ctx.fillStyle = "rgba(10,14,18,0.55)";
-    for (let at = x + 20; at < x + 150; at += 18 + rng() * 14) { const h = 18 + rng() * 34; ctx.fillRect(at, 166 - h, 9 + rng() * 8, h); }
-    ctx.fillStyle = p.trim;
-    for (const bar of [x + 60, x + 110, x + 168, x + 178, x + 242]) ctx.fillRect(bar, 72, 5, 108);
-    ctx.fillStyle = "#e8e2cf";
-    ctx.fillRect(x + 228, 122, 4, 14);
+  const p = palettes[0]!;
+  ctx.fillStyle = "#e2e2e2";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  speckle(ctx, canvas.width, canvas.height, rng, 600, 0.06);
+  if (kind === "doors") {
+    for (let i = 0; i < 4; i += 1) {
+      const door = i === 1;
+      const [x, y, w, h] = door ? [i * 128 + 42, 30, 44, 98] : [i * 128 + 38, 40, 52, 56];
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(x - 6, y - 6, w + 12, h + 12);
+      if (door) { ctx.fillStyle = "#4b3a30"; ctx.fillRect(x, y, w, h); ctx.fillStyle = "#e8e2cf"; ctx.fillRect(x + w - 9, y + 50, 4, 8); }
+      else {
+        pane(ctx, p, rng, x, y, w, h, 0.2, true);
+        ctx.fillStyle = "rgba(20,22,24,0.6)";
+        ctx.fillRect(x + w / 2 - 1, y, 3, h);
+      }
+      keepOwn(ctx, x, y, w, h);
+    }
+  } else {
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, canvas.width, 9);
+    for (let shop = 0; shop < 4; shop += 1) {
+      const x = shop * 256;
+      ctx.fillStyle = palettes[(seed + shop) % palettes.length]!.awning;
+      ctx.fillRect(x + 6, 40, 244, 26);
+      ctx.fillStyle = "rgba(255,255,255,0.22)";
+      for (let k = 0; k < 244; k += 28) ctx.fillRect(x + 6 + k, 40, 14, 26);
+      ctx.fillStyle = "rgba(0,0,0,0.4)";
+      ctx.fillRect(x + 6, 66, 244, 6);
+      // The sign: blocks of light that read as lettering from the street.
+      ctx.fillStyle = "#14181b";
+      ctx.fillRect(x + 40, 13, 176, 24);
+      ctx.fillStyle = SIGNS[Math.floor(rng() * SIGNS.length)]!;
+      for (let at = x + 50; at < x + 200;) { const w = 6 + rng() * 14; ctx.fillRect(at, 19, w, 12); at += w + 5; }
+      const glass = ctx.createLinearGradient(0, 72, 0, 168);
+      const open = rng() < 0.7;
+      glass.addColorStop(0, open ? "#f3d9a0" : "#7f9db0");
+      glass.addColorStop(1, open ? "#8f6a3a" : "#263844");
+      ctx.fillStyle = glass;
+      ctx.fillRect(x + 12, 72, 150, 94);
+      ctx.fillRect(x + 184, 72, 56, 104);
+      ctx.fillStyle = "rgba(10,14,18,0.55)";
+      for (let at = x + 20; at < x + 150; at += 18 + rng() * 14) { const h = 18 + rng() * 34; ctx.fillRect(at, 166 - h, 9 + rng() * 8, h); }
+      for (const [kx, ky, kw, kh] of [[x + 40, 13, 176, 24], [x + 6, 40, 244, 32], [x + 12, 72, 150, 94], [x + 184, 72, 56, 104]] as const) keepOwn(ctx, kx, ky, kw, kh);
+      ctx.fillStyle = "#ffffff";
+      for (const bar of [x + 60, x + 110, x + 242]) ctx.fillRect(bar, 72, 5, 108);
+    }
   }
-  // Grime where the wall meets the sidewalk.
-  const grime = ctx.createLinearGradient(0, 140, 0, 180);
+  // Grime where the wall meets the sidewalk. It keeps the marks above, so only the colour gets darker.
+  ctx.globalCompositeOperation = "source-atop";
+  const foot = canvas.height;
+  const grime = ctx.createLinearGradient(0, foot - 40, 0, foot);
   grime.addColorStop(0, "rgba(0,0,0,0)");
-  grime.addColorStop(1, "rgba(0,0,0,0.5)");
+  grime.addColorStop(1, "rgba(0,0,0,0.45)");
   ctx.fillStyle = grime;
-  ctx.fillRect(0, 140, 512, 40);
+  ctx.fillRect(0, foot - 40, canvas.width, 40);
+  ctx.globalCompositeOperation = "source-over";
   return finish(canvas);
+}
+
+/** A wall whose grey parts take the building's colour and whose marked parts keep their own. */
+function tintedWall(map: Texture): MeshLambertMaterial {
+  const material = new MeshLambertMaterial({ map, vertexColors: true });
+  material.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader
+      .replace("#include <map_fragment>", "vec4 painted = texture2D(map, vMapUv);\n  diffuseColor.rgb *= painted.rgb;")
+      .replace("#include <color_fragment>", `diffuseColor.rgb *= mix(vec3(1.0), vColor.rgb, smoothstep(${(OWN_ALPHA + 0.02).toFixed(2)}, 0.98, painted.a));`);
+  };
+  return material;
 }
 
 /** Asphalt across the road (u: 0..1) with markings along it; v repeats every ROAD_TILE_M. */
@@ -268,6 +367,7 @@ export function makeGrassTexture(): Texture {
 }
 
 export interface CityMaterials {
+  /** One wall material per WALL_KINDS entry, one street level per STREET_KINDS entry and one roof. */
   upper: MeshLambertMaterial[];
   ground: MeshLambertMaterial[];
   roof: MeshLambertMaterial[];
@@ -297,9 +397,9 @@ export function createCityMaterials(look?: MaterialLook): CityMaterials {
   const textures: Texture[] = [];
   const keep = <T extends Texture>(t: T): T => { textures.push(t); return t; };
   const palettes = look?.palettes ?? FACADE_PALETTES;
-  const upper = palettes.map((p, i) => new MeshLambertMaterial({ map: keep(makeUpperFacade(p, i + 1, look?.litChance)) }));
-  const ground = palettes.map((p, i) => new MeshLambertMaterial({ map: keep(makeGroundFacade(p, i + 1)) }));
-  const roof = palettes.map((p) => new MeshLambertMaterial({ color: new Color(p.roof) }));
+  const upper = WALL_KINDS.map((kind, i) => tintedWall(keep(makeUpperFacade(kind, palettes[i % palettes.length]!, i + 1, look?.litChance))));
+  const ground = STREET_KINDS.map((kind, i) => tintedWall(keep(makeGroundFacade(kind, palettes, i + 1))));
+  const roof = [new MeshLambertMaterial({ vertexColors: true })];
   const roads = new Map<string, MeshLambertMaterial>();
   const road = (lanes: number, oneway: boolean): MeshLambertMaterial => {
     const key = roadKey(lanes, oneway);

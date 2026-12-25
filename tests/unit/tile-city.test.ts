@@ -180,7 +180,8 @@ describe("tile city", () => {
   it("WRECK-T14: a cached city reloads without fetching", async () => {
     const features = midtownFeatures();
     let fetches = 0;
-    const deps = { fetchTiles: async () => { fetches += 1; return tileSet(features); }, cache: createMemoryStore() };
+    const now = (): number => Date.parse(tileSet([]).retrievedAt);
+    const deps = { now, fetchTiles: async () => { fetches += 1; return tileSet(features); }, cache: createMemoryStore() };
     const first = await loadLiveCity(MIDTOWN, deps);
     expect(first.ok && first.from).toBe("network");
     expect(fetches).toBe(1);
@@ -198,7 +199,7 @@ describe("tile city", () => {
 
     // The IndexedDB store keeps a city across store instances over the same database.
     const factory = fakeIndexedDb();
-    const idbDeps = { fetchTiles: async () => { fetches += 1; return tileSet(features); }, cache: createIndexedDbStore(factory) };
+    const idbDeps = { now, fetchTiles: async () => { fetches += 1; return tileSet(features); }, cache: createIndexedDbStore(factory) };
     const stored = await loadLiveCity(MIDTOWN, idbDeps);
     expect(stored.ok && stored.from).toBe("network");
     const before = fetches;

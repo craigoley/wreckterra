@@ -1,7 +1,9 @@
 import { fetchTileFeatures } from "./live-tiles";
 import { buildTileCity, type PreparedTileCity, type TileRequest } from "./tile-city";
 
-export interface CityBuildMessage { id: number; request: TileRequest }
+/** `ahead` marks a build nobody waits for yet; a CityHurryMessage follows when a player does. */
+export interface CityBuildMessage { id: number; request: TileRequest; ahead?: boolean }
+export interface CityHurryMessage { id: number; hurry: true }
 
 export type CityBuildReply =
   | { id: number; kind: "features"; count: number }
@@ -12,9 +14,10 @@ export async function handleCityBuild(
   { id, request }: CityBuildMessage,
   post: (reply: CityBuildReply) => void,
   fetchTiles = fetchTileFeatures,
+  waiting?: Promise<void>,
 ): Promise<void> {
   try {
-    const tiles = await fetchTiles(request);
+    const tiles = await (waiting ? fetchTiles(request, { waiting }) : fetchTiles(request));
     post({ id, kind: "features", count: tiles.features.length });
     const built = buildTileCity(tiles, request.center);
     post({ id, kind: "done", tileVersion: tiles.tileVersion, built });
@@ -24,7 +27,16 @@ export async function handleCityBuild(
 }
 
 if (typeof window === "undefined" && typeof self !== "undefined" && typeof self.postMessage === "function") {
-  self.addEventListener("message", (event: MessageEvent<CityBuildMessage>) => {
-    void handleCityBuild(event.data, (reply) => self.postMessage(reply));
+  const ahead = new Map<number, AbortController>();
+  self.addEventListener("message", ({ data, origin }: MessageEvent<CityBuildMessage | CityHurryMessage>) => {
+    // Only the page that made this worker can write to it, and its messages carry no origin.
+    if (origin !== "" && origin !== self.location.origin) return;
+    if ("hurry" in data) { ahead.get(data.id)?.abort(); return; }
+    let waiting: Promise<void> | undefined;
+    if (data.ahead) {
+      const { signal } = ahead.set(data.id, new AbortController()).get(data.id)!;
+      waiting = new Promise((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
+    }
+    void handleCityBuild(data, (reply) => self.postMessage(reply), undefined, waiting).then(() => ahead.delete(data.id));
   });
 }

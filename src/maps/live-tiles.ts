@@ -6,6 +6,7 @@
  */
 import { classifyRings, VectorTile, type VectorTileFeature } from "@mapbox/vector-tile";
 import { PbfReader } from "pbf";
+import { fetchBuildingDetail, type BuildingDetail } from "./detail-tiles";
 import {
   tilePointToLonLat,
   tilesCovering,
@@ -20,6 +21,8 @@ import {
 export const TILEJSON_URL = "https://tiles.openfreemap.org/planet";
 export const TILE_TIMEOUT_MS = 8000;
 export const TILE_RETRIES = 1;
+/** From the first request on, a player waits at most this long for the detail. The next visit asks for it again. */
+export const DETAIL_GRACE_MS = 1000;
 
 export interface LiveTileOptions {
   fetchImpl?: typeof fetch;
@@ -27,6 +30,10 @@ export interface LiveTileOptions {
   retries?: number;
   now?: () => Date;
   tileJsonUrl?: string;
+  /** Reads the buildings in more detail; a null answer builds the place from the map tiles alone. */
+  detail?: (request: TileRequest) => Promise<BuildingDetail | null>;
+  /** Settles when a player starts to wait. Without it, one waits already. */
+  waiting?: Promise<void>;
 }
 
 const LAYERS: readonly TileLayerName[] = ["building", "transportation", "park", "landcover"];
@@ -102,6 +109,14 @@ export async function fetchTileFeatures(request: TileRequest, options: LiveTileO
   const timeoutMs = options.timeoutMs ?? TILE_TIMEOUT_MS;
   const retries = options.retries ?? TILE_RETRIES;
   const tiles = tilesCovering(request.center, request.halfSizeM);
+  // Both sources load side by side, so the extra detail costs a place little waiting.
+  const reading = (options.detail ?? ((r) => fetchBuildingDetail(r, { fetchImpl })))(request).catch(() => null);
+  const asked = Date.now();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let done = false;
+  const late = (options.waiting ?? Promise.resolve()).then(() => new Promise<"late">((resolve) => {
+    if (!done) timer = setTimeout(() => resolve("late"), Math.max(0, asked + DETAIL_GRACE_MS - Date.now()));
+  }));
   const { template, version } = await readTileJson(options.tileJsonUrl ?? TILEJSON_URL, fetchImpl, timeoutMs, retries);
   const perTile = await Promise.all(tiles.map(async (tile) => {
     const url = template.replace("{z}", String(tile.z)).replace("{x}", String(tile.x)).replace("{y}", String(tile.y));
@@ -109,8 +124,12 @@ export async function fetchTileFeatures(request: TileRequest, options: LiveTileO
     if (!response.ok) return [];
     return decodeTile(await gunzipIfNeeded(new Uint8Array(await response.arrayBuffer())), tile);
   }));
+  const detail = await Promise.race([reading, late]);
+  done = true;
+  clearTimeout(timer);
   return {
     tileVersion: version,
+    ...(detail === "late" ? { detailLate: true as const } : detail ? { detail } : {}),
     retrievedAt: (options.now ?? (() => new Date()))().toISOString(),
     tileUrl: template,
     features: perTile.flat(),

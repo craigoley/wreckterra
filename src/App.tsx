@@ -17,7 +17,7 @@ import { createCityJobs } from "./maps/city-jobs";
 import { parseCity } from "./maps/midtown";
 import { createOffThreadCityBuild } from "./maps/off-thread-city";
 import { findPinnedCity, loadPinnedCity } from "./maps/pinned-cities";
-import { loadLiveCity, type LiveCityOutcome } from "./maps/tile-city";
+import { loadLiveCity, type LiveCityOutcome, type TileRequest } from "./maps/tile-city";
 import { createProgressStore, saveOnInterruption, type ProgressStore } from "./progress/profile";
 import { earnedMedals, MEDAL_ORDER, MEDALS_KEY, readMedalBook, recordMedals, saveMedalBook } from "./progress/medals";
 import { nextGoal } from "./progress/next-goal";
@@ -29,7 +29,7 @@ import { pushEvents, startLoop, type EventBus } from "./sim/world";
 import { createPlaceSearch, type Place, type PlaceSearch } from "./ui/place-search";
 import { DIFFICULTIES, stepDifficulty, type Difficulty } from "./sim/difficulty";
 import { challengeUrl, compareTimes, formatRaceTime, readChallenge, shareChallenge, type Challenge, type ShareOutcome } from "./ui/challenge";
-import { StartScreen, SUGGESTED_PLACES, useStartFlow, type DriveCityLoader, type MapFactory } from "./ui/StartScreen";
+import { StartScreen, SUGGESTED_PLACES, useStartFlow, type DriveCityLoader, type MapFactory, type StartFlow } from "./ui/StartScreen";
 
 const MATCH_SEED = 20261124;
 /** Redraw the HUD this often (in ticks); the 3D view reads the match every frame regardless. */
@@ -46,12 +46,36 @@ const PINNED_CITY: CityData | null = (() => {
 })();
 
 /** Build a live city for a picked point from OpenFreeMap tiles, caching it on the device and reporting progress. */
-async function loadLiveCityInBrowser(point: LatLon, report: (message: string) => void) {
+async function loadLiveCityInBrowser(point: LatLon, report: (message: string) => void, waiting?: Promise<void>) {
   report("Preparing the map tile loader…");
-  return loadLiveCity(point, {
-    cache: createIndexedDbStore(),
-    prepare: (request) => offThreadBuild(request, report),
+  const cache = createIndexedDbStore();
+  const nobody = new Promise<void>(() => undefined);
+  const behindTheMatch = (request: TileRequest) => offThreadBuild(request, () => undefined, nobody);
+  const outcome = await loadLiveCity(point, {
+    cache, ...(waiting ? { waiting } : {}),
+    prepare: (request, behind) => (behind ? behindTheMatch(request) : offThreadBuild(request, report, waiting)),
   });
+  // The player had waited long enough and plays without the detail. It is worked out behind the match, for the next one.
+  if (outcome.ok && outcome.from === "network" && !outcome.city.source.credits) void loadLiveCity(point, { cache, prepare: behindTheMatch });
+  return outcome;
+}
+
+/** A place must stay picked this long before it is built ahead, so trying spots on the map costs nothing. */
+const AHEAD_AFTER_MS = 800;
+
+/**
+ * Build the picked place while the player chooses a car, so Play starts at once. Only a place the map already shows: a
+ * favourite's saved spot is sent nowhere before Play. A phone set to save data loads nothing ahead.
+ */
+function usePlaceAhead({ phase, picked, mapPicked }: StartFlow, request: ReturnType<typeof createCityJobs> | null): void {
+  const { lat, lon } = mapPicked.place;
+  const wanted = request !== null && phase.name === "start" && picked === mapPicked;
+  useEffect(() => {
+    if (!wanted || (navigator as { connection?: { saveData?: boolean } }).connection?.saveData) return undefined;
+    // A failure here is not shown: Play asks again and tells the player.
+    const timer = setTimeout(() => { request!({ lat, lon }, () => undefined, true).catch(() => undefined); }, AHEAD_AFTER_MS);
+    return () => clearTimeout(timer);
+  }, [wanted, lat, lon, request]);
 }
 
 /** A tour city's own pinned copy. Midtown's is bundled above, so it needs no fetch. */
@@ -377,7 +401,7 @@ function sameMatch(challenge: Challenge | null, phase: { name: string; place?: P
 
 export interface AppProps {
   /** Replaces the live city loader (tests). */
-  loadCity?: (point: LatLon, report: (message: string) => void) => Promise<LiveCityOutcome>;
+  loadCity?: (point: LatLon, report: (message: string) => void, waiting?: Promise<void>) => Promise<LiveCityOutcome>;
   /** Replaces the Nominatim place search (tests). */
   search?: PlaceSearch;
   /** Replaces the MapLibre map (tests). */
@@ -392,7 +416,7 @@ export default function App({ loadCity = loadLiveCityInBrowser, search, createMa
   const [placeSearch] = useState<PlaceSearch>(() => search ?? createPlaceSearch());
   const cityLoader = useRef(loadCity);
   cityLoader.current = loadCity;
-  const [requestCity] = useState(() => createCityJobs((point, report) => cityLoader.current(point, report)));
+  const [requestCity] = useState(() => createCityJobs((point, report, waiting) => (waiting ? cityLoader.current(point, report, waiting) : cityLoader.current(point, report))));
   const [requestDriveCity] = useState((): DriveCityLoader => {
     let running: Promise<LiveCityOutcome> | null = null;
     // A tile build can outlive Leave. Wait for it before starting another World Drive request.
@@ -412,6 +436,7 @@ export default function App({ loadCity = loadLiveCityInBrowser, search, createMa
   });
   const flow = useStartFlow({ loadCity: requestCity, loadDriveCity: requestDriveCity, pinned: PINNED_CITY, pinnedCopy });
   const { phase } = flow;
+  usePlaceAhead(flow, loadCity === loadLiveCityInBrowser ? requestCity : null);
   // Progress lives here, above the match and its renderer, so neither can take it down with them.
   const [progress] = useState(() => createProgressStore());
   const [muted, setMuted] = useState(readSoundMuted);

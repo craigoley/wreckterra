@@ -8,6 +8,8 @@
  * the origin is the snapshot's stable origin. A vehicle heading h faces (sin h, cos h).
  */
 
+import { mapNumber, readLook, readSkin, type BuildingLook, type BuildingPart } from "./building-look.ts";
+
 export const CITY_VERSION = 1 as const;
 /** Storey height used when a building only says how many levels it has. */
 export const LEVEL_HEIGHT_M = 3.2;
@@ -37,6 +39,8 @@ export interface SnapshotReceipt {
 
 export interface OsmNode { type: "node"; id: number; lat: number; lon: number; tags?: Record<string, string> }
 export interface OsmWay { type: "way"; id: number; nodes: number[]; tags?: Record<string, string> }
+/** A shape drawn from several ways, such as a block with a courtyard. */
+export interface OsmRelation { type: "relation"; id: number; members: { type: string; ref: number; role: string }[]; tags?: Record<string, string> }
 export interface OsmSnapshot { wreckterra: SnapshotReceipt; elements: unknown[] }
 
 export interface Building {
@@ -45,6 +49,8 @@ export interface Building {
   footprint: Vec2[];
   height: number;
   heightSource: HeightSource;
+  /** What the map says about how it looks. The simulation never reads it. */
+  look?: BuildingLook;
 }
 export interface Road {
   id: number;
@@ -69,7 +75,12 @@ export interface RejectedWay { id: number; reason: string }
 
 export interface CityData {
   version: typeof CITY_VERSION;
-  source: SnapshotReceipt & { attribution: string; licence: string };
+  source: SnapshotReceipt & {
+    attribution: string;
+    licence: string;
+    /** Makers of data besides OpenStreetMap that the game names on screen. */
+    credits?: string[];
+  };
   origin: { lat: number; lon: number };
   bounds: Bounds;
   buildings: Building[];
@@ -221,6 +232,9 @@ export function buildingHeight(tags: Record<string, string> | undefined): { heig
   if (Number.isFinite(levels) && levels > 0 && levels * LEVEL_HEIGHT_M <= MAX_BUILDING_HEIGHT_M) {
     return { height: round2(levels * LEVEL_HEIGHT_M), source: "levels" };
   }
+  // A live place guesses from the neighbours (tile-city.ts); the guess stays labelled as a default.
+  const guessed = parseHeightMeters(tags?.["wreckterra:guess"]);
+  if (guessed !== null) return { height: round2(guessed), source: "default" };
   return { height: DEFAULT_BUILDING_HEIGHT_M, source: "default" };
 }
 
@@ -277,6 +291,129 @@ function readWays(elements: readonly unknown[]): OsmWay[] {
   return ways.sort((a, b) => a.id - b.id);
 }
 
+/** Buildings and parts mapped as relations, each outer ring as a way of its own. Courtyards are filled in. */
+function readRelationRings(elements: readonly unknown[], ways: readonly OsmWay[]): OsmWay[] {
+  const byId = new Map(ways.map((w) => [w.id, w]));
+  const rings: OsmWay[] = [];
+  const relations = elements.filter((raw): raw is OsmRelation => {
+    const e = raw as Partial<OsmRelation> | null;
+    return Boolean(e && typeof e === "object" && e.type === "relation" && typeof e.id === "number" && Array.isArray(e.members) && e.tags && (e.tags.building || e.tags["building:part"]));
+  }).sort((a, b) => a.id - b.id);
+  for (const relation of relations) {
+    // In a "building" relation the outline is a way that carries the building itself; only a multipolygon draws a shape.
+    if (relation.tags!.type !== "multipolygon") continue;
+    const open = relation.members.filter((m) => m.type === "way" && m.role !== "inner").map((m) => byId.get(m.ref)).filter((w): w is OsmWay => w !== undefined).map((w) => w.nodes);
+    while (open.length > 0) {
+      let ring = open.shift()!;
+      for (let grew = true; grew && ring[0] !== ring[ring.length - 1];) {
+        const end = ring[ring.length - 1];
+        const next = open.findIndex((s) => s[0] === end || s[s.length - 1] === end);
+        grew = next >= 0;
+        if (!grew) break;
+        const [piece] = open.splice(next, 1);
+        ring = [...ring, ...(piece![0] === end ? piece! : [...piece!].reverse()).slice(1)];
+      }
+      // A relation cut by the edge of the extract does not close, and is not a building we can place.
+      if (ring[0] === ring[ring.length - 1]) rings.push({ type: "way", id: relation.id, nodes: ring, tags: relation.tags });
+    }
+  }
+  return rings;
+}
+
+/** Pieces that cover at least this share of a footprint, seen from above, stand in for the plain body. */
+const WHOLE_COVER = 0.6;
+/** Of that, this much must stand on the ground: the legs of an arch are enough, a lone roof terrace is not. */
+const GROUNDED_COVER = 0.12;
+/** A piece that starts lower than this stops a car. The tallest one, the Rammer, passes under anything higher. */
+export const GROUNDED_M = 2.5;
+
+/** Below this share of a footprint on the ground, a player sees a way through: an arch, legs, or a yard. */
+const OPEN_COVER = 0.95;
+/** More pieces than this on the ground are a colonnade or a palace drawn stone by stone, which stays solid as a whole. */
+const MAX_LEGS = 16;
+/** The low base drawn under such a building, so what stops a car can be seen. */
+const PLINTH_M = 1.2;
+
+interface MappedPart extends BuildingPart { id: number; host?: number }
+
+/** Give each mapped piece to the building it stands in. Returns how many found no building. */
+export function attachParts(buildings: Building[], parts: readonly MappedPart[]): number {
+  const boxes = buildings.map((b) => {
+    const xs = b.footprint.map((p) => p[0]);
+    const zs = b.footprint.map((p) => p[1]);
+    return [Math.min(...xs), Math.max(...xs), Math.min(...zs), Math.max(...zs)] as const;
+  });
+  const byId = new Map(buildings.map((b, i) => [b.id, i]));
+  const mine = new Map<number, MappedPart[]>();
+  let homeless = 0;
+  for (const part of parts) {
+    // The middle of an L can lie outside it, so a building takes the piece when most of its corners are on or in the footprint.
+    const inside = (i: number): number => part.ring.filter((p) => pointInRing(p, buildings[i]!.footprint) || distanceToRing(p, buildings[i]!.footprint) < 0.6).length / part.ring.length;
+    let best = part.host !== undefined ? byId.get(part.host) ?? -1 : -1;
+    if (best < 0) {
+      const [x, z] = part.ring[0]!;
+      let most = 0.5;
+      boxes.forEach(([x0, x1, z0, z1], i) => {
+        if (x < x0 - 30 || x > x1 + 30 || z < z0 - 30 || z > z1 + 30) return;
+        const share = inside(i);
+        if (share > most) { most = share; best = i; }
+      });
+    }
+    if (best < 0) { homeless += 1; continue; }
+    mine.set(best, [...(mine.get(best) ?? []), part]);
+  }
+  for (const [i, pieces] of mine) {
+    const b = buildings[i]!;
+    const [x0, x1, z0, z1] = boxes[i]!;
+    const grounded = pieces.filter((p) => p.from < GROUNDED_M);
+    let cells = 0;
+    let covered = 0;
+    let standing = 0;
+    for (let u = 0.5; u < 16; u += 1) {
+      for (let v = 0.5; v < 16; v += 1) {
+        const at: Vec2 = [x0 + ((x1 - x0) * u) / 16, z0 + ((z1 - z0) * v) / 16];
+        if (!pointInRing(at, b.footprint)) continue;
+        cells += 1;
+        if (grounded.some((p) => pointInRing(at, p.ring))) { covered += 1; standing += 1; } else if (pieces.some((p) => pointInRing(at, p.ring))) covered += 1;
+      }
+    }
+    const whole = cells > 0 && covered / cells >= WHOLE_COVER && standing / cells >= GROUNDED_COVER;
+    // Beside a body that stays, only what rises out of it can be seen.
+    const seen = whole ? pieces : pieces.filter((p) => p.to > b.height + 0.5);
+    // A building the map gives no height takes that of its tallest piece.
+    if (whole && b.heightSource === "default") { b.height = Math.max(...pieces.map((p) => p.to)); b.heightSource = "height"; }
+    if (seen.length === 0) continue;
+    b.look = { ...b.look, parts: seen.map(({ id: _id, host: _host, ...piece }) => piece), ...(whole ? { whole: true as const } : {}) };
+    if (whole && standing / cells < OPEN_COVER) openUp(b, grounded, buildings);
+  }
+  return homeless;
+}
+
+/**
+ * Make only the pieces on the ground solid, so a car can drive where the player sees a way through, as under an arch.
+ * The first piece keeps the building and everything drawn; the others are solid and draw nothing of their own.
+ */
+function openUp(b: Building, grounded: readonly MappedPart[], buildings: Building[]): void {
+  const within = (a: Vec2[], ring: Vec2[]): boolean => a.every((p) => pointInRing(p, ring) || distanceToRing(p, ring) < 0.1);
+  const legs = grounded.filter((leg, i) => !grounded.some((other, j) => j !== i && within(leg.ring, other.ring) && (j < i || !within(other.ring, leg.ring))));
+  const [first, ...rest] = legs;
+  if (!first) return;
+  if (legs.length > MAX_LEGS) {
+    b.look!.parts!.push({ ring: b.footprint, from: 0, to: PLINTH_M, shape: "flat" });
+    return;
+  }
+  b.footprint = first.ring;
+  for (const leg of rest) buildings.push({ id: leg.id, footprint: leg.ring, height: b.height, heightSource: b.heightSource, look: { parts: [], whole: true } });
+}
+
+/** A mapped piece from its tags, or null when it has no height to draw. */
+function readPart(tags: Record<string, string>, ring: Vec2[]): BuildingPart | null {
+  const { height, source } = buildingHeight(tags);
+  const from = Math.max(0, parseHeightMeters(tags.min_height) ?? (mapNumber(tags["building:min_level"]) ?? 0) * LEVEL_HEIGHT_M);
+  if (source === "default" || from >= height) return null;
+  return { ring, from: round2(from), to: height, ...readSkin(tags) };
+}
+
 function ringOf(way: OsmWay, nodes: Map<number, OsmNode>, origin: { lat: number; lon: number }): Vec2[] | string {
   if (way.nodes.length < 4 || way.nodes[0] !== way.nodes[way.nodes.length - 1]) return "not a closed ring";
   const ring: Vec2[] = [];
@@ -313,8 +450,9 @@ export function compileCity(snapshot: OsmSnapshot, options: CompileOptions = {})
   const parks: Park[] = [];
   const roads: Road[] = [];
   const trees: Vec2[] = [];
+  const parts: MappedPart[] = [];
 
-  for (const way of ways) {
+  for (const way of [...ways, ...readRelationRings(snapshot.elements, ways)]) {
     const tags = way.tags ?? {};
     if (tags.building && tags.building !== "no") {
       const ring = ringOf(way, nodes, origin);
@@ -322,7 +460,8 @@ export function compileCity(snapshot: OsmSnapshot, options: CompileOptions = {})
       if (isSelfIntersecting(ring)) { bad(options, rejected, way.id, "self-intersecting footprint"); continue; }
       if (Math.abs(signedArea(ring)) < 1) { bad(options, rejected, way.id, "degenerate footprint"); continue; }
       const { height, source } = buildingHeight(tags);
-      buildings.push({ id: way.id, footprint: signedArea(ring) > 0 ? ring : [...ring].reverse(), height, heightSource: source });
+      const look = readLook(tags);
+      buildings.push({ id: way.id, footprint: signedArea(ring) > 0 ? ring : [...ring].reverse(), height, heightSource: source, ...(look ? { look } : {}) });
     } else if (tags.leisure === "park" || tags.leisure === "garden" || tags.landuse === "grass") {
       const ring = ringOf(way, nodes, origin);
       if (typeof ring === "string") { if (ring !== "not a closed ring") bad(options, rejected, way.id, ring); continue; }
@@ -349,11 +488,20 @@ export function compileCity(snapshot: OsmSnapshot, options: CompileOptions = {})
         points: ids.map((id) => { const n = nodes.get(id)!; return project(n.lat, n.lon, origin); }),
         nodeIds: ids,
       });
+    } else if (tags["building:part"] && tags["building:part"] !== "no") {
+      // A piece only changes what is drawn, so a bad one is left out and the building keeps its plain body.
+      const ring = ringOf(way, nodes, origin);
+      if (typeof ring === "string" || isSelfIntersecting(ring) || Math.abs(signedArea(ring)) < 1) continue;
+      const part = readPart(tags, signedArea(ring) > 0 ? ring : [...ring].reverse());
+      const host = mapNumber(tags["wreckterra:host"]);
+      if (part) parts.push({ ...part, id: way.id, ...(host !== undefined ? { host } : {}) });
     }
   }
   for (const node of [...nodes.values()].sort((a, b) => a.id - b.id)) {
     if (node.tags?.natural === "tree") trees.push(project(node.lat, node.lon, origin));
   }
+
+  attachParts(buildings, parts);
 
   // Draw order: minor roads first so majors cover them; ties by id.
   roads.sort((a, b) => a.rank - b.rank || a.id - b.id);
