@@ -21,6 +21,7 @@ const VOICES = {
   won: [["triangle", 392, 392, 0.14], ["triangle", 523, 523, 0.14, 0.1], ["triangle", 659, 659, 0.22, 0.2]],
   lost: [["sine", 310, 275, 0.16], ["triangle", 207, 140, 0.25, 0.13]],
   lock: [["sine", 960, 960, 0.055], ["sine", 1220, 1220, 0.055, 0.085]],
+  incoming: [["square", 1480, 1180, 0.1], ["square", 1180, 740, 0.16, 0.12]],
   "mine-laid": [["square", 620, 540, 0.03], ["square", 780, 700, 0.03, 0.05], ["triangle", 520, 1250, 0.12, 0.09]],
   "mine-blast": [["sine", 150, 38, 0.5], ["triangle", 300, 70, 0.28], ["noise", 0, 0, 0.4]],
 } satisfies Record<string, Voice[]>;
@@ -79,6 +80,8 @@ export function cuesFor(
     // A bot never lays a mine in this slice, and the player cannot hear one dropped far away.
     if (kind === "mine-laid" && event.playerId !== playerId) continue;
     const voice = kind === "hit" && event.weapon === "mine" ? "mine-blast" : kind;
+    // A bot's missile flying at the player's car gets a warning tone of its own, on top of the launch.
+    if (kind === "missile-launched" && event.targetId === playerId && event.playerId !== playerId) own.push({ kind: "incoming", volume: 0.9, pitch: 1 });
     if (kind === "hit" && event.targetId === playerId) {
       own.push({ kind: voice, volume: 1, pitch: 0.62 });
     } else if (event.playerId === playerId || (kind === "wrecked" && event.byId === playerId)) {

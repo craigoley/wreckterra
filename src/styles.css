@@ -170,6 +170,9 @@ main:has(.drive) { height: 100vh; height: 100dvh; padding-block: 0; overflow: hi
 .ram-warning { position: absolute; left: 50%; top: calc(100% + .4rem); transform: translateX(-50%); margin: 0; padding: .3rem .8rem; white-space: nowrap; background: #ffc21a; color: #1d2126; font-size: .95rem; font-weight: 800; letter-spacing: .04em; text-shadow: none; animation: ram-flash .5s steps(1, end) infinite; }
 .ram-warning[hidden] { display: none; }
 @keyframes ram-flash { 50% { background: #e8553f; color: #fff; } }
+.missile-warning { position: absolute; left: 50%; top: calc(var(--edge-top) + 7.2rem); transform: translateX(-50%); margin: 0; padding: .3rem .8rem; white-space: nowrap; background: #ffc21a; color: #1d2126; font-size: .95rem; font-weight: 800; letter-spacing: .04em; text-shadow: none; animation: missile-pulse .8s ease-in-out infinite; }
+.missile-warning[hidden] { display: none; }
+@keyframes missile-pulse { 50% { background: #e8553f; color: #fff; } }
 .radar { display: block; width: 6.5rem; height: 6.5rem; opacity: .9; }
 .hud-actions button, .world-drive-actions button { min-width: 2.75rem; min-height: 2.75rem; padding: .3rem .7rem; text-align: center; font-size: .85rem; font-weight: 700; background: rgba(12, 18, 15, .72); border-color: rgba(233, 236, 223, .35); }
 .sound-switch span { display: inline; margin-left: .2rem; font-size: .8rem; color: #a9b99f; }
@@ -177,6 +180,8 @@ main:has(.drive) { height: 100vh; height: 100dvh; padding-block: 0; overflow: hi
 .pause-bars { width: .85rem; height: .95rem; margin: auto; border-inline: .28rem solid currentColor; }
 /* Where a hit came from, on a ring around the car; and what the driver just did. */
 .hurt-ring { position: absolute; left: 50%; top: 54%; width: min(66vmin, 34rem); height: min(66vmin, 34rem); transform: translate(-50%, -50%); fill: #ff4a32; stroke: #fff1dc; stroke-width: 1.1; stroke-linejoin: round; filter: drop-shadow(0 0 3px rgba(0, 0, 0, .7)); }
+.incoming-ring { position: absolute; left: 50%; top: 54%; width: min(66vmin, 34rem); height: min(66vmin, 34rem); transform: translate(-50%, -50%); filter: drop-shadow(0 0 3px rgba(0, 0, 0, .7)); }
+.incoming-mark { fill: #ff2a1a; stroke: #fff1dc; stroke-width: 1.1; stroke-linejoin: round; }
 .callout { position: absolute; left: 0; right: 0; top: 25%; margin: 0; text-align: center; font-family: 'Barlow Condensed', Impact, sans-serif; font-size: clamp(1.7rem, 7vmin, 3.2rem); line-height: 1; font-weight: 800; text-transform: uppercase; }
 .callout span { display: inline-block; animation: callout-in .22s ease-out; }
 .callout-medal { color: #ffc45e; }
@@ -269,4 +274,4 @@ main:has(.drive) { height: 100vh; height: 100dvh; padding-block: 0; overflow: hi
   .weapons .action { width: 4.6rem; height: 3.6rem; min-height: 0; padding: .3rem; border-width: 2px; border-radius: 4px; font-size: .78rem; }
   .action kbd { display: block; margin-top: .15rem; font: 600 .72rem Barlow, sans-serif; letter-spacing: 0; text-transform: none; color: #c9d4c2; }
 }
-@media (prefers-reduced-motion: reduce) { .hud-critical .hud-health, .lock-on, .ram-warning, .results, .callout span { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .hud-critical .hud-health, .lock-on, .ram-warning, .missile-warning, .results, .callout span { animation: none; } }
