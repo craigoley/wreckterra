@@ -1,0 +1,122 @@
+/**
+ * What a fight looks like from the driver's seat: who is hitting the car and from where, what the driver has
+ * just done well, and the numbers the results screen shows. No React and no simulation state: it only folds the
+ * events a match emits, and a snapshot, so a replay of the same match always tells the same story.
+ */
+import { TICK_RATE, type CombatSnapshot, type SimEvent, type VehicleKind, type WeaponKind } from "../sim/contracts";
+
+export type Medal = "triple" | "double" | "trap" | "long" | "close" | "untouched";
+
+/** The special wrecks, the hardest first: one wreck is called by the first that fits. */
+export const MEDALS: Readonly<Record<Medal, { name: string; how: string }>> = {
+  triple: { name: "Triple wreck", how: "three wrecks in a row" },
+  double: { name: "Double wreck", how: "two wrecks in a row" },
+  trap: { name: "Mine trap", how: "a wreck with a mine" },
+  long: { name: "Long shot", how: "a wreck from far away" },
+  close: { name: "Close call", how: "a wreck with your car nearly gone" },
+  untouched: { name: "Hardly a scratch", how: "a win with most of your health left" },
+};
+
+export const FIGHT = {
+  /** Wrecks this close together count as a row. */
+  rowTicks: 8 * TICK_RATE,
+  longShotM: 40,
+  closeCallHealth: 0.25,
+  untouchedHealth: 0.75,
+  /** How long the screen shows where a hit came from, and what the driver just did. */
+  hurtTicks: 66,
+  calloutTicks: 130,
+} as const;
+
+/** A hit on the player's car. The mark follows the attacker while it shows. */
+export interface Hurt { fromId: string; tick: number }
+
+export interface FightLog {
+  shots: number;
+  shotsHit: number;
+  damage: number;
+  wrecks: number;
+  medals: readonly Medal[];
+  hurts: readonly Hurt[];
+  callout: { text: string; medal: boolean; tick: number } | null;
+  /** The player's last hit on each car: how a wreck is judged. */
+  lastHit: Readonly<Record<string, { weapon: WeaponKind; metres: number }>>;
+  wreckTicks: readonly number[];
+}
+
+export const NO_FIGHT: FightLog = { shots: 0, shotsHit: 0, damage: 0, wrecks: 0, medals: [], hurts: [], callout: null, lastHit: {}, wreckTicks: [] };
+
+const CAR_NAMES: Record<VehicleKind, string> = { switchback: "Switchback", rivet: "Rivet", voltage: "Voltage" };
+
+function medalFor(log: FightLog, targetId: string, tick: number, health: number): Medal | null {
+  const row = log.wreckTicks.filter((at) => tick - at <= FIGHT.rowTicks).length;
+  if (row >= 2) return "triple";
+  if (row === 1) return "double";
+  const hit = log.lastHit[targetId];
+  if (hit?.weapon === "mine") return "trap";
+  if (hit && hit.metres >= FIGHT.longShotM) return "long";
+  return health < FIGHT.closeCallHealth ? "close" : null;
+}
+
+/** The next log after a frame. A `spawned` event for the player is a fresh match, so the log starts again. */
+export function followFight(previous: FightLog, events: readonly SimEvent[], snapshot: CombatSnapshot, playerId: string): FightLog {
+  const player = snapshot.vehicles.find((car) => car.playerId === playerId);
+  if (!player || events.length === 0) return previous;
+  let log = previous;
+  for (const event of events) {
+    if (event.kind === "spawned" && event.playerId === playerId) log = NO_FIGHT;
+    else if (event.kind === "shot" && event.playerId === playerId) log = { ...log, shots: log.shots + 1 };
+    else if (event.kind === "hit" && event.targetId === playerId && event.playerId !== playerId) {
+      const others = log.hurts.filter((hurt) => hurt.fromId !== event.playerId && event.tick - hurt.tick < FIGHT.hurtTicks);
+      log = { ...log, hurts: [...others, { fromId: event.playerId, tick: event.tick }] };
+    } else if (event.kind === "hit" && event.playerId === playerId && event.targetId !== playerId) {
+      const metres = Math.hypot(event.x - player.x, event.z - player.z);
+      log = {
+        ...log,
+        shotsHit: log.shotsHit + (event.weapon === "gun" ? 1 : 0),
+        damage: log.damage + event.damage,
+        lastHit: { ...log.lastHit, [event.targetId]: { weapon: event.weapon, metres } },
+      };
+    } else if (event.kind === "wrecked" && event.byId === playerId && event.playerId !== playerId) {
+      const medal = medalFor(log, event.playerId, event.tick, player.health / player.maxHealth);
+      const wrecked = snapshot.vehicles.find((car) => car.playerId === event.playerId);
+      const name = wrecked?.role === "rammer" ? "Rammer" : wrecked ? CAR_NAMES[wrecked.kind] : "Car";
+      log = {
+        ...log,
+        wrecks: log.wrecks + 1,
+        wreckTicks: [...log.wreckTicks, event.tick].slice(-2),
+        medals: medal ? [...log.medals, medal] : log.medals,
+        callout: { text: medal ? MEDALS[medal].name : `${name} wrecked`, medal: medal !== null, tick: event.tick },
+      };
+    } else if (event.kind === "match-ended" && event.status === "won" && player.health / player.maxHealth >= FIGHT.untouchedHealth) {
+      log = { ...log, medals: [...log.medals, "untouched"] };
+    }
+  }
+  return log;
+}
+
+/** The call on the screen now. It plays out in full, also when the wreck that earned it ended the match. */
+export function currentCall(log: FightLog, tick: number): FightLog["callout"] {
+  return log.callout && tick - log.callout.tick < FIGHT.calloutTicks ? log.callout : null;
+}
+
+/** Shots that hit, as a whole percentage; null before the first shot. */
+export function accuracy(log: FightLog): number | null {
+  return log.shots === 0 ? null : Math.min(100, Math.round((log.shotsHit / log.shots) * 100));
+}
+
+/** Degrees clockwise from straight ahead of the car to each attacker that has just hit it, and how fresh the hit is (1 to 0). */
+export function hurtMarks(log: FightLog, snapshot: CombatSnapshot, playerId: string): { id: string; angle: number; fresh: number }[] {
+  const me = snapshot.vehicles.find((car) => car.playerId === playerId);
+  if (!me?.alive) return [];
+  return log.hurts.flatMap((hurt) => {
+    const from = snapshot.vehicles.find((car) => car.playerId === hurt.fromId);
+    const fresh = 1 - (snapshot.tick - hurt.tick) / FIGHT.hurtTicks;
+    if (!from || fresh <= 0 || fresh > 1) return [];
+    const dx = from.x - me.x;
+    const dz = from.z - me.z;
+    const ahead = dx * Math.sin(me.heading) + dz * Math.cos(me.heading);
+    const right = dz * Math.sin(me.heading) - dx * Math.cos(me.heading);
+    return [{ id: hurt.fromId, angle: Math.round((Math.atan2(right, ahead) * 180) / Math.PI), fresh }];
+  });
+}

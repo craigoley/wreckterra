@@ -1,7 +1,8 @@
 import { lazy, memo, Suspense, useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import cityFile from "../public/maps/midtown/city.json";
 import { Garage, RewardSummary } from "./game/Garage";
-import { Hud, PausePanel } from "./game/Hud";
+import { currentCall, followFight, NO_FIGHT, type FightLog } from "./game/fight";
+import { FightSummary, Hud, PausePanel } from "./game/Hud";
 import { NO_TRAINING_DONE, trainingComplete, trainingSteps, type TrainingDone } from "./game/training";
 import type { DrivingControls } from "./game/input";
 import { RUNNING, type GraphicsState, type LifecycleState } from "./game/lifecycle";
@@ -131,6 +132,7 @@ function CombatSurface({ city, place, vehicle, difficulty, training, challenge, 
   const bus = useRef<EventBus>({ events: [] });
   const [match, setMatch] = useState<CombatAuthority | null>(null);
   const [snapshot, setSnapshot] = useState<CombatSnapshot | null>(null);
+  const [fight, setFight] = useState<FightLog>(NO_FIGHT);
   const [page, setPage] = useState<LifecycleState>(RUNNING);
   // A new match (a retry on another level) gets a new runtime, which cannot hear the old canvas come back.
   const graphicsRef = useRef<GraphicsState>("ok");
@@ -153,6 +155,8 @@ function CombatSurface({ city, place, vehicle, difficulty, training, challenge, 
     bus.current.events.length = 0;
     let shownTick = 0;
     let shownStatus = current.snapshot().match.status;
+    let log = NO_FIGHT;
+    setFight(log);
     let previousLock: string | null = null;
     const loop = startLoop(current, {
       sample: (target) => {
@@ -169,13 +173,16 @@ function CombatSurface({ city, place, vehicle, difficulty, training, challenge, 
         const events = current.drainEvents();
         const lock = next.vehicles.find((car) => car.playerId === PLAYER_ID)?.lockId ?? null;
         runtime.sound.playCues(cuesFor(events, PLAYER_ID, { before: previousLock, after: lock }, next));
+        runtime.sound.engine(next.match.status === "running" ? next.vehicles[0]! : null);
         previousLock = lock;
+        log = followFight(log, events, next, PLAYER_ID);
         pushEvents(bus.current, events);
         if (training) setTrained((done) => trainingSteps(done, events, next, PLAYER_ID));
         if (next.tick - shownTick >= HUD_EVERY_TICKS || next.tick < shownTick || next.match.status !== shownStatus) {
           shownTick = next.tick;
           shownStatus = next.match.status;
           setSnapshot(next);
+          setFight(log);
         }
       },
     });
@@ -192,6 +199,8 @@ function CombatSurface({ city, place, vehicle, difficulty, training, challenge, 
       current.drainEvents();
       bus.current.events.length = 0;
       previousLock = null;
+      log = NO_FIGHT;
+      setFight(log);
       runtime.sound.clear();
       shownTick = 0;
       shownStatus = "running";
@@ -226,6 +235,8 @@ function CombatSurface({ city, place, vehicle, difficulty, training, challenge, 
   const hurt = snapshot && player && player.alive && snapshot.tick - player.lastHitTick < 12 && snapshot.match.status === "running";
   const result = snapshot && snapshot.match.status !== "running" ? snapshot.match : null;
   const won = result?.status === "won";
+  // The wreck that ends a match gets its call too: the results wait for it, but never while the match is held.
+  const lastCall = !!snapshot && !page.paused && currentCall(fight, snapshot.tick) !== null;
   const onClock = !training && result?.reason === "time-limit";
   const retryLevel = result && !training && stepDifficulty(result.difficulty, won ? "harder" : "easier");
   const retry = DIFFICULTIES.find(({ id }) => id === retryLevel);
@@ -243,17 +254,18 @@ function CombatSurface({ city, place, vehicle, difficulty, training, challenge, 
     onSoundChange(!muted);
   };
   return <section className="drive" aria-label="Combat city">
-    {snapshot && <Hud snapshot={snapshot} onRestart={() => restartRef.current()} muted={muted} onToggleSound={toggleSound} onPause={page.paused || result ? undefined : pause} training={training ? trained : undefined} />}
+    {snapshot && <Hud snapshot={snapshot} fight={fight} onRestart={() => restartRef.current()} muted={muted} onToggleSound={toggleSound} onPause={page.paused || result ? undefined : pause} training={training ? trained : undefined} />}
     <div ref={stageRef} className="drive-stage">
       {match && <Battle city={city} match={match} bus={bus} vehicle={vehicle} page={page} onRendererFailed={rendererFailed} onRetry={retryRenderer} />}
       <div aria-hidden="true" style={{ position: "absolute", inset: 0, zIndex: 1, pointerEvents: "none", boxShadow: hurt ? "inset 0 0 70px 18px rgba(232,60,40,0.55)" : "inset 0 0 0 0 rgba(232,60,40,0)", transition: "box-shadow 120ms ease-out" }} />
       <TouchControls controls={controls} car={player} mines={minesOut(snapshot)} />
-      {result && <div className={`results results-${training ? "training" : won ? "won" : "lost"}`} role="dialog" aria-label="Match results">
+      {result && !lastCall && <div className={`results results-${training ? "training" : won ? "won" : "lost"}`} role="dialog" aria-label="Match results">
         <p className="results-title">{training ? (trainingComplete(trained) ? "Training complete" : "Training over") : won ? "Victory" : onClock ? "Time's up" : "Wrecked"}</p>
         {onClock && <p className="results-reason">{won ? "Time ran out and your car was the healthiest." : `The healthiest car wins when time runs out. Yours had ${healthPercent(player)}%, the healthiest bot ${healthPercent(snapshot ? bestBot(snapshot) : undefined)}%.`}</p>}
         {!training && <p className="results-level">Difficulty: {levelLabel(result.difficulty)}</p>}
         {challenge && !training && <p className="results-challenge">{`Challenge time ${formatRaceTime(challenge.ticks)}`}</p>}
         {myTicks !== null && <p className="results-challenge">{challenge ? `Your time ${formatRaceTime(myTicks)} · ${VERDICT_LABEL[compareTimes(myTicks, challenge.ticks)]}` : `Your time ${formatRaceTime(myTicks)}`}</p>}
+        {!training && <FightSummary fight={fight} />}
         {award && <RewardSummary store={progress} award={award} />}
         {myTicks !== null && <div className="results-share">
           <button type="button" onClick={shareLink}>Challenge a friend</button>
