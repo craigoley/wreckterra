@@ -57,9 +57,10 @@ export const NO_FIGHT: FightLog = { shots: 0, shotsHit: 0, damage: 0, wrecks: 0,
 
 const CAR_NAMES: Record<VehicleKind, string> = { switchback: "Switchback", rivet: "Rivet", voltage: "Voltage" };
 
-/** What the screen calls a car: "The Rammer" for the Rammer, else the name of its kind. */
+/** What the screen calls a car: "The Rammer" or "The Minelayer" for those roles, else the name of its kind. */
 export function carName(car: { kind: VehicleKind; role?: "rammer" | "minelayer" }): string {
-  return car.role === "rammer" ? "The Rammer" : CAR_NAMES[car.kind];
+  if (car.role === "rammer") return "The Rammer";
+  return car.role === "minelayer" ? "The Minelayer" : CAR_NAMES[car.kind];
 }
 
 function medalFor(log: FightLog, targetId: string, tick: number, health: number): Medal | null {
@@ -99,7 +100,7 @@ export function followFight(previous: FightLog, events: readonly SimEvent[], sna
     } else if (event.kind === "wrecked" && event.byId === playerId && event.playerId !== playerId) {
       const medal = medalFor(log, event.playerId, event.tick, player.health / player.maxHealth);
       const wrecked = snapshot.vehicles.find((car) => car.playerId === event.playerId);
-      const name = wrecked?.role === "rammer" ? "Rammer" : wrecked ? CAR_NAMES[wrecked.kind] : "Car";
+      const name = wrecked?.role === "rammer" ? "Rammer" : wrecked?.role === "minelayer" ? "Minelayer" : wrecked ? CAR_NAMES[wrecked.kind] : "Car";
       log = {
         ...log,
         wrecks: log.wrecks + 1,
