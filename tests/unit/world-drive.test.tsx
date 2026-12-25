@@ -69,8 +69,7 @@ it("WRECK-T26: a match without free drive replays exactly as before", () => {
   expect(traceHash(baseline.slice(1))).toBe("f4fc43e191d5bd9075d5dc5a3da809bad0829cfc5e39f37cd227b21ae60bc0af");
   // Easy: pinned again on purpose when its bots began to take turns to shoot.
   // WRECK-T51 re-pinned this on purpose too: the Minelayer joined the Easy level match.
-  // TODO(WRECK-T51): this value is main's pre-Minelayer pin; re-pin from the run output (no shell this round).
-  expect(traceHash(baseline.slice(0, 1))).toBe("5c675c0b06f3a915e1d9e2859b6149e7f31b158864391ca2e8b0e8eac1019c37");
+  expect(traceHash(baseline.slice(0, 1))).toBe("3d05b2f0b93e677c60c11756ae63c70e5c611dfc23343298d366d290a9d1b421");
 }, 30_000);
 
 function cell(lattice: ReturnType<typeof createCellLattice>, i: number, j: number) {
