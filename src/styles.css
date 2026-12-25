@@ -175,6 +175,12 @@ main:has(.drive) { height: 100vh; height: 100dvh; padding-block: 0; overflow: hi
 /* Just under the bottom of the ring (the same centre and size as .hurt-ring), clear of every arrow on it. */
 .missile-warning[data-lane="below-ring"] { top: calc(54% + min(33vmin, 17rem) + .4rem); }
 @keyframes missile-pulse { 50% { background: #e8553f; color: #fff; } }
+.lock-warning { position: absolute; left: 50%; top: calc(var(--edge-top) + 9.6rem); transform: translateX(-50%); margin: 0; padding: .3rem .8rem; white-space: nowrap; background: #ffb340; color: #1d2126; font-size: .95rem; font-weight: 800; letter-spacing: .04em; text-shadow: none; }
+.lock-warning[hidden] { display: none; }
+/* Under the bottom of the ring, as for the missile line: a hurt arrow from ahead never reaches it. */
+.lock-warning[data-lane="below-ring"] { top: calc(54% + min(33vmin, 17rem) + .4rem); }
+.radar-locking { animation: lock-pulse 1s ease-in-out infinite; }
+@keyframes lock-pulse { 50% { opacity: .35; } }
 .radar { display: block; width: 6.5rem; height: 6.5rem; opacity: .9; }
 .hud-actions button, .world-drive-actions button { min-width: 2.75rem; min-height: 2.75rem; padding: .3rem .7rem; text-align: center; font-size: .85rem; font-weight: 700; background: rgba(12, 18, 15, .72); border-color: rgba(233, 236, 223, .35); }
 .sound-switch span { display: inline; margin-left: .2rem; font-size: .8rem; color: #a9b99f; }
@@ -276,4 +282,4 @@ main:has(.drive) { height: 100vh; height: 100dvh; padding-block: 0; overflow: hi
   .weapons .action { width: 4.6rem; height: 3.6rem; min-height: 0; padding: .3rem; border-width: 2px; border-radius: 4px; font-size: .78rem; }
   .action kbd { display: block; margin-top: .15rem; font: 600 .72rem Barlow, sans-serif; letter-spacing: 0; text-transform: none; color: #c9d4c2; }
 }
-@media (prefers-reduced-motion: reduce) { .hud-critical .hud-health, .lock-on, .ram-warning, .missile-warning, .results, .callout span { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .hud-critical .hud-health, .lock-on, .ram-warning, .missile-warning, .radar-locking, .results, .callout span { animation: none; } }

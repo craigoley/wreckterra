@@ -26,6 +26,11 @@ function stillPlayerEnds(difficulty: Difficulty | undefined, seed: number, capTi
 }
 
 describe("WRECK-T18: difficulty levels for the bots", () => {
+  it("bots on Easy fire a missile a tenth as readily as on Normal", () => {
+    // A bot now locks every rival it can see, so on Easy it takes the shot far less often.
+    expect(difficultyRules("easy").botMissileChance).toBe(difficultyRules("normal").botMissileChance / 10);
+  });
+
   it("WRECK-T18: normal difficulty equals today's bot rules", () => {
     expect(difficultyRules("normal")).toEqual({ botDamageScale: 0.45, botSpread: 0.045, botGraceTicks: 240, botGunAlignment: 0.14, botMissileChance: 0.05 });
     expect(difficultyRules()).toEqual(difficultyRules("normal"));
@@ -56,13 +61,15 @@ describe("WRECK-T18: difficulty levels for the bots", () => {
   });
 
   it("WRECK-T18: a still player survives longer on easier levels", () => {
-    const seeds = [21, 22, 23];
-    const cap = 90 * TICK_RATE;
+    // One match says little about a level, so this takes the mean of the first 25 seconds of twelve.
+    const seeds = Array.from({ length: 12 }, (_, i) => 21 + i);
+    const cap = 25 * TICK_RATE;
     const mean = (level: Difficulty) => seeds.reduce((sum, seed) => sum + stillPlayerEnds(level, seed, cap), 0) / seeds.length;
     const [easy, normal, hard] = [mean("easy"), mean("normal"), mean("hard")];
     expect(easy).toBeGreaterThan(normal);
     expect(normal).toBeGreaterThan(hard);
-  });
+    // Thirty-six matches of up to 1,500 ticks each: can come near vitest's 30s default on a loaded host.
+  }, 180_000);
 
   it("WRECK-T18: bots keep to the streets on every difficulty", () => {
     for (const level of ["easy", "hard"] as const) {

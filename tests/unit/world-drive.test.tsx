@@ -66,6 +66,7 @@ it("WRECK-T26: a match without free drive replays exactly as before", () => {
   // only) and car-to-car impacts (WRECK-T44).
   // WRECK-T51 re-pinned this on purpose: the Minelayer joined the level matches and changed their part of
   // the trace; training has no Minelayer, so training's part is unchanged.
+  // All of them, Easy below too, were pinned again on purpose when a wall behind a rival stopped blocking the missile lock.
   // WRECK-T62 re-pinned it on purpose too: see the Easy pin below.
   expect(traceHash(baseline.slice(1))).toBe("f8eef04b669ca7a70b1f02f19e881c93babb308348ca06f8d40bcc9880e3adb7");
   // Easy: pinned again on purpose when its bots began to take turns to shoot.

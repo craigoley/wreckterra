@@ -52,6 +52,11 @@ export const NO_FIGHT: FightLog = { shots: 0, shotsHit: 0, damage: 0, wrecks: 0,
 
 const CAR_NAMES: Record<VehicleKind, string> = { switchback: "Switchback", rivet: "Rivet", voltage: "Voltage" };
 
+/** What the screen calls a car: "The Rammer" for the Rammer, else the name of its kind. */
+export function carName(car: { kind: VehicleKind; role?: "rammer" | "minelayer" }): string {
+  return car.role === "rammer" ? "The Rammer" : CAR_NAMES[car.kind];
+}
+
 function medalFor(log: FightLog, targetId: string, tick: number, health: number): Medal | null {
   const row = log.wreckTicks.filter((at) => tick - at <= FIGHT.rowTicks).length;
   if (row >= 2) return "triple";
@@ -109,7 +114,7 @@ export function wreckLine(log: FightLog, snapshot: CombatSnapshot, playerId: str
   if (!by) return null;
   if (by.id === playerId) return by.weapon === "mine" ? "Your own mine wrecked you." : "You wrecked your own car.";
   const car = snapshot.vehicles.find((other) => other.playerId === by.id);
-  const name = car?.role === "rammer" ? "The Rammer" : car ? CAR_NAMES[car.kind] : "Another car";
+  const name = car ? carName(car) : "Another car";
   const what: Record<WeaponKind, string> = {
     gun: `${name}'s guns wrecked you.`,
     missile: `${name}'s missile wrecked you.`,
