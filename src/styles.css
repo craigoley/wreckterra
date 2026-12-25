@@ -71,6 +71,12 @@
 .results-actions { display: flex; flex-wrap: wrap; gap: .5rem; justify-content: center; }
 .results-actions button:first-child { background: #e88b43; border-color: #f8c27b; color: #1a1209; font-weight: 700; }
 .results-actions button { min-height: 3rem; padding: .5rem 1.25rem; font-size: 1rem; text-align: center; }
+.results-fight { display: grid; gap: .5rem; justify-items: center; }
+.results-fight dl { display: flex; gap: 1.6rem; margin: 0; }
+.results-fight dt { font-size: .7rem; font-weight: 600; letter-spacing: .12em; text-transform: uppercase; color: #c9d4c2; }
+.results-fight dd { margin: 0; font-family: 'Barlow Condensed', Impact, sans-serif; font-size: 1.9rem; line-height: 1; font-weight: 800; font-variant-numeric: tabular-nums; }
+.results-fight ul { display: flex; flex-wrap: wrap; justify-content: center; gap: .35rem; margin: 0; padding: 0 1rem; list-style: none; }
+.results-fight li { padding: .15rem .6rem; font-size: .85rem; font-weight: 700; color: #1a1209; background: #ffc45e; border-radius: 3px; }
 .results-reward { display: grid; gap: .25rem; padding: 0 1rem; font-size: .9rem; font-weight: 600; color: #bcc7b8; }
 .results-challenge { font-size: 1rem; font-weight: 600; color: #bcc7b8; }
 .results-share { display: grid; gap: .35rem; justify-items: center; }
@@ -169,6 +175,12 @@ main:has(.drive) { height: 100vh; height: 100dvh; padding-block: 0; overflow: hi
 .sound-switch span { display: inline; margin-left: .2rem; font-size: .8rem; color: #a9b99f; }
 .sound-switch[aria-checked="true"] span { color: #9be8b0; }
 .pause-bars { width: .85rem; height: .95rem; margin: auto; border-inline: .28rem solid currentColor; }
+/* Where a hit came from, on a ring around the car; and what the driver just did. */
+.hurt-ring { position: absolute; left: 50%; top: 54%; width: min(66vmin, 34rem); height: min(66vmin, 34rem); transform: translate(-50%, -50%); fill: #ff4a32; stroke: #fff1dc; stroke-width: 1.1; stroke-linejoin: round; filter: drop-shadow(0 0 3px rgba(0, 0, 0, .7)); }
+.callout { position: absolute; left: 0; right: 0; top: 25%; margin: 0; text-align: center; font-family: 'Barlow Condensed', Impact, sans-serif; font-size: clamp(1.7rem, 7vmin, 3.2rem); line-height: 1; font-weight: 800; text-transform: uppercase; }
+.callout span { display: inline-block; animation: callout-in .22s ease-out; }
+.callout-medal { color: #ffc45e; }
+@keyframes callout-in { from { opacity: 0; transform: scale(1.5); } }
 .banner { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); }
 .training { max-width: 22rem; padding: .4rem .7rem; background: rgba(12, 18, 15, .72); }
 .training-title { margin: 0 0 .2rem; font-size: .7rem; font-weight: 600; letter-spacing: .12em; text-transform: uppercase; color: #c9d4c2; }
@@ -226,6 +238,8 @@ main:has(.drive) { height: 100vh; height: 100dvh; padding-block: 0; overflow: hi
   .play-bar .play { min-height: 2.75rem; padding-block: .3rem; }
   .results { gap: .35rem; padding-block: .5rem; }
   .results .results-title { font-size: 2.6rem; }
+  .results-fight { grid-auto-flow: column; align-items: center; gap: 1rem; }
+  .results-fight dd { font-size: 1.4rem; }
   .results-share .share-hint { display: none; }
 }
 @media (max-width: 600px) and (orientation: portrait) {
@@ -255,4 +269,4 @@ main:has(.drive) { height: 100vh; height: 100dvh; padding-block: 0; overflow: hi
   .weapons .action { width: 4.6rem; height: 3.6rem; min-height: 0; padding: .3rem; border-width: 2px; border-radius: 4px; font-size: .78rem; }
   .action kbd { display: block; margin-top: .15rem; font: 600 .72rem Barlow, sans-serif; letter-spacing: 0; text-transform: none; color: #c9d4c2; }
 }
-@media (prefers-reduced-motion: reduce) { .hud-critical .hud-health, .lock-on, .ram-warning, .results { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .hud-critical .hud-health, .lock-on, .ram-warning, .results, .callout span { animation: none; } }

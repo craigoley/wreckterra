@@ -69,7 +69,7 @@
       proof: "unit test: WRECK-T12: a city match starts on road spawns and keeps the combat rules"
     - claim: "invariant:match-decided — a fighting city match is still decided inside the time limit"
       kind: guard
-      proof: "unit test: WRECK-T12: a fighting city match is decided inside the limit (seed 1)"
+      proof: "unit test: WRECK-T12: a fighting city match is decided inside the limit"
     - claim: "invariant:bots-on-streets — bots, the Minelayer included, still keep to the streets at least ninety percent of the time"
       kind: guard
       proof: "unit test: WRECK-T13: bots keep to the streets at least ninety percent of the time"

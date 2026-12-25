@@ -19,6 +19,11 @@ export interface BotRules {
   botGunAlignment: number;
   /** Chance per think that a bot with a lock fires a missile. */
   botMissileChance: number;
+  /**
+   * How many bots may shoot at the player at once. The rest circle and wait their turn, so a beginner is
+   * never under fire from every side. Absent means all of them.
+   */
+  botAttackers?: number;
 }
 
 export interface DifficultyInfo {
@@ -28,7 +33,7 @@ export interface DifficultyInfo {
 }
 
 export const DIFFICULTIES: readonly DifficultyInfo[] = [
-  { id: "easy", label: "Easy", description: "Bots hit softer, aim worse and wait longer before they fire." },
+  { id: "easy", label: "Easy", description: "Bots hit softer, aim worse and take turns to shoot at you." },
   { id: "normal", label: "Normal", description: "The standard fight." },
   { id: "hard", label: "Hard", description: "Bots hit harder, aim truer and open fire sooner." },
 ];
@@ -46,7 +51,7 @@ export const DEFAULT_MATCH_DIFFICULTY: Difficulty = "normal";
 
 const RULES: Record<Difficulty, BotRules> = {
   normal: { botDamageScale: 0.45, botSpread: 0.045, botGraceTicks: 240, botGunAlignment: 0.14, botMissileChance: 0.05 },
-  easy: { botDamageScale: 0.28, botSpread: 0.075, botGraceTicks: 420, botGunAlignment: 0.09, botMissileChance: 0.02 },
+  easy: { botDamageScale: 0.22, botSpread: 0.1, botGraceTicks: 420, botGunAlignment: 0.09, botMissileChance: 0.02, botAttackers: 1 },
   hard: { botDamageScale: 0.62, botSpread: 0.032, botGraceTicks: 150, botGunAlignment: 0.18, botMissileChance: 0.08 },
 };
 
