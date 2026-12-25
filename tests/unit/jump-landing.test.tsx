@@ -81,7 +81,7 @@ function landOnAFrame(who: "player" | "bot", calm: boolean, before: number, afte
   const bus = { current: { events: [] as SimEvent[] } };
   render(<CombatEffects live={live} bus={bus} />);
   const dust = (made.particles.slice(-2) as ReturnType<typeof createParticles>[])[0]!;
-  const drawn = () => (dust.mesh.visible ? (dust.mesh.geometry as { instanceCount: number }).instanceCount : 0);
+  const drawn = () => (dust.mesh.visible ? (dust.mesh.geometry as unknown as { instanceCount: number }).instanceCount : 0);
   const car = live.current.vehicles[who === "player" ? 0 : 1]!;
   expect(car.playerId === PLAYER_ID).toBe(who === "player");
   const frame = (n: number) => { live.current.tick += n; stage.frame({}, 1 / 60); };
