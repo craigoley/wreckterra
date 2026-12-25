@@ -1,0 +1,85 @@
+- id: WRECK-T63
+  title: Make a car that comes down from a ramp jump land with a thud, a burst of dust under its wheels and, for the player's car, a short camera jolt, so a jump ends with a landing and not a silent touchdown
+  repo: wreckterra
+  depends_on: []
+  priority: 1
+  type: implement
+  verify: auto
+  principles:
+    tdd: strict
+  budget_usd: 14
+  risk: high
+  band_meaning: span
+  origin: architect
+  files:
+    - src/game/landing.ts
+    - src/game/sound.ts
+    - src/game/CombatEffects.tsx
+    - tests/unit/jump-landing.test.tsx
+  status: queued
+  attempts: 0
+  rationale: |
+    Research: the roadmap (https://github.com/craigoley/wreckterra/blob/HEAD/plan/roadmap.md) lists Decided goal 2, "Every match feels good on a phone", with `plan/feel-checklist.md` as the bar, and says "A line that a real device misses is the next task." Line 2 of that checklist reads "ramps and collisions feel physical, not floaty". Line 3 reads "Every hit shows feedback (flash, sparks, sound cue or shake)". The roadmap's "How far to go" adds that "a more enjoyable round is reason enough for a task". This task is for Decided goal 2.
+    What the player notices: since WRECK-T62, a car that hits a ramp at speed plays the launch sound, flies in an arc and then touches the street again with no sound, no dust and no jolt. The jump ends with nothing, and the car seems to float down. After this task the landing is felt. The player's car comes down with a low thud, a ring of grey dust kicks up from under its wheels, and the camera gives a short jolt like a bump does. A bot that lands a jump nearby kicks up the same dust, so a player sees a chasing bot hit the street. A player who turned the sound off still sees the dust and the jolt. A player who asked the device for less motion gets the thud and the dust but no jolt, as T44's bumps already do.
+    Settled by lookup: is this already filed or decided? -> no. In plan/, "landing" appears only in WRECK-T62's note: "Left out on purpose: ... a landing thud. Any of these can be a later task." No shard or open pull request adds a landing (#218 is bots and buildings in src/sim).
+    Settled by lookup: which goal comes first? -> goal 2. Goal 1 is reached (WRECK-T26, T28 to T37 merged). Goal 2's feel-checklist line 2 got collisions in WRECK-T44 and ramps in WRECK-T62, but the landing that ends every jump has no feedback. Goals 3, 5, 6, 8 and 9 are reached (T5, T20, T22, T30, T38, T39, T43, T51, T55, T56, T58, T60 merged), goal 7's pieces T57, T59 and T61 are merged, and goal 4 comes last.
+    Settled by lookup: does the game already signal a landing? -> no. src/sim/combat.ts counts `car.airborne` down to 0 and emits `launch` on take-off (lines 590 to 601), but emits nothing on touchdown. src/game/sound.ts has a `launch` voice and no landing voice. src/game/CombatEffects.tsx only uses `airborne` to stop skid marks (line 229). shakeFromEvents shakes for hits, bumps and wrecks only.
+    Settled by lookup: must the simulation change? -> no, and it must not. tests/unit/world-drive.test.tsx pins the level matches' snapshots and events by hash ("WRECK-T26: a match without free drive replays exactly as before"). A new sim event would re-pin it again. A landing is the visible moment when a car's `airborne` goes from above 0 to 0, which every frame's snapshot already carries. So this task reads it from the snapshots and leaves src/sim untouched, and that hash stays as it is.
+    Settled by lookup: where can the sound see the player's car every frame without touching src/App.tsx? -> `createMatchSound().engine(car)` in src/game/sound.ts is called on every frame with the player's car, by src/App.tsx (line 248) and src/game/WorldDrive.tsx (line 327). World Drive has no ramps (WRECK-T62), so it never lands a jump and sounds the same.
+    Settled by lookup: does it clash with other work? -> no. WRECK-T64 (filed in the same run) edits src/game/Hud.tsx and src/App.tsx, which this task does not touch. Open PR #218 edits src/sim only.
+    Settled by lookup: can a phone afford it? -> a landing spawns at most 12 smoke particles into the existing smoke layer (300 slots, one draw call). No new mesh, material or draw call.
+    Sizing (Rule 19): risk high, band_meaning span. The test for a landing (landing.ts), the thud (sound.ts) and the dust and jolt (CombatEffects.tsx) must share one rule, or the sound and the picture disagree about when a car landed.
+  design: |
+    INVARIANT replay-unchanged: the simulation is untouched, so the level matches, Training and World Drive replay exactly as before (WRECK-T26's pinned hashes).
+    INVARIANT jump-physics: a car driven up a city ramp at speed still leaves the ground and lands further down the street (WRECK-T62).
+    INVARIANT bump-shake: a bump still shakes the camera only when the player's car is in it (WRECK-T44).
+    INVARIANT sound-is-passive: sound still never changes the match (WRECK-T23).
+    1. New src/game/landing.ts:
+       - `export function hasLanded(wasAirborne: number | undefined, car: Pick<CombatVehicleState, "alive" | "airborne">): boolean`: true only when `wasAirborne > 0`, the car is alive and `car.airborne === 0`. Undefined (a car not seen before) is never a landing.
+       - `export const LANDING_SHAKE = 0.3` and `export function landingShake(car: Pick<CombatVehicleState, "playerId">, playerId: string, calm: boolean): number`: LANDING_SHAKE for the player's car when not calm, else 0.
+       - `export const LANDING_PUFFS = 10` and `export function landingDust(car: Pick<CombatVehicleState, "x" | "z" | "heading">): { x: number; z: number; vx: number; vz: number }[]`: LANDING_PUFFS puffs spread evenly round the car at about 1.3 m from its centre, each moving outward at 3 to 4 m/s. Pure and with no random draw, so a test can check it.
+    2. src/game/sound.ts:
+       - A new voice `landed`: a low thump and a short burst of noise (for example `[["sine", 120, 42, 0.18], ["noise", 0, 0, 0.09]]`), quieter than `wrecked`.
+       - `engine(car)` takes `airborne` too in its Pick (optional, so a car with no airtime is on the ground). The sound keeps the last `airborne` it saw for the player's car. When `hasLanded(` says the car has just landed, it plays the `landed` voice once through the same path `playCues` uses, at volume 0.9. The check runs before the engine's own failure early return, so a broken engine note never silences the landing, and `muted` still silences it. A null or wrecked car, `clear()` and a mute reset the remembered airtime to 0, so a restart never thuds.
+    3. src/game/CombatEffects.tsx:
+       - `Trail` keeps the car's `airborne` from the last drawn tick. In `carEffects`, after the guard for a tick drawn twice, when `hasLanded(was?.airborne, car)` it spawns one smoke particle per `landingDust(` puff (grey, alpha about 0.5, low, growing, life 0.6 to 0.9 s) and sets `fx.shake = Math.max(fx.shake, landingShake(car, PLAYER_ID, fx.calm))`.
+       - The dust is shown with less motion too (it is not a flash), so a player with motion and sound both off still sees every landing.
+    4. tests/unit/jump-landing.test.tsx, with these exact titles (the acceptance proofs name them):
+       - "WRECK-T63: a car is landed only on the frame its airtime runs out": hasLanded(5, airborne 0, alive) is true; airborne still above 0, already on the ground before (0 then 0), not seen before (undefined) and a wrecked car are all false.
+       - "WRECK-T63: a real jump in a city match ends in exactly one landing": on a hand-built straight street with a ramp ahead of the player (as tests/unit/city-ramps.test.tsx builds), full throttle through the ramp, with hasLanded checked on each tick's snapshot against the tick before, finds exactly one landing for the player, after its `launch` event.
+       - "WRECK-T63: the player's landing plays one thud and the sound switch silences it": with the fake audio context the sound tests use, engine() fed the player's car at airborne 20, then 1, then 0 starts the `landed` voice once. With the sound muted it starts nothing. After clear(), a car first seen on the ground does not thud.
+       - "WRECK-T63: a landing raises dust round the car and jolts the camera only for the player and only without less motion": landingDust gives LANDING_PUFFS puffs round the car moving outward. landingShake is LANDING_SHAKE for the player's car, 0 for a bot and 0 when calm.
+  acceptance:
+    - claim: "invariant:replay-unchanged — the simulation is untouched, so level matches, Training and World Drive replay exactly as before"
+      kind: guard
+      proof: "unit test: WRECK-T26: a match without free drive replays exactly as before"
+    - claim: "invariant:jump-physics — a car driven up a city ramp at speed still leaves the ground and lands further down the street"
+      kind: guard
+      proof: "unit test: WRECK-T62: a car driven up a city ramp at speed leaves the ground and lands further down the street"
+    - claim: "invariant:bump-shake — a bump still shakes the camera only when the player's car is in it"
+      kind: guard
+      proof: "unit test: WRECK-T44: a bump shakes the camera only when the player's car is in it"
+    - claim: "invariant:sound-is-passive — sound still never changes the match"
+      kind: guard
+      proof: "unit test: WRECK-T23: sound never changes the match"
+    - claim: "A car counts as landed only on the frame its airtime runs out"
+      proof: "unit test: WRECK-T63: a car is landed only on the frame its airtime runs out"
+    - claim: "A real jump in a city match ends in exactly one landing"
+      proof: "unit test: WRECK-T63: a real jump in a city match ends in exactly one landing"
+    - claim: "The player's landing plays one thud, and the sound switch silences it"
+      proof: "unit test: WRECK-T63: the player's landing plays one thud and the sound switch silences it"
+    - claim: "A landing raises dust round the car and jolts the camera only for the player and only without less motion"
+      proof: "unit test: WRECK-T63: a landing raises dust round the car and jolts the camera only for the player and only without less motion"
+    - claim: "The match sound checks for a landing (the runtime call site)"
+      proof: "grep: hasLanded( in src/game/sound.ts"
+    - claim: "The combat effects raise landing dust (the runtime call site)"
+      proof: "grep: landingDust( in src/game/CombatEffects.tsx"
+  falsifier: |
+    Each of these should fail a test:
+    - Call a car landed on every frame it is on the ground: the only-on-the-frame test and the exactly-one-landing test fail.
+    - Emit a new sim event for the landing instead: the WRECK-T26 pinned hashes change.
+    - Forget the remembered airtime on mute or clear: the no-thud-after-clear check fails.
+    - Shake the camera for a bot's landing or with less motion: the dust-and-jolt test fails.
+    - Never call hasLanded( from the sound or landingDust( from the effects: the grep proofs fail.
+  note: |
+    Filed by the architect (PLAN expand) for roadmap Decided goal 2, feel-checklist line 2, as the landing half that WRECK-T62 left out on purpose. It reads landings from the snapshots and does not touch src/sim, so no trace hash moves. Left out on purpose: a squash of the car's springs on touchdown (src/game/CityScene.tsx) and a landing thud for bots far away. Either can be a later task if a play report asks for it.
