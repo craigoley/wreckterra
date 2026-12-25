@@ -5,7 +5,6 @@ import { InstancedMesh, Matrix4, Mesh, MeshBasicMaterial, MeshLambertMaterial, M
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createCarGeometry, createCarModel, createWheelGeometry, WHEEL_SPOTS } from "../../src/game/carModel";
 import { cameraReach, chaseShot } from "../../src/game/ChaseCamera";
-import { cameraReach, chaseShot } from "../../src/game/ChaseCamera";
 import { buildCityGeometry, faceBar, fleetPaint, openUp } from "../../src/game/CityScene";
 import { CombatEffects } from "../../src/game/CombatEffects";
 import { createParticles, upClose } from "../../src/game/particles";
