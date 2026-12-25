@@ -1,0 +1,90 @@
+- id: WRECK-T59
+  title: When the player's car is wrecked, say which car did it and with what, and how much health that car had left, on the results and on the World Drive "Wrecked" panel
+  repo: wreckterra
+  depends_on: []
+  priority: 1
+  type: implement
+  verify: auto
+  principles:
+    tdd: strict
+  budget_usd: 20
+  risk: high
+  band_meaning: span
+  origin: architect
+  files:
+    - src/game/fight.ts
+    - src/App.tsx
+    - src/game/WorldDrive.tsx
+    - tests/unit/wrecked-by.test.tsx
+  status: queued
+  attempts: 0
+  rationale: |
+    Research: the roadmap (https://github.com/craigoley/wreckterra/blob/HEAD/plan/roadmap.md) lists Decided goal 7, "Every hit tells you something": "A player always knows who hit them, from where, and what they just did, and a wreck feels bigger than a scratch." This task is for Decided goal 7.
+    What the player notices: today, when a bot wrecks the player's car, the results title says "Wrecked" and nothing says who did it or how. A World Drive shows only "Wrecked" over a "Drive on" button. The red mark on the ring fades with the car, so a player who was hit from behind in a busy fight does not know whether the Rammer, a missile or a mine got them, or what to watch for next time. After this task, the results of a match lost to a wreck keep the "Wrecked" title and add one line under it, for example "Rivet's missile wrecked you. Rivet had 35% left.", "The Rammer rammed you. The Rammer had 80% left.", "You drove onto Voltage's mine." or "Your own mine wrecked you." The World Drive "Wrecked" panel shows the same line above "Drive on". A player learns who to fear and how close they came, and the closing number gives them a reason to go again. It is text, so a player who asked for less motion or no sound gets all of it.
+    Settled by lookup: is this already filed or decided? -> not filed. No shard in plan/tasks.d names the car that wrecked the player. Searching src, tests and plan for "wrecked by", "wreckedBy" and "killer" finds only a test comment. src/App.tsx shows only the title "Wrecked" and gives a reason line only for a loss on the clock (WRECK-T52). src/game/WorldDrive.tsx shows `<p role="status">Wrecked</p>` and "Drive on". src/game/fight.ts keeps `hurts` only to point the ring at an attacker for 66 ticks (hurtMarks), and never records who wrecked the player.
+    Settled by lookup: which goal comes first? -> goal 7. Goal 1 (World Drive) is reached: WRECK-T26 and T28 to T37 are merged. Goal 2's device report is filed and merged (WRECK-T52, T53; WRECK-T54 closed by PR #184), and no report names another missed line of plan/feel-checklist.md. Goal 3 is merged (WRECK-T5, T20, T22, T30, T38). Goal 4 comes last. Goal 5 is live (WRECK-T39). Goal 6's last bot kind is WRECK-T51, open PR #201. Goal 7's warning before a missile lands is WRECK-T57, open PR #205. It warns before a hit, and this task names the car after the wreck. WRECK-T57's note leaves a lock-on warning for later, and that warning would edit the same Hud.tsx and sound.ts as PR #205, so it is not filed here. Goals 8 and 9 come after goal 7.
+    Settled by lookup: does the game already know who wrecked the car and with what? -> yes. Every damage in src/sim/combat.ts `damage()` has a source car and a weapon. It emits `hit` (playerId, targetId, weapon of "gun", "missile", "special", "mine" or "ram") and then, in the same tick, `wrecked` with `byId` (src/sim/contracts.ts). Ram damage comes only from the Rammer (combat.ts `rams` branch). A mine's damage is credited to its owner, which can be the player's own mine. So nothing in src/sim changes, and seeded matches replay exactly as before.
+    Settled by lookup: does the World Drive already fold the fight log before it shows "Wrecked"? -> yes. In onFrame, `hudFeed.current.fight = followFight(...)` runs before the loop that calls `setWrecked(true)` for the player's `wrecked` event, so the log already holds the attacker when the panel appears.
+    Settled by lookup: does it keep WRECK-T52's and WRECK-T28's tests true? -> yes, if the title stays its own text. "WRECK-T52: a match lost by being wrecked still says Wrecked and gives no clock reason" matches the exact text "Wrecked" and rejects /healthiest/. "WRECK-T28: a wrecked car drives on in the same square and the drive still earns nothing" finds "Wrecked" exactly. This task leaves both titles as they are and adds a separate paragraph. The new line never mentions health as "healthiest". The WRECK-T52 tests feed no events, so they show no new line.
+    Settled by lookup: does it clash with open or queued work? -> no file is shared. PR #205 (WRECK-T57) edits src/game/incoming.ts, Hud.tsx, sound.ts and src/styles.css. PR #201 (WRECK-T51) edits src/sim, CityScene.tsx, Hud.tsx, README.md and four other test files. This task reuses the existing `results-reason` paragraph style, so src/styles.css does not change. Once WRECK-T51 merges, a role this task does not know (the Minelayer) is named by its car, and that task may give it its own name later.
+    Settled by lookup: is a name copied from an existing game? -> no. The car names are this repository's own (Switchback, Rivet, Voltage, the Rammer in src/game/fight.ts CAR_NAMES and the role).
+    Docs: README.md does not describe the results screen or the wreck panel (no "results" or "wrecked" in it), so it needs no change.
+    Sizing (Rule 19): risk high, band_meaning span. The log that remembers the wreck and the words for it (fight.ts) and the two screens that show them (App.tsx, WorldDrive.tsx) must land together. A remembered attacker that no screen shows changes nothing a player sees. A screen line with no log has nothing to say. Showing it in only one of the two places leaves a World Drive wreck as silent as today.
+  design: |
+    INVARIANT special-wrecks: a wreck by the player is still named by what made it special (its medal).
+    INVARIANT hurt-marks: the ring still points at whoever hit the car and follows them until the mark fades (PR #193).
+    INVARIANT results-numbers: the results still show wrecks, accuracy, damage and each medal once (PR #193).
+    INVARIANT wrecked-title: a match lost to a wreck still has the title "Wrecked" and no clock reason (WRECK-T52).
+    INVARIANT drive-on: a wrecked World Drive car still drives on in the same square and the drive still earns nothing (WRECK-T28).
+    1. src/game/fight.ts:
+       - FightLog gains `wreckedBy: { id: string; weapon: WeaponKind } | null`, and NO_FIGHT has `wreckedBy: null`. It also keeps `lastHurtBy: Readonly<Record<string, WeaponKind>>`, or an equal record, so it knows the weapon of the last hit on the player from each source, including the player's own mine.
+       - followFight: on a `hit` whose targetId is the player, record that source's weapon. Self hits are recorded here too, but `hurts` and the ring stay exactly as today: still only hits by others. On a `wrecked` event whose playerId is the player, set `wreckedBy` to `{ id: byId, weapon }` from the recorded hit, or leave it null when byId is null. A `spawned` event for the player still starts a fresh log, which clears it.
+       - New `export function wreckLine(log: FightLog, snapshot: CombatSnapshot, playerId: string): string | null`. It returns null when `wreckedBy` is null. It names the car with the Rammer role "The Rammer" and any other car by CAR_NAMES of its kind. The words are: gun "<Name>'s guns wrecked you.", missile "<Name>'s missile wrecked you.", special "<Name>'s shockwave wrecked you.", mine "You drove onto <Name>'s mine.", ram "<Name> rammed you.", and the player's own source "Your own mine wrecked you." (or "You wrecked your own car." for any other own weapon). When the attacker is another car still alive in the snapshot, it adds " <Name> had <whole percent>% left." A wrecked or missing attacker gets no second sentence. It reads only.
+    2. src/App.tsx: in the results dialog, when the match is lost, not on the clock and not in training, it renders `<p className="results-reason results-wrecked-by">{wreckLine(fight, snapshot, PLAYER_ID)}</p>` right under the title, only when the line is not null. The title, the clock reason, the medals, the next-goal button and every other results line are unchanged.
+    3. src/game/WorldDrive.tsx: when onFrame sees the player's `wrecked` event, it stores `wreckLine(` of the just-folded log and that frame's snapshot in state. The "Wrecked" panel shows it as a second paragraph between "Wrecked" and "Drive on". Drive on clears it with the wreck.
+    4. Nothing in src/sim, src/game/Hud.tsx, src/game/sound.ts or src/styles.css changes.
+    5. tests/unit/wrecked-by.test.tsx, with these exact titles (the acceptance proofs name them):
+       - "WRECK-T59: the fight log remembers which car wrecked the player and with what": followFight over hand-built events gives `wreckedBy` with the bot's id and "missile" when that bot first hit the car with its guns and then, in a later frame, with a missile that wrecked it. It gives "ram" for the Rammer. A player wreck caused by the player's own mine gives the player's id and "mine". A bot wrecked by the player leaves it null, and a later `spawned` for the player clears it.
+       - "WRECK-T59: the wreck line names the car, the weapon and the health that car had left": wreckLine gives "Rivet's missile wrecked you. Rivet had 35% left." for a live Rivet at 35/100, "The Rammer rammed you. The Rammer had 80% left." for the Rammer, "You drove onto Voltage's mine." with no second sentence when Voltage is wrecked, "Your own mine wrecked you." for the player's own mine, and null for a log with no wreck.
+       - "WRECK-T59: the results of a match lost to a wreck say who wrecked the car": a city match whose drained events end with a bot's missile `hit` and the player's `wrecked` shows the title "Wrecked" and the line naming that bot's missile. A match lost on the clock and a won match show no such line.
+       - "WRECK-T59: the World Drive wreck panel says who wrecked the car, and Drive on clears it": a World Drive encounter that wrecks the car shows "Wrecked", the wreck line and "Drive on", and after Drive on the line is gone.
+  acceptance:
+    - claim: "invariant:special-wrecks — a wreck by the player is still named by what made it special"
+      kind: guard
+      proof: "unit test: names a special wreck by what made it special"
+    - claim: "invariant:hurt-marks — the ring still points at whoever hit the car and follows them until the mark fades"
+      kind: guard
+      proof: "unit test: points at whoever hit the car, and follows them until the mark fades"
+    - claim: "invariant:results-numbers — the results still render the fight summary of wrecks, accuracy, damage and each medal once"
+      kind: guard
+      proof: "grep: <FightSummary fight= in src/App.tsx"
+    - claim: "invariant:wrecked-title — a match lost to a wreck still says Wrecked and gives no clock reason"
+      kind: guard
+      proof: "unit test: WRECK-T52: a match lost by being wrecked still says Wrecked and gives no clock reason"
+    - claim: "invariant:drive-on — a wrecked World Drive car still drives on in the same square and the drive still earns nothing"
+      kind: guard
+      proof: "unit test: WRECK-T28: a wrecked car drives on in the same square and the drive still earns nothing"
+    - claim: "The fight log remembers which car wrecked the player and with which weapon"
+      proof: "unit test: WRECK-T59: the fight log remembers which car wrecked the player and with what"
+    - claim: "The wreck line names the car, the weapon and the health that car had left"
+      proof: "unit test: WRECK-T59: the wreck line names the car, the weapon and the health that car had left"
+    - claim: "The results of a match lost to a wreck say who wrecked the car"
+      proof: "unit test: WRECK-T59: the results of a match lost to a wreck say who wrecked the car"
+    - claim: "The World Drive wreck panel says who wrecked the car, and Drive on clears it"
+      proof: "unit test: WRECK-T59: the World Drive wreck panel says who wrecked the car, and Drive on clears it"
+    - claim: "The wreck line is exported from the fight module"
+      proof: "grep: export function wreckLine( in src/game/fight.ts"
+    - claim: "The results screen calls the wreck line (the runtime call site)"
+      proof: "grep: wreckLine( in src/App.tsx"
+    - claim: "The World Drive calls the wreck line (the runtime call site)"
+      proof: "grep: wreckLine( in src/game/WorldDrive.tsx"
+  falsifier: |
+    Each of these should fail a test:
+    - Keep the weapon of a bot's first hit instead of its last: a bot that shot the car with its guns and then wrecked it with a missile is named for its guns, and the log test fails.
+    - Drop the player's own mine from the record: "Your own mine wrecked you." is missing and the line test fails.
+    - Count a self hit as a hurt: the ring now points at the player's own car and the hurt-marks guard fails.
+    - Put the line into the title: the exact "Wrecked" title is gone and the WRECK-T52 guard fails.
+    - Show the line on the results but not in World Drive: the World Drive panel test fails.
+    - Keep the line after Drive on: the Drive on test still finds it.
+  note: |
+    Filed by the architect (PLAN expand) for roadmap Decided goal 7. It changes nothing in src/sim, so seeded replays are unchanged. Left for a later goal-7 task, once PR #205 (WRECK-T57) has merged: a warning when a bot first locks on before it fires, which edits the same Hud.tsx and sound.ts. Physical-device receipts stay with WRECK-T6.
