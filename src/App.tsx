@@ -330,7 +330,7 @@ function CombatSurface({ city, place, vehicle, difficulty, training, challenge, 
     onSoundChange(!muted);
   };
   return <section className="drive" aria-label="Combat city">
-    {snapshot && <Hud snapshot={snapshot} fight={fight} onRestart={() => restartRef.current()} muted={muted} onToggleSound={toggleSound} onPause={page.paused || result ? undefined : pause} training={training ? trained : undefined} />}
+    {snapshot && <Hud snapshot={snapshot} fight={fight} onRestart={() => restartRef.current()} muted={muted} onToggleSound={toggleSound} onPause={page.paused || result ? undefined : pause} training={training ? trained : undefined} ramps={match?.layout.ramps} />}
     <div ref={stageRef} className="drive-stage">
       {match && <Battle city={city} match={match} bus={bus} vehicle={vehicle} page={page} onRendererFailed={rendererFailed} onRetry={retryRenderer} />}
       <div aria-hidden="true" style={{ position: "absolute", inset: 0, zIndex: 1, pointerEvents: "none", boxShadow: hurt ? "inset 0 0 70px 18px rgba(232,60,40,0.55)" : "inset 0 0 0 0 rgba(232,60,40,0)", transition: "box-shadow 120ms ease-out" }} />
