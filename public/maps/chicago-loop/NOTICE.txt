@@ -20,12 +20,19 @@ The game shows "OpenStreetMap contributors" on the page while the city is on scr
 The snapshot
 ------------
 source.osm.json is the 700 m square around the suggested centre of the Loop, Chicago, cut from the
-public OpenStreetMap extract https://download.bbbike.org/osm/bbbike/Chicago/Chicago.osm.pbf
-retrieved on 2026-12-21 (data timestamp 2026-12-19T00:00:00Z, file SHA-256
-b5db5bf93787d6027e6ab61b79cef80c7bed4e4c0d251bed045d9f939cbd916f).
-It holds 6563 elements, SHA-256 of the elements array
-c84024115e5014328cf6eeb501910b3ee5ae0b8b8f8d4f9291d15141c35a441d. city.json compiles to
-252 buildings, 218 roads and 16 spawns, with 0 rejected ways.
+public OpenStreetMap extract https://download.bbbike.org/osm/bbbike/Chicago/Chicago.osm.pbf retrieved on
+2026-12-25 (data timestamp 2026-12-19T00:00:00Z, file SHA-256
+b5db5bf93787d6027e6ab61b79cef80c7bed4e4c0d251bed045d9f939cbd916f). It holds the buildings with their
+pieces and the landmarks drawn as relations, the streets, parks and trees: 7071 elements, SHA-256 of the
+elements array 58be86a7a9bbfca0f772c167dd4f62b209883a2ee5efcac9e9adcc5e2748b957. city.json compiles to
+264 buildings, 218 roads and 16 spawns, with 0 rejected ways.
+
+Heights
+-------
+heights.json holds the heights of buildings that OpenStreetMap gives none. A height that the map states
+is never replaced. They were measured on 2026-12-25 by
+scripts/measure-heights.py from the US Geological Survey's laser survey of 2017, which is in the public domain:
+https://s3-us-west-2.amazonaws.com/usgs-lidar-public/USGS_LPC_IL_4County_Cook_2017_LAS_2019/ept.json
 
 To refresh it, run on a networked machine:
 

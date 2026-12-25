@@ -21,7 +21,7 @@ const EARTH_RADIUS_M = 6371008.8;
 const FOOT_M = 0.3048;
 
 export type Vec2 = [number, number];
-export type HeightSource = "height" | "levels" | "default";
+export type HeightSource = "height" | "survey" | "levels" | "default";
 export type SnapshotKind = "openstreetmap" | "synthetic-stand-in";
 
 export interface SnapshotReceipt {
@@ -99,6 +99,8 @@ export interface CompileOptions {
   /** `throw` (default) rejects the whole snapshot on bad geometry; `skip` drops the way and records it. */
   invalid?: "throw" | "skip";
   maxSpawns?: number;
+  /** Measured heights in metres by OpenStreetMap id, for buildings whose own height the map does not state (heights.json). */
+  heights?: Readonly<Record<string, number>>;
 }
 
 export class CityCompileError extends Error {
@@ -381,7 +383,7 @@ export function attachParts(buildings: Building[], parts: readonly MappedPart[])
     // Beside a body that stays, only what rises out of it can be seen.
     const seen = whole ? pieces : pieces.filter((p) => p.to > b.height + 0.5);
     // A building the map gives no height takes that of its tallest piece.
-    if (whole && b.heightSource === "default") { b.height = Math.max(...pieces.map((p) => p.to)); b.heightSource = "height"; }
+    if (whole && (b.heightSource === "default" || b.heightSource === "survey")) { b.height = Math.max(...pieces.map((p) => p.to)); b.heightSource = "height"; }
     if (seen.length === 0) continue;
     b.look = { ...b.look, parts: seen.map(({ id: _id, host: _host, ...piece }) => piece), ...(whole ? { whole: true as const } : {}) };
     if (whole && standing / cells < OPEN_COVER) openUp(b, grounded, buildings);
@@ -459,7 +461,9 @@ export function compileCity(snapshot: OsmSnapshot, options: CompileOptions = {})
       if (typeof ring === "string") { if (ring !== "not a closed ring") bad(options, rejected, way.id, ring); continue; }
       if (isSelfIntersecting(ring)) { bad(options, rejected, way.id, "self-intersecting footprint"); continue; }
       if (Math.abs(signedArea(ring)) < 1) { bad(options, rejected, way.id, "degenerate footprint"); continue; }
-      const { height, source } = buildingHeight(tags);
+      const stated = buildingHeight(tags);
+      const measured = stated.source === "height" ? undefined : options.heights?.[way.id];
+      const { height, source } = measured === undefined ? stated : { height: measured, source: "survey" as const };
       const look = readLook(tags);
       buildings.push({ id: way.id, footprint: signedArea(ring) > 0 ? ring : [...ring].reverse(), height, heightSource: source, ...(look ? { look } : {}) });
     } else if (tags.leisure === "park" || tags.leisure === "garden" || tags.landuse === "grass") {
