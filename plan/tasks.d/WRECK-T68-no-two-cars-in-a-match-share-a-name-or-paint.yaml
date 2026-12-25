@@ -1,0 +1,80 @@
+- id: WRECK-T68
+  title: Give every bot in a match a name and paint no other car shares, calling a second gunner of the same car "Dark Rivet" in a darker paint and a bot that drives the player's own car "Rival Switchback", so "Rivet's guns −18" always points at one car
+  repo: wreckterra
+  depends_on: []
+  priority: 1
+  type: implement
+  verify: auto
+  principles:
+    tdd: strict
+  budget_usd: 14
+  risk: high
+  band_meaning: span
+  origin: architect
+  files:
+    - src/game/fight.ts
+    - src/game/incoming.ts
+    - src/game/CityScene.tsx
+    - tests/unit/car-names.test.tsx
+  status: queued
+  attempts: 0
+  rationale: |
+    Research: the roadmap (https://github.com/craigoley/wreckterra/blob/HEAD/plan/roadmap.md) lists Decided goal 7, "Every hit tells you something": "A player always knows who hit them, from where, and what they just did". This task is for Decided goal 7, the "who hit them" part, which WRECK-T59, T61, T65, T66 and T67 put into words that today can name two cars at once.
+    What the player notices: a city match has two gunners, and each draws its car from the same three kinds with no check (src/sim/combat.ts reset(): `VEHICLE_KINDS[Math.floor(rng() * VEHICLE_KINDS.length)]`). So in about one match in three both gunners are, say, Rivets: the same name and the same paint, because fleetPaint in src/game/CityScene.tsx paints a bot by its kind only. Then "Rivet's guns −18" (WRECK-T67), "Rivet has a lock on you" (WRECK-T61), the Target panel's "Rivet" (WRECK-T65) and "Rivet wrecked" fit either car, and the player cannot tell which one to turn on or which one is nearly dead. In about five matches in nine a gunner also drives the player's own kind. It is painted rival purple, but it is still called by the player's own car name, so a player in a Switchback reads "Switchback's guns −18" as if their own car fired. After this task every bot has a name of its own in that match, and the look matches the name. A gunner that drives the player's kind is "Rival Switchback" (it already wears rival purple). When two gunners would still share a name, the one with the lower id keeps it and the other becomes "Dark Rivet" (or "Dark Rival Switchback") and wears a clearly darker paint of the same colour, so the player can see which car the words mean. The Rammer and the Minelayer keep their names and looks. The same names appear in the hit-by line, the lock warning, the Target panel, the wreck line and the wreck callout, in city matches, Training and World Drive.
+    Settled by lookup: is this already filed or decided? -> not filed, and named as left for later. WRECK-T66's note: "Left out on purpose: telling apart two gunners that drew the same body (same name and the same paint in fleetPaint, src/game/CityScene.tsx). That needs a look change, such as a second paint per kind or a driver name per bot, and can be a later goal-7 task once #223 has merged". WRECK-T67's note says the same. PR #223 (WRECK-T65) and #227 (WRECK-T67) are merged. No other shard in plan/tasks.d gives a bot a second paint or a name of its own.
+    Settled by lookup: do names and paint really repeat today? -> yes. src/game/fight.ts `carName(` returns "The Rammer", "The Minelayer" or `CAR_NAMES[car.kind]` and never reads the id. The wreck callout in followFight uses `CAR_NAMES[wrecked.kind]`. src/game/incoming.ts lockedOnPlayer names a locker with `carName(car)`. fleetPaint gives a bot RIVAL_PAINT only when its kind is the player's, otherwise `colors[entry.kind]`, so two Rivet gunners get one colour. The radar draws every gunner as the same red circle.
+    Settled by lookup: which goal comes first? -> goal 7. Goal 1 is reached (WRECK-T26, T28 to T37 merged). Goal 2: each plan/feel-checklist.md line has its merged work (T44 bumps, T62 to T64 ramps, T57 and T61 locks), and no open issue or play report names a missed line (github.com/craigoley/wreckterra/issues has 0 open, 2026-12-25). Goals 3, 5, 6, 8 and 9 are reached (T5, T20, T22, T38, T39, T43, T51, T55, T56, T58, T60 merged). Goal 7 has T57, T59, T61, T65, T66 and T67 merged, and this naming clash is what is left of "who hit them". Goal 4 comes last, and the roadmap has no Proposed goal.
+    Settled by lookup: does it change rules, replays or saved data? -> no. Which car a bot drives stays the rng's draw; only words and paint in src/game change. src/sim and src/progress are untouched, so seeded replays and trace hashes do not move.
+    Settled by lookup: does it clash with open work? -> no. craigoley/wreckterra has no open pull request (github.com/craigoley/wreckterra/pulls, 2026-12-25).
+    Settled by lookup: is it original? -> yes. "Rival" and "Dark" are plain English words added to this repository's own car names.
+    Docs: README.md names "armed bots, a gunless rammer and a minelayer" and no car names or paints, so it needs no change.
+    Sizing (Rule 19): risk high, band_meaning span. The rule that picks the names (fight.ts, used by incoming.ts) and the paint that shows which car a name means (CityScene.tsx) must land together. A "Dark Rivet" with no darker car on the street points at nothing, and a darker car with no name of its own tells the player nothing.
+  design: |
+    INVARIANT wreck-line: the wreck line still names the car, the weapon and the health that car had left (WRECK-T59).
+    INVARIANT rival-paint: no rival wears the player's paint, whatever car the player picks.
+    INVARIANT role-names: carName of a lone car still calls the Minelayer "The Minelayer", the Rammer "The Rammer" and a gunner by its kind (WRECK-T66).
+    INVARIANT minelayer-marker: the city match still shows the Minelayer's own look and radar marker (WRECK-T51).
+    1. src/game/fight.ts:
+       - New exported `fleetLooks(fleet: readonly { id: string; kind: VehicleKind; bot?: boolean; role?: "rammer" | "minelayer" }[]): Record<string, { name: string; shade: "plain" | "rival" | "dark" | "dark-rival" }>`. The player's car is the entry with no `bot`. A bot with a role is "The Rammer" or "The Minelayer" with shade "plain" (its look is its own, as today). A gunner (a bot with no role) is CAR_NAMES of its kind, prefixed "Rival " with shade "rival" when its kind is the player's kind. Then, going through gunners in ascending id order, a gunner whose name an earlier gunner already has gets "Dark " in front and shade "dark" (or "dark-rival" when it was a rival). The result covers every entry, alive or wrecked, so a name never changes during a match.
+       - `carName(car, among?)` gains an optional second argument: the snapshot's vehicles. With it, the name is `fleetLooks(` of those vehicles (mapping `playerId` to `id`) for this car; without it, it returns exactly what it returns today. wreckLine, targetLine, hitByLine and the wreck callout in followFight pass `snapshot.vehicles`, so they all use the same name for a car. The callout keeps its short role words ("Rammer wrecked", "Minelayer wrecked") and uses the fleetLooks name for a gunner ("Dark Rivet wrecked").
+    2. src/game/incoming.ts: lockedOnPlayer names a locker with `carName(car, snapshot.vehicles)`.
+    3. src/game/CityScene.tsx: fleetPaint calls `fleetLooks(` on its fleet. Shade "plain" keeps `colors[kind]`, "rival" keeps RIVAL_PAINT, and "dark" and "dark-rival" take that colour with each RGB channel multiplied by 0.55, so the twin is clearly darker from across the street on a phone. The trim, mine rack, beacon, health bar and see-through rules are unchanged.
+    4. README.md: no change (see rationale).
+    5. tests/unit/car-names.test.tsx, with these exact titles (the acceptance proofs name them):
+       - "WRECK-T68: no two cars in a match share a name, and a bot driving the player's car is called Rival": fleetLooks with the player in a switchback and bots bot-1 rivet, bot-2 rivet, bot-3 rivet minelayer, bot-4 rivet rammer gives "Rivet", "Dark Rivet", "The Minelayer", "The Rammer"; with bot-1 and bot-2 both switchbacks it gives "Rival Switchback" and "Dark Rival Switchback"; with bot-1 rivet and bot-2 voltage it gives "Rivet" and "Voltage". For every player car (switchback, rivet, voltage) and seeds 1, 7 and 23 of a real city match, the bots' names are all different and none is the plain name of the player's car.
+       - "WRECK-T68: a second gunner of the same car wears a darker paint than the first": fleetPaint gives bot-2 of two rivet gunners a colour different from bot-1's and darker on every channel; two rival gunners get RIVAL_PAINT and a darker purple; for the same player cars and seeds, the two gunners never wear the same paint and no bot wears the player's paint.
+       - "WRECK-T68: every hit lock target and wreck message names the twin gunner Dark Rivet": in a hand-built snapshot with bot-1 and bot-2 both rivet gunners, a gun hit from bot-2 gives hitByLine "Dark Rivet's guns −12"; lockedOnPlayer with bot-2 locked on names "Dark Rivet"; targetLine with bot-2 as the target names "Dark Rivet"; a wreck of the player by bot-2's missile gives a wreck line naming "Dark Rivet"; the player wrecking bot-2 gives the callout "Dark Rivet wrecked"; and the same events from bot-1 still say "Rivet".
+  acceptance:
+    - claim: "invariant:wreck-line — the wreck line still names the car, the weapon and the health that car had left"
+      kind: guard
+      proof: "unit test: WRECK-T59: the wreck line names the car, the weapon and the health that car had left"
+    - claim: "invariant:rival-paint — no rival wears the player's paint, whatever car the player picks"
+      kind: guard
+      proof: "unit test: no rival wears the player's paint, whatever car the player picks"
+    - claim: "invariant:role-names — carName of a lone car still names the Minelayer, the Rammer and a gunner by its kind"
+      kind: guard
+      proof: "unit test: WRECK-T66: carName calls the Minelayer The Minelayer and a gunner of the same body by its kind"
+    - claim: "invariant:minelayer-marker — the city match still shows the Minelayer's own look and radar marker"
+      kind: guard
+      proof: "unit test: WRECK-T51: the minelayer has its own look and radar marker"
+    - claim: "No two cars in a match share a name, and a bot driving the player's car is called Rival"
+      proof: "unit test: WRECK-T68: no two cars in a match share a name, and a bot driving the player's car is called Rival"
+    - claim: "A second gunner of the same car wears a darker paint than the first"
+      proof: "unit test: WRECK-T68: a second gunner of the same car wears a darker paint than the first"
+    - claim: "The hit-by line, lock warning, target panel and wreck words name the twin by its own name"
+      proof: "unit test: WRECK-T68: every hit lock target and wreck message names the twin gunner Dark Rivet"
+    - claim: "The city scene paints cars from the same rule that names them (the runtime call site)"
+      proof: "grep: fleetLooks( in src/game/CityScene.tsx"
+    - claim: "The lock warning names a locker among the match's cars (the runtime call site)"
+      proof: "grep: carName(car, snapshot.vehicles) in src/game/incoming.ts"
+  falsifier: |
+    Each of these should fail a test:
+    - Leave gunner names by kind only: the two-Rivets check gets "Rivet" twice.
+    - Call a player-kind gunner by the player's car name: the "Rival Switchback" check and the seeded no-plain-player-name check fail.
+    - Rename the lower id instead of the higher one: the bot-1 "Rivet" checks fail.
+    - Name the twin but keep its paint: the darker-paint test fails.
+    - Pass the vehicles in hitByLine but not in lockedOnPlayer or the callout: the lock warning or callout check gets "Rivet".
+    - Rename the Rammer or the Minelayer: the WRECK-T66 guard fails.
+    - Never call fleetLooks( from fleetPaint: the grep proof fails.
+  note: |
+    Filed by the architect (PLAN expand) for roadmap Decided goal 7, as the follow-up that WRECK-T66's and WRECK-T67's notes name. It changes words and paint only and does not touch src/sim, so no trace hash moves. Left out on purpose: drawing the gunners differently on the radar (they stay red circles; the ring wedge already points at the attacker), and a sim rule that stops two gunners drawing the same car, which would change seeded replays. Physical-device receipts stay with WRECK-T6.
