@@ -28,7 +28,7 @@ function stillPlayerEnds(difficulty: Difficulty | undefined, seed: number, capTi
 describe("WRECK-T18: difficulty levels for the bots", () => {
   it("bots on Easy fire a missile a tenth as readily as on Normal", () => {
     // A bot now locks every rival it can see, so on Easy it takes the shot far less often.
-    expect(difficultyRules("easy").botMissileChance).toBeCloseTo(difficultyRules("normal").botMissileChance / 10);
+    expect(difficultyRules("easy").botMissileChance).toBe(difficultyRules("normal").botMissileChance / 10);
   });
 
   it("WRECK-T18: normal difficulty equals today's bot rules", () => {
@@ -68,7 +68,7 @@ describe("WRECK-T18: difficulty levels for the bots", () => {
     const [easy, normal, hard] = [mean("easy"), mean("normal"), mean("hard")];
     expect(easy).toBeGreaterThan(normal);
     expect(normal).toBeGreaterThan(hard);
-    // Sixty matches of up to 2,700 ticks each: far over vitest's 30s default on a loaded host.
+    // Thirty-six matches of up to 1,500 ticks each: can come near vitest's 30s default on a loaded host.
   }, 180_000);
 
   it("WRECK-T18: bots keep to the streets on every difficulty", () => {
