@@ -40,6 +40,46 @@ it("a street with no way round its building does not join its two ends", () => {
   expect(nav.joined(-40, 0, -20, 0)).toBe(true);
 });
 
+/** Streets along the given lines, among buildings given as boxes [x0, z0, x1, z1]. */
+function streets(lines: [number, number, number, number][], boxes: [number, number, number, number][]): CityData {
+  const base = cities[0]!.city;
+  const nodes = lines.flatMap(([ax, az, bx, bz], i) => [{ id: 2 * i, x: ax, z: az }, { id: 2 * i + 1, x: bx, z: bz }]);
+  const edges = lines.map(([ax, az, bx, bz], i) => ({ ...base.graph.edges[0]!, from: 2 * i, to: 2 * i + 1, length: Math.hypot(bx - ax, bz - az) }));
+  const buildings = boxes.map(([x0, z0, x1, z1], id) => ({ id, footprint: [[x0, z0], [x1, z0], [x1, z1], [x0, z1]] as [number, number][], height: 20, heightSource: "height" as const }));
+  return { ...base, buildings, graph: { nodes, edges } };
+}
+
+it("a bot takes an alley narrower than a car for a wall, although it can see through", () => {
+  const alley = streets([[-60, 0, 60, 0]], [[-10, 1, 10, 20], [-10, -20, 10, -1]]);
+  const geometry = createIndexedGeometry(alley);
+  expect(geometry.clear(-40, 0, 40, 0)).toBe(true);
+  expect(createStreetNav(alley, geometry).joined(-40, 0, 40, 0)).toBe(false);
+  const wide = streets([[-60, 0, 60, 0]], [[-10, 2, 10, 20], [-10, -20, 10, -2]]);
+  expect(createStreetNav(wide, createIndexedGeometry(wide)).joined(-40, 0, 40, 0)).toBe(true);
+});
+
+it("a bot in a yard heads for the street it can see, not for a nearer one behind a building", () => {
+  // The street at z = 0 is 20 m away behind a wall of houses, the one at x = 30 is 30 m away in plain sight.
+  const yard = streets([[-60, 0, 30, 0], [30, 0, 30, 60]], [[-40, 5, 20, 12]]);
+  const { edges, nodes } = yard.graph;
+  edges[1]!.from = 1;
+  const nav = createStreetNav({ ...yard, graph: { nodes, edges } }, createIndexedGeometry(yard));
+  const aim = nav.steer(0, 20, -50, 0, 0, 0)!;
+  expect(aim.x).toBeCloseTo(30, 0);
+  expect(aim.z).toBeGreaterThan(0);
+});
+
+it("a bot cut off from its goal drives to the nearest spot its own streets reach", () => {
+  const banks = streets([[-60, 0, -20, 0], [120, 40, 200, 40]], []);
+  const nav = createStreetNav(banks, createIndexedGeometry(banks));
+  expect(nav.joined(-50, 0, 150, 40)).toBe(false);
+  expect(nav.waypoint(-50, 0, 150, 40)).toEqual({ x: -20, z: 0 });
+  // With only a little open ground between the two, it crosses.
+  const near = streets([[-60, 0, 60, 0], [70, -40, 70, 40]], []);
+  const over = createStreetNav(near, createIndexedGeometry(near));
+  expect(over.steer(55, 0, 70, 35, 0, 0)!.x).toBeCloseTo(70, 0);
+});
+
 it("every bot in every city starts where a street leads to the player", () => {
   for (const { id, city } of cities) {
     const nav = createStreetNav(city, createIndexedGeometry(city));

@@ -1,0 +1,49 @@
+/**
+ * What a live place has besides streets and buildings: water, bridges, fountains and statues. Only the shapes and what
+ * they mean for a car; scenery-builder.ts works them out from the map.
+ */
+import type { Vec2 } from "./city-compiler.ts";
+
+export const BRIDGE_STRUCTURES = ["suspension", "cable-stayed", "arch", "truss"] as const;
+export type BridgeStructure = (typeof BRIDGE_STRUCTURES)[number];
+export const STATUE_KINDS = ["statue", "bust", "sculpture", "obelisk"] as const;
+export type StatueKind = (typeof STATUE_KINDS)[number];
+
+
+/**
+ * The steel or stone that stands above a bridge's deck, from one end of the water to the other. Where the map has the
+ * bridge's own two towers as buildings, `towers` says how far along they stand, in metres, and `top` how high.
+ */
+export interface Span { a: Vec2; b: Vec2; width: number; structure: BridgeStructure; colour?: string; towers?: [number, number]; top?: number }
+/** Water lies left of the line from a to b. `pool` marks the edge of a small basin, which has a lower wall. */
+export interface Bank { a: Vec2; b: Vec2; pool?: true }
+export interface Fountain { x: number; z: number; jet: number }
+export interface Statue { x: number; z: number; type: StatueKind; height: number; turn: number }
+
+export interface Scenery {
+  /** Open water as polygons, outer ring first and islands after it, without the strips where a way crosses. */
+  water: Vec2[][][];
+  /** Those strips: the bridge decks. */
+  decks: Vec2[][][];
+  /** The edges of the water, which get a low wall. The edge of the map is not one. */
+  banks: Bank[];
+  spans: Span[];
+  fountains: Fountain[];
+  statues: Statue[];
+  /** The small things were read too, not only what the map tiles hold. */
+  full?: true;
+}
+
+/** Half the side of a statue's base, which is what a car hits. */
+export function statueHalf(statue: Statue): number {
+  return Math.min(2.4, Math.max(0.7, statue.height * 0.16));
+}
+
+/** Everything of the scenery that stops a car and lets a shot pass, as polygons with their holes. */
+export function lowWalls(scenery: Scenery | undefined): Vec2[][][] {
+  if (!scenery) return [];
+  return [
+    ...scenery.water,
+    ...scenery.statues.map((s) => { const h = statueHalf(s); return [[[s.x - h, s.z - h], [s.x + h, s.z - h], [s.x + h, s.z + h], [s.x - h, s.z + h]] as Vec2[]]; }),
+  ];
+}

@@ -1,0 +1,258 @@
+/**
+ * Scenery: rivers and ponds, the bridges over them, fountains, statues and trees, worked out from what the map holds
+ * around a point. Pure and free of three.js and of tile decoding, so it runs in the build worker and under Node.
+ *
+ * INVARIANT real-data-only: everything here stands where the map puts it. Only what the map leaves out is filled in: how
+ * high a jet or an unmeasured statue is, how wide a point fountain is, and where in a mapped wood each tree grows.
+ *
+ * INVARIANT way-across: water stops cars, but never where a street, path or railway crosses it. Those strips are cut out
+ * of the water, so the street graph stays drivable.
+ */
+import { differenceD, EndType, FillRule, inflatePathsD, intersectD, JoinType, simplifyPathsD, unionD, type PathsD } from "clipper2-ts";
+import { closestOnSegment, pointInRing, project, SIDEWALK_WIDTH_M, signedArea, type Building, type Road, type Vec2 } from "./city-compiler";
+import { statueHalf, type Bank, type BridgeStructure, type Fountain, type Scenery, type Span, type Statue, type StatueKind } from "./scenery";
+import type { LonLat } from "./tile-city";
+
+/** A thing on the map, in degrees, as the tiles give it. */
+export type MappedScenery =
+  | { kind: "tree"; id: string; at: LonLat }
+  | { kind: "statue"; id: string; at: LonLat; type: StatueKind; height?: number }
+  | { kind: "fountain"; id: string; at?: LonLat; outlines?: LonLat[][] }
+  | { kind: "bridge"; id: string; outlines: LonLat[][]; structure?: BridgeStructure; colour?: string };
+
+export interface SceneryInput {
+  center: { lat: number; lon: number };
+  /** Half the side of the play square, metres. */
+  half: number;
+  /** Polygons of water from the map tiles, each with its islands. */
+  water: LonLat[][][];
+  /** Lines that cross water without being streets a car may use: foot and railway bridges, piers. */
+  crossings: { line: LonLat[]; width: number }[];
+  /** Outlines of bridges from the map tiles. */
+  bridgeAreas: LonLat[][];
+  woods: LonLat[][];
+  roads: readonly Road[];
+  buildings: readonly Building[];
+  mapped: readonly MappedScenery[] | null;
+}
+
+/** How far past the play square water is drawn. */
+const VIEW_M = 450;
+const MIN_WATER_M2 = 4;
+/** Water smaller than this is a basin or a garden pond. */
+const POOL_M2 = 2500;
+const MIN_SPAN_M = 60;
+/** Lower than this, a gate on a bridge does not hold up its cables. */
+const MIN_TOWER_M = 12;
+/** The game's built-in cities have as many trees at most, so a phone is known to draw them. */
+export const MAX_TREES = 600;
+const MAX_STATUES = 80;
+const WOOD_STEP_M = 8;
+const POINT_FOUNTAIN_M = 2.4;
+
+const cm = (v: number): number => Math.round(v * 100) / 100;
+
+/** An even spread of numbers from 0 to 1 that depends only on its input. */
+function spread(n: number): number {
+  let h = Math.imul(n ^ 0x9e3779b9, 0x85ebca6b);
+  h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+}
+
+const circle = (x: number, z: number, r: number, corners = 12): Vec2[] =>
+  Array.from({ length: corners }, (_, i): Vec2 => [cm(x + r * Math.cos((i / corners) * 2 * Math.PI)), cm(z + r * Math.sin((i / corners) * 2 * Math.PI))]);
+
+/** Shapes go through the clipper as flat lists of rings: outer rings run one way and holes the other. */
+const wound = (ring: readonly Vec2[], outer: boolean): Vec2[] => (signedArea(ring) > 0 === outer ? [...ring] : [...ring].reverse());
+const toPaths = (rings: readonly (readonly Vec2[])[]): PathsD => rings.map((ring) => ring.map(([x, y]) => ({ x, y })));
+/** Centimetres. */
+const PRECISION = 2;
+
+/** The strips that ways of one width take up. They reach half their width past each end, onto the bank. */
+const strips = (lines: readonly (readonly Vec2[])[], halfWidth: number): PathsD =>
+  inflatePathsD(toPaths(lines.filter((line) => line.length > 1)), halfWidth, JoinType.Round, EndType.Square, 2, PRECISION, 0.25);
+
+const boxOf = (ring: readonly Vec2[]): [number, number, number, number] => {
+  let [x0, z0, x1, z1] = [Infinity, Infinity, -Infinity, -Infinity];
+  for (const [x, z] of ring) { x0 = Math.min(x0, x); z0 = Math.min(z0, z); x1 = Math.max(x1, x); z1 = Math.max(z1, z); }
+  return [x0, z0, x1, z1];
+};
+const meets = (a: readonly number[], b: readonly number[]): boolean => a[0]! <= b[2]! && a[2]! >= b[0]! && a[1]! <= b[3]! && a[3]! >= b[1]!;
+
+/** Polygons with their holes again, outer rings wound like a building footprint, so the inside is left of every edge. */
+function polygonsOf(paths: PathsD): Vec2[][][] {
+  const rings = simplifyPathsD(paths, 0.12).map((path) => path.map((p): Vec2 => [cm(p.x), cm(p.y)])).filter((ring) => ring.length >= 3 && Math.abs(signedArea(ring)) >= MIN_WATER_M2);
+  const outers = rings.filter((ring) => signedArea(ring) > 0).map((ring) => ({ rings: [ring], box: boxOf(ring), area: signedArea(ring) })).sort((a, b) => a.area - b.area);
+  for (const hole of rings) {
+    if (signedArea(hole) > 0) continue;
+    // The smallest ring around it is the one it is a hole in.
+    outers.find((o) => o.area > -signedArea(hole) && meets(o.box, boxOf(hole)) && hole.some((p) => pointInRing(p, o.rings[0]!)))?.rings.push(hole);
+  }
+  return outers.map((o) => o.rings);
+}
+
+/** The middle line of a bridge's outline, along its longest wall. */
+function axisOf(rings: readonly Vec2[][]): { ox: number; oz: number; ux: number; uz: number; width: number } | null {
+  let best = 0, ux = 1, uz = 0;
+  for (const ring of rings) ring.forEach((a, i) => {
+    const b = ring[(i + 1) % ring.length]!;
+    const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    if (len > best) { best = len; ux = (b[0] - a[0]) / len; uz = (b[1] - a[1]) / len; }
+  });
+  const points = rings.flat();
+  if (points.length === 0 || best === 0) return null;
+  const vs = points.map(([x, z]) => -x * uz + z * ux);
+  const us = points.map(([x, z]) => x * ux + z * uz);
+  const [v0, v1, u0, u1] = [Math.min(...vs), Math.max(...vs), Math.min(...us), Math.max(...us)];
+  const area = rings.reduce((sum, ring) => sum + Math.abs(signedArea(ring)), 0);
+  const v = (v0 + v1) / 2;
+  return { ox: -v * uz, oz: v * ux, ux, uz, width: Math.min(v1 - v0, area / Math.max(1, u1 - u0)) };
+}
+
+const middleOf = (ring: readonly Vec2[]): Vec2 => [ring.reduce((sum, p) => sum + p[0], 0) / ring.length, ring.reduce((sum, p) => sum + p[1], 0) / ring.length];
+const round2 = ([x, z]: Vec2): Vec2 => [cm(x), cm(z)];
+
+/** Work out the scenery around a point, and which buildings are the towers of a bridge. Deterministic: the same map gives the same scenery. */
+export function buildScenery(input: SceneryInput): { scenery: Scenery; trees: Vec2[]; bridgeTowers: Set<number> } {
+  const { center, half, roads, buildings, mapped } = input;
+  const local = (ring: readonly LonLat[]): Vec2[] => ring.map(([lon, lat]) => round2(project(lat, lon, center)));
+  const view = half + VIEW_M;
+  const frame = toPaths([[[-view, -view], [view, -view], [view, view], [-view, view]]]);
+  const inPlay = ([x, z]: Vec2, margin = 0): boolean => Math.abs(x) <= half + margin && Math.abs(z) <= half + margin;
+  const boxes = buildings.map((b) => boxOf(b.footprint));
+  const built = ([x, z]: Vec2, margin: number): boolean => buildings.some((b, i) => {
+    const [x0, z0, x1, z1] = boxes[i]!;
+    if (x < x0 - margin || x > x1 + margin || z < z0 - margin || z > z1 + margin) return false;
+    if (pointInRing([x, z], b.footprint)) return true;
+    return margin > 0 && b.footprint.some((a, k) => { const c = closestOnSegment([x, z], a, b.footprint[(k + 1) % b.footprint.length]!); return Math.hypot(c[0] - x, c[1] - z) < margin; });
+  });
+  const segments = roads.flatMap((r) => r.points.slice(1).map((b, i) => ({ a: r.points[i]!, b, half: r.width / 2 })));
+  const onStreet = ([x, z]: Vec2, margin: number): boolean => segments.some((s) => {
+    const reach = s.half + margin;
+    if (x < Math.min(s.a[0], s.b[0]) - reach || x > Math.max(s.a[0], s.b[0]) + reach || z < Math.min(s.a[1], s.b[1]) - reach || z > Math.max(s.a[1], s.b[1]) + reach) return false;
+    const c = closestOnSegment([x, z], s.a, s.b);
+    return Math.hypot(c[0] - x, c[1] - z) < reach;
+  });
+
+  // A shape near a tile's edge is in both tiles, each time with the same id.
+  const once = new Set<string>();
+  const things = (mapped ?? []).filter((f) => { if (f.kind === "bridge") return true; const key = `${f.kind}|${f.id}`; if (once.has(key)) return false; once.add(key); return true; });
+
+  /* ---- fountains are basins of water, so they come first */
+  const basins: { ring: Vec2[]; x: number; z: number; r: number }[] = [];
+  const addBasin = (ring: Vec2[]): void => {
+    const x = ring.reduce((sum, p) => sum + p[0], 0) / (ring.length || 1);
+    const z = ring.reduce((sum, p) => sum + p[1], 0) / (ring.length || 1);
+    if (ring.length < 3 || !inPlay([x, z]) || built([x, z], 0) || basins.some((b) => Math.hypot(b.x - x, b.z - z) < b.r + 3)) return;
+    basins.push({ ring, x, z, r: Math.sqrt(Math.abs(signedArea(ring)) / Math.PI) });
+  };
+  for (const f of things) if (f.kind === "fountain") for (const outline of f.outlines ?? []) addBasin(local(outline).slice(0, -1));
+  for (const f of things) if (f.kind === "fountain" && f.at) {
+    const p = local([f.at])[0]!;
+    if (!onStreet(p, POINT_FOUNTAIN_M + 1) && !built(p, POINT_FOUNTAIN_M + 0.5)) addBasin(circle(p[0], p[1], POINT_FOUNTAIN_M));
+  }
+
+  /* ---- water, and the ways across it */
+  let water: Vec2[][][] = [];
+  let decks: Vec2[][][] = [];
+  const bridges = new Map<string, { rings: Vec2[][]; structure?: BridgeStructure; colour?: string }>();
+  for (const f of things) {
+    if (f.kind !== "bridge") continue;
+    const bridge = bridges.get(f.id) ?? { rings: [], ...(f.structure ? { structure: f.structure } : {}), ...(f.colour ? { colour: f.colour } : {}) };
+    bridge.rings.push(...f.outlines.map(local));
+    bridges.set(f.id, bridge);
+  }
+  const pools = [...input.water.flatMap((polygon) => polygon.map((ring, i) => wound(local(ring), i === 0))), ...basins.map((b) => wound(b.ring, true))].filter((ring) => ring.length >= 3);
+  if (pools.length > 0) {
+    const whole = intersectD(unionD(toPaths(pools), FillRule.NonZero, PRECISION), frame, FillRule.NonZero, PRECISION);
+    const byWidth = new Map<number, Vec2[][]>();
+    const cross = (line: Vec2[], halfWidth: number): void => { byWidth.set(halfWidth, [...(byWidth.get(halfWidth) ?? []), line]); };
+    for (const road of roads) cross(road.points, road.width / 2 + SIDEWALK_WIDTH_M + 0.4);
+    for (const { line, width } of input.crossings) cross(local(line), width / 2);
+    const outlines = [...input.bridgeAreas.map(local), ...[...bridges.values()].flatMap((b) => b.rings)].filter((ring) => ring.length >= 3).map((ring) => wound(ring, true));
+    const across = unionD([...[...byWidth].flatMap(([halfWidth, lines]) => strips(lines, halfWidth)), ...toPaths(outlines)], FillRule.NonZero, PRECISION);
+    water = polygonsOf(differenceD(whole, across, FillRule.NonZero, PRECISION));
+    decks = polygonsOf(intersectD(whole, across, FillRule.NonZero, PRECISION));
+  }
+  const onEdge = (v: number, w: number): boolean => Math.abs(v) >= view - 0.02 && v === w;
+  const banks = water.flatMap((polygon) => {
+    const pool = signedArea(polygon[0]!) < POOL_M2 ? { pool: true as const } : {};
+    return polygon.flatMap((ring) => ring.map((a, i): Bank => ({ a, b: ring[(i + 1) % ring.length]!, ...pool })));
+  }).filter(({ a, b }) => !onEdge(a[0], b[0]) && !onEdge(a[1], b[1]) && (inPlay(a, 150) || inPlay(b, 150)));
+  const inWater = (p: Vec2): boolean => water.some((polygon) => pointInRing(p, polygon[0]!) && !polygon.slice(1).some((hole) => pointInRing(p, hole)));
+
+  /* ---- what stands above a bridge's deck */
+  const spans: Span[] = [];
+  const motorways = roads.filter((r) => r.highway === "motorway").flatMap((r) => r.points.slice(1).map((b, i) => ({ a: r.points[i]!, b })));
+  // A tall building on the deck with an archway for the street is one of the bridge's own towers.
+  const bridgeTowers = new Set<number>();
+  const gates = buildings.flatMap((b) => {
+    const lintel = b.height >= MIN_TOWER_M ? b.look?.parts?.find((part) => part.from > 0) : undefined;
+    return lintel ? [{ id: b.id, height: b.height, at: middleOf(lintel.ring) }] : [];
+  });
+  for (const { rings, structure, colour } of bridges.values()) {
+    const axis = structure ? axisOf(rings) : null;
+    if (!structure || !axis) continue;
+    // Most arches carry the deck from below, where nobody sees them. Those of motorway bridges rise above it.
+    if (structure === "arch" && !motorways.some((g) => rings.some((ring) => pointInRing(closestOnSegment(middleOf(ring), g.a, g.b), ring)))) continue;
+    // Where its middle line is over water. The deck itself can be wider than the outline or narrower.
+    const reach = rings.flat().map(([x, z]) => x * axis.ux + z * axis.uz);
+    let [u0, u1] = [Infinity, -Infinity];
+    for (let u = Math.min(...reach); u <= Math.max(...reach); u += 1) {
+      const p: Vec2 = [axis.ox + axis.ux * u, axis.oz + axis.uz * u];
+      if (decks.some((polygon) => pointInRing(p, polygon[0]!) && !polygon.slice(1).some((hole) => pointInRing(p, hole)))) { u0 = Math.min(u0, u); u1 = Math.max(u1, u); }
+    }
+    if (!(u1 - u0 >= MIN_SPAN_M)) continue;
+    const at = (u: number): Vec2 => round2([axis.ox + axis.ux * u, axis.oz + axis.uz * u]);
+    const own = gates.filter((g) => rings.some((ring) => pointInRing(g.at, ring))).map((g) => ({ ...g, u: g.at[0] * axis.ux + g.at[1] * axis.uz - u0 })).sort((p, q) => p.u - q.u);
+    for (const g of own) bridgeTowers.add(g.id);
+    const [first, last] = [own[0], own[own.length - 1]];
+    const towers = structure === "suspension" && first && last && last.u - first.u >= MIN_SPAN_M && first.u > 0 && last.u < u1 - u0
+      ? { towers: [cm(first.u), cm(last.u)] as [number, number], top: Math.min(first.height, last.height) } : {};
+    spans.push({ a: at(u0), b: at(u1), width: cm(axis.width), structure, ...(colour ? { colour } : {}), ...towers });
+  }
+
+  const fountains = basins.map((b): Fountain => ({ x: cm(b.x), z: cm(b.z), jet: cm(Math.min(30, Math.max(1.6, b.r * 1.3))) }));
+
+  const usual: Record<StatueKind, number> = { statue: 4.4, bust: 2.4, sculpture: 3.6, obelisk: 9 };
+  const statues = things.flatMap((f): Statue[] => {
+    if (f.kind !== "statue") return [];
+    const p = local([f.at])[0]!;
+    // A height on the map is often that of the figure alone; it is taken as the whole.
+    const statue: Statue = { x: p[0], z: p[1], type: f.type, height: Math.min(40, Math.max(1.6, f.height ?? usual[f.type])), turn: 0 };
+    if (!inPlay(p) || built(p, statueHalf(statue)) || onStreet(p, statueHalf(statue) + 0.6) || inWater(p)) return [];
+    return [statue];
+  }).sort((a, b) => Math.hypot(a.x, a.z) - Math.hypot(b.x, b.z)).slice(0, MAX_STATUES);
+  // A statue faces the nearest street, where people see it from.
+  for (const s of statues) {
+    let near = Infinity;
+    for (const g of segments) {
+      const c = closestOnSegment([s.x, s.z], g.a, g.b);
+      const d = Math.hypot(c[0] - s.x, c[1] - s.z);
+      if (d < near) { near = d; s.turn = Math.round(Math.atan2(c[0] - s.x, c[1] - s.z) * 100) / 100; }
+    }
+  }
+
+  /* ---- trees: the mapped ones, then the mapped woods */
+  const room = (p: Vec2): boolean => inPlay(p, 60) && !onStreet(p, 0.8) && !built(p, 0.8) && !inWater(p);
+  const single = things.flatMap((f) => (f.kind === "tree" ? [local([f.at])[0]!] : [])).filter(room);
+  let trees = single.length <= MAX_TREES ? single
+    : single.map((p, i) => ({ p, i, at: spread(i) })).sort((a, b) => a.at - b.at).slice(0, MAX_TREES).sort((a, b) => a.i - b.i).map(({ p }) => p);
+  if (trees.length < MAX_TREES) {
+    const grown: Vec2[] = [];
+    for (const wood of input.woods.map(local)) {
+      const [x0, z0, x1, z1] = boxOf(wood);
+      for (let gx = Math.max(-half - 60, Math.floor(x0 / WOOD_STEP_M) * WOOD_STEP_M); gx <= Math.min(half + 60, x1); gx += WOOD_STEP_M) {
+        for (let gz = Math.max(-half - 60, Math.floor(z0 / WOOD_STEP_M) * WOOD_STEP_M); gz <= Math.min(half + 60, z1); gz += WOOD_STEP_M) {
+          const n = Math.round(gx) * 4001 + Math.round(gz);
+          const p: Vec2 = [cm(gx + spread(n) * WOOD_STEP_M * 0.8), cm(gz + spread(n + 7) * WOOD_STEP_M * 0.8)];
+          if (pointInRing(p, wood) && room(p) && !single.some((q) => Math.hypot(q[0] - p[0], q[1] - p[1]) < WOOD_STEP_M * 0.7)) grown.push(p);
+        }
+      }
+    }
+    const left = MAX_TREES - trees.length;
+    trees = [...trees, ...(grown.length <= left ? grown : grown.map((p, i) => ({ p, at: spread(i) })).sort((a, b) => a.at - b.at).slice(0, left).map(({ p }) => p))];
+  }
+
+  return { scenery: { water, decks, banks, spans, fountains, statues, ...(mapped ? { full: true as const } : {}) }, trees, bridgeTowers };
+}

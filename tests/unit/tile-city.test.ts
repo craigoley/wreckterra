@@ -6,15 +6,14 @@ import { cityCacheKey, createIndexedDbStore, createMemoryStore, roundPoint, type
 import { DEFAULT_BUILDING_HEIGHT_M, parseHeightMeters, project, type CityData, type OsmNode, type OsmWay, type Vec2 } from "../../src/maps/city-compiler";
 import { loadPlayableCity, parseCity } from "../../src/maps/midtown";
 import {
-  buildTileCity,
   loadLiveCity,
   OPENMAPTILES_ATTRIBUTION,
-  sha256Hex,
   tilesCovering,
   type LonLat,
   type TileFeature,
   type TileSet,
 } from "../../src/maps/tile-city";
+import { buildTileCity, sha256Hex } from "../../src/maps/build-tile-city";
 
 /**
  * Tile features for these tests are real OpenStreetMap geometry: the pinned Midtown extract re-shaped
@@ -236,12 +235,15 @@ describe("tile city", () => {
     expect(decodeError).toMatchObject({ ok: false, kind: "retryable" });
   });
 
-  it("hashes the tile features with a pure SHA-256", () => {
+  it("hashes what the place was compiled from with a pure SHA-256", () => {
     for (const text of ["", "abc", "x".repeat(55), "x".repeat(56), "x".repeat(64), "naïve ✓ tiles"]) {
       expect(sha256Hex(text)).toBe(createHash("sha256").update(text).digest("hex"));
     }
-    const city: CityData | null = (() => { const r = buildTileCity(tileSet(midtownFeatures()), center); return r.ok ? r.city : null; })();
-    expect(city?.source.sha256).toBe(sha256Hex(JSON.stringify(midtownFeatures())));
+    const hashOf = (features: TileFeature[]): string | null => { const r = buildTileCity(tileSet(features), center); return r.ok ? r.city.source.sha256 : null; };
+    const whole = hashOf(midtownFeatures());
+    expect(whole).toMatch(/^[0-9a-f]{64}$/);
+    expect(hashOf(midtownFeatures())).toBe(whole);
+    expect(hashOf([...midtownFeatures(), roadFeature([[center.lon, center.lat], [center.lon + 0.002, center.lat + 0.001]])])).not.toBe(whole);
   });
 });
 

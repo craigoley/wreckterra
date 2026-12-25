@@ -20,6 +20,7 @@ import {
 import type { LatLon } from "./city-cache";
 import { CITY_VERSION, closestOnSegment, pointInRing, signedArea, type CityData, type Vec2 } from "./city-compiler";
 import type { CityGeometry } from "../sim/world";
+import { lowWalls } from "./scenery";
 import { createSpatialIndex, type SpatialIndex } from "./spatial-index";
 import { loadLiveCity, type LiveCityDeps } from "./tile-city";
 
@@ -159,9 +160,80 @@ function rayEdge(ox: number, oz: number, dx: number, dz: number, a: Vec2, b: Vec
 export interface IndexedGeometry extends CityGeometry {
   /** Like `rayCover`, but anything farther than `limit` along the ray is ignored (Infinity when none is nearer). */
   rayCoverWithin(ox: number, oz: number, dx: number, dz: number, limit: number): number;
+  /** True when a car can drive the straight line: no building, and no water or statue either. */
+  wayClear(ax: number, az: number, bx: number, bz: number): boolean;
+  /** True on open water and on a statue's base, which shots pass over and cars cannot enter. */
+  inLowWall(x: number, z: number): boolean;
 }
 
 interface Footprint { ring: readonly Vec2[]; minX: number; maxX: number; minZ: number; maxZ: number }
+/** How far inside a bank a shoved car is still found and pushed back out. */
+const BANK_REACH_M = 4;
+
+/** Water and statues: they stop cars and let shots pass. Filed by edge, because a river's outline is long. */
+function createLowWalls(city: CityData): Pick<IndexedGeometry, "wayClear" | "inLowWall"> & { contacts(x: number, z: number, radius: number): Contact[]; distance(x: number, z: number, cap: number): number } | null {
+  const { minX, maxX, minZ, maxZ } = city.bounds;
+  const areas = lowWalls(city.scenery).map((rings) => {
+    const xs = rings[0]!.map((p) => p[0]);
+    const zs = rings[0]!.map((p) => p[1]);
+    return { rings, minX: Math.min(...xs), maxX: Math.max(...xs), minZ: Math.min(...zs), maxZ: Math.max(...zs) };
+  }).filter((a) => a.minX <= maxX && a.maxX >= minX && a.minZ <= maxZ && a.maxZ >= minZ);
+  if (areas.length === 0) return null;
+  const edges = areas.flatMap((area, of) => area.rings.flatMap((ring) => ring.map((a, i) => ({ a, b: ring[(i + 1) % ring.length]!, of }))));
+  const grid = createSpatialIndex(city.bounds, INDEX_CELL_M, edges.length);
+  edges.forEach(({ a, b }, i) => {
+    const box = [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1])] as const;
+    if (box[0] <= maxX && box[2] >= minX && box[1] <= maxZ && box[3] >= minZ) grid.insert(i, ...box);
+  });
+  const inside = (of: number, x: number, z: number): boolean => {
+    const area = areas[of]!;
+    return x >= area.minX && x <= area.maxX && z >= area.minZ && z <= area.maxZ
+      && pointInRing([x, z], area.rings[0]!) && !area.rings.slice(1).some((hole) => pointInRing([x, z], hole));
+  };
+  const inLowWall = (x: number, z: number): boolean => areas.some((_, of) => inside(of, x, z));
+  return {
+    inLowWall,
+    wayClear(ax, az, bx, bz) {
+      const length = Math.hypot(bx - ax, bz - az);
+      if (length < 1e-6) return true;
+      const [dx, dz] = [(bx - ax) / length, (bz - az) / length];
+      let nearest = Infinity;
+      grid.ray(ax, az, dx, dz, length, (id) => { nearest = Math.min(nearest, rayEdge(ax, az, dx, dz, edges[id]!.a, edges[id]!.b)); return nearest; });
+      return nearest >= length;
+    },
+    contacts(x, z, radius) {
+      const nearest = new Map<number, { edge: (typeof edges)[number]; at: Vec2; distance: number }>();
+      const reach = radius + BANK_REACH_M;
+      for (const id of grid.collect(x - reach, z - reach, x + reach, z + reach)) {
+        const edge = edges[id]!;
+        const at = closestOnSegment([x, z], edge.a, edge.b);
+        const distance = Math.hypot(x - at[0], z - at[1]);
+        const best = nearest.get(edge.of);
+        if (distance < reach && (!best || distance < best.distance)) nearest.set(edge.of, { edge, at, distance });
+      }
+      const out: Contact[] = [];
+      for (const [of, { edge: { a, b }, at, distance }] of nearest) {
+        const within = inside(of, x, z);
+        if (!within && distance >= radius) continue;
+        if (within || distance < 1e-9) {
+          const len = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+          out.push({ nx: (b[1] - a[1]) / len, nz: -(b[0] - a[0]) / len, depth: (within ? distance : 0) + radius });
+        } else out.push({ nx: (x - at[0]) / distance, nz: (z - at[1]) / distance, depth: radius - distance });
+      }
+      return out;
+    },
+    distance(x, z, cap) {
+      if (inLowWall(x, z)) return 0;
+      let best = cap;
+      grid.query(x - cap, z - cap, x + cap, z + cap, (id) => {
+        const at = closestOnSegment([x, z], edges[id]!.a, edges[id]!.b);
+        best = Math.min(best, Math.hypot(x - at[0], z - at[1]));
+      });
+      return best;
+    },
+  };
+}
+
 interface RoadSegment { a: Vec2; b: Vec2; half: number }
 
 /**
@@ -229,25 +301,29 @@ export function createIndexedGeometry(city: CityData): IndexedGeometry {
     return inside ? 0 : nearest > limit ? Infinity : nearest;
   };
   const rayCover = (ox: number, oz: number, dx: number, dz: number): number => coverWithin(ox, oz, dx, dz, Infinity);
+  const clear = (ax: number, az: number, bx: number, bz: number): boolean => {
+    const length = Math.hypot(bx - ax, bz - az);
+    if (length < 1e-6) return true;
+    const [dx, dz] = [(bx - ax) / length, (bz - az) / length];
+    let blocked = false;
+    buildingGrid.ray(ax, az, dx, dz, length, (id) => {
+      const f = footprints[id]!;
+      if (blocked || !rayHitsBox(f, ax, az, dx, dz, length)) return blocked ? 0 : length;
+      blocked = near(f, ax, az, 0) && pointInRing([ax, az], f.ring);
+      for (let i = 0; i < f.ring.length && !blocked; i += 1) blocked = rayEdge(ax, az, dx, dz, f.ring[i]!, f.ring[(i + 1) % f.ring.length]!) < length;
+      // The first wall in the way settles it.
+      return blocked ? 0 : length;
+    });
+    return !blocked;
+  };
+  const low = createLowWalls(city);
 
   return {
     rayCover,
     rayCoverWithin: coverWithin,
-    clear(ax, az, bx, bz) {
-      const length = Math.hypot(bx - ax, bz - az);
-      if (length < 1e-6) return true;
-      const [dx, dz] = [(bx - ax) / length, (bz - az) / length];
-      let blocked = false;
-      buildingGrid.ray(ax, az, dx, dz, length, (id) => {
-        const f = footprints[id]!;
-        if (blocked || !rayHitsBox(f, ax, az, dx, dz, length)) return blocked ? 0 : length;
-        blocked = near(f, ax, az, 0) && pointInRing([ax, az], f.ring);
-        for (let i = 0; i < f.ring.length && !blocked; i += 1) blocked = rayEdge(ax, az, dx, dz, f.ring[i]!, f.ring[(i + 1) % f.ring.length]!) < length;
-        // The first wall in the way settles it.
-        return blocked ? 0 : length;
-      });
-      return !blocked;
-    },
+    clear,
+    wayClear: (ax, az, bx, bz) => clear(ax, az, bx, bz) && (!low || low.wayClear(ax, az, bx, bz)),
+    inLowWall: (x, z) => low !== null && low.inLowWall(x, z),
     solidAt(x, z) {
       let solid = false;
       buildingGrid.query(x, z, x, z, (id) => {
@@ -264,9 +340,9 @@ export function createIndexedGeometry(city: CityData): IndexedGeometry {
         const contact = circleVsFootprint(x, z, radius, f.ring);
         if (contact) out.push(contact);
       }
-      return out;
+      return low ? [...out, ...low.contacts(x, z, radius)] : out;
     },
-    wallDistance(x, z, cap) {
+    wallDistance(x, z, cap, buildingsOnly) {
       let bestSquared = cap * cap;
       let edge: { a: Vec2; b: Vec2 } | null = null;
       let inside = false;
@@ -284,9 +360,10 @@ export function createIndexedGeometry(city: CityData): IndexedGeometry {
           if (d < bestSquared) { bestSquared = d; edge = { a, b }; }
         }
       });
-      if (inside || !edge) return inside ? 0 : cap;
-      const at = closestOnSegment([x, z], (edge as { a: Vec2; b: Vec2 }).a, (edge as { a: Vec2; b: Vec2 }).b);
-      return Math.hypot(x - at[0], z - at[1]);
+      if (inside) return 0;
+      const at = edge && closestOnSegment([x, z], (edge as { a: Vec2; b: Vec2 }).a, (edge as { a: Vec2; b: Vec2 }).b);
+      const best = at ? Math.hypot(x - at[0], z - at[1]) : cap;
+      return low && !buildingsOnly ? low.distance(x, z, best) : best;
     },
     onRoad(x, z) {
       let on = false;

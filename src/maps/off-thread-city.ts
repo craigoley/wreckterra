@@ -1,5 +1,5 @@
 import type { CityBuildReply } from "./city-build.worker";
-import { buildTileCity, type PreparedTileCity, type TileRequest } from "./tile-city";
+import type { PreparedTileCity, TileRequest } from "./tile-city";
 
 type CityWorker = Pick<Worker, "addEventListener" | "postMessage" | "terminate">;
 type Report = (message: string) => void;
@@ -16,7 +16,7 @@ function reportFeatures(report: Report, count: number): void {
 }
 
 async function buildOnMainThread(request: TileRequest, report: Report, waiting?: Promise<void>): Promise<PreparedTileCity> {
-  const { fetchTileFeatures } = await import("./live-tiles");
+  const [{ fetchTileFeatures }, { buildTileCity }] = await Promise.all([import("./live-tiles"), import("./build-tile-city")]);
   const tiles = await (waiting ? fetchTileFeatures(request, { waiting }) : fetchTileFeatures(request));
   reportFeatures(report, tiles.features.length);
   return { tileVersion: tiles.tileVersion, built: buildTileCity(tiles, request.center) };
@@ -54,20 +54,22 @@ export function createOffThreadCityBuild(makeWorker: () => CityWorker | null = m
     pending.clear();
   }
 
-  return async (request: TileRequest, report: Report, waiting?: Promise<void>): Promise<PreparedTileCity> => {
-    if (worker === undefined) {
-      try {
-        worker = makeWorker();
-        worker?.addEventListener("message", onReply);
-        worker?.addEventListener("error", disableWorker);
-        worker?.addEventListener("messageerror", disableWorker);
-      } catch {
-        // A browser can expose Worker but block its creation.
-        disableWorker();
-      }
+  function startWorker(): void {
+    if (worker !== undefined) return;
+    try {
+      worker = makeWorker();
+      worker?.addEventListener("message", onReply);
+      worker?.addEventListener("error", disableWorker);
+      worker?.addEventListener("messageerror", disableWorker);
+    } catch {
+      // A browser can expose Worker but block its creation.
+      disableWorker();
     }
+  }
 
-    report("Fetching map tiles…");
+  const build = async (request: TileRequest, report: Report, waiting?: Promise<void>): Promise<PreparedTileCity> => {
+    startWorker();
+    report("Looking up the streets, buildings and sights here. The next visit starts at once.");
     const active = worker;
     if (!active) return buildOnMainThread(request, report, waiting);
 
@@ -86,4 +88,15 @@ export function createOffThreadCityBuild(makeWorker: () => CityWorker | null = m
       }
     });
   };
+
+  /** Start the worker and let it look up its map files, because a player is about to pick a place. Once is enough. */
+  let ready = false;
+  const getReady = (): void => {
+    if (ready) return;
+    ready = true;
+    startWorker();
+    worker?.postMessage({ ready: true });
+  };
+
+  return Object.assign(build, { getReady });
 }

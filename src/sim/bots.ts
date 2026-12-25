@@ -3,14 +3,16 @@ import { difficultyRules, type BotRules } from "./difficulty";
 import type { CombatArenaLayout, CombatVehicleState, PickupState } from "./contracts";
 import type { CityData } from "../maps/city-compiler";
 import { createSpatialIndex } from "../maps/spatial-index";
-import { createRng, type CityGeometry } from "./world";
+import { createRng, VEHICLE_RADIUS, type CityGeometry } from "./world";
 
 /** What a bot needs to know about a city: where the streets lead and what a building hides. */
 export interface BotNav {
   /** No building wall lies on the straight line between two points. */
   clear(ax: number, az: number, bx: number, bz: number): boolean;
-  /** A point inside the district and at least `margin` metres from every building. */
-  open(x: number, z: number, margin: number): boolean;
+  /** A car can drive that line too: no water and no statue lies on it. */
+  wayClear(ax: number, az: number, bx: number, bz: number): boolean;
+  /** A point inside the district and at least `margin` metres from every building, and from water unless told to ignore it. */
+  open(x: number, z: number, margin: number, ignoreWater?: boolean): boolean;
   /**
    * The next point to steer for when travelling by street from one place to another, or null with no
    * route. Given the car's heading, a junction behind it costs a U-turn's worth of extra distance.
@@ -109,6 +111,14 @@ const COVER_SEARCH_M = 140;
 const U_TURN_M = 60;
 /** Extra route length (metres) for a street that runs through a building: longer than any way round. */
 const BLOCKED_STREET_M = 5000;
+/** Beyond this a car is no longer on or beside the street nearest to it. */
+const OFF_STREET_M = 12;
+/** What a street hidden by a building counts for, against one in sight. */
+const HIDDEN_STREET_M = 60;
+/** A street that never leads to the goal comes after every one that does. */
+const CUT_OFF_M = 5000;
+/** The most open ground a car crosses to get from one part of the streets to another. */
+const OPEN_GROUND_M = 60;
 const INF = Number.POSITIVE_INFINITY;
 /** Look-ahead on the lane centre: this far, plus this much per m/s of speed. */
 const LANE_LOOKAHEAD_M = 7;
@@ -130,13 +140,23 @@ const SNAP_CELL_M = 32;
  * signs), all-pairs shortest paths are precomputed once, and a trip is snapped onto the nearest
  * street segment at both ends, so asking for the next waypoint is a handful of lookups.
  */
-export function createStreetNav(city: CityData, geometry: CityGeometry): BotNav {
+export function createStreetNav(city: CityData, geometry: CityGeometry & Partial<Pick<BotNav, "wayClear">>): BotNav {
   const nodes = city.graph.nodes;
   const count = nodes.length;
   // Flat typed arrays: the all-pairs sweep below is n cubed, so it must not chase nested arrays.
   const dist = new Float64Array(count * count).fill(INF);
   const next = new Int32Array(count * count).fill(-1);
   for (let i = 0; i < count; i += 1) dist[i * count + i] = 0;
+  /** Is there room for a car all the way? An alley can be clear to look through and still too narrow to drive. */
+  const passes = (a: { x: number; z: number }, b: { x: number; z: number }): boolean => {
+    if (!geometry.clear(a.x, a.z, b.x, b.z)) return false;
+    const steps = Math.ceil(Math.hypot(b.x - a.x, b.z - a.z) / 2);
+    for (let k = 1; k < steps; k += 1) {
+      const t = k / steps;
+      if (geometry.wallDistance(a.x + (b.x - a.x) * t, a.z + (b.z - a.z) * t, VEHICLE_RADIUS) < VEHICLE_RADIUS) return false;
+    }
+    return true;
+  };
   const seen = new Set<string>();
   const segments: { a: number; b: number; blocked: boolean }[] = [];
   for (const e of city.graph.edges) {
@@ -144,7 +164,7 @@ export function createStreetNav(city: CityData, geometry: CityGeometry): BotNav 
     if (e.from === e.to || seen.has(key)) continue;
     seen.add(key);
     // Some mapped streets pass under or through a building, where no car gets through: a last resort only.
-    const blocked = !geometry.clear(nodes[e.from]!.x, nodes[e.from]!.z, nodes[e.to]!.x, nodes[e.to]!.z);
+    const blocked = !passes(nodes[e.from]!, nodes[e.to]!);
     const cost = e.length + (blocked ? BLOCKED_STREET_M : 0);
     segments.push({ a: e.from, b: e.to, blocked });
     dist[e.from * count + e.to] = cost;
@@ -218,18 +238,23 @@ export function createStreetNav(city: CityData, geometry: CityGeometry): BotNav 
     }
     return best;
   };
-  const findStreet = (x: number, z: number): { seg: number; x: number; z: number } => {
-    const seg = nearestStreet(x, z);
-    if (seg < 0) return { seg, x, z };
-    const a = nodes[segments[seg]!.a]!;
-    const b = nodes[segments[seg]!.b]!;
-    const t = along(seg, x, z);
-    return { seg, x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t };
+  /** The nearest street, where `detour` adds metres to a street that is worse than its distance says. */
+  const findStreet = (x: number, z: number, detour?: (seg: number, sx: number, sz: number) => number): { seg: number; x: number; z: number } => {
+    const spot = (i: number): { x: number; z: number } => {
+      const t = along(i, x, z);
+      return { x: ends[i * 4]! + ends[i * 4 + 2]! * t, z: ends[i * 4 + 1]! + ends[i * 4 + 3]! * t };
+    };
+    const seg = !detour ? nearestStreet(x, z) : segmentGrid.nearest(x, z, (i) => {
+      const s = spot(i);
+      return distanceToSegment(i, x, z) + detour(i, s.x, s.z);
+    })?.id ?? -1;
+    return seg < 0 ? { seg, x, z } : { seg, ...spot(seg) };
   };
   // Rivals often drive to the same car or pickup, so the last few answers are kept.
   const found: { x: number; z: number; at: ReturnType<typeof findStreet> }[] = [];
   let oldest = 0;
-  const snap = (x: number, z: number): ReturnType<typeof findStreet> => {
+  const snap = (x: number, z: number, detour?: Parameters<typeof findStreet>[2]): ReturnType<typeof findStreet> => {
+    if (detour) return findStreet(x, z, detour);
     const known = found.find((f) => f.x === x && f.z === z);
     if (known) return known.at;
     const at = findStreet(x, z);
@@ -237,17 +262,34 @@ export function createStreetNav(city: CityData, geometry: CityGeometry): BotNav 
     oldest = (oldest + 1) % 8;
     return at;
   };
+  /** A car well off the street, as in a yard, heads for a street it can see rather than one behind a building. */
+  const snapInSight = (x: number, z: number): { seg: number; x: number; z: number } => {
+    const near = snap(x, z);
+    if (near.seg < 0 || Math.hypot(near.x - x, near.z - z) <= OFF_STREET_M || geometry.clear(x, z, near.x, near.z)) return near;
+    return snap(x, z, (_, sx, sz) => (geometry.clear(x, z, sx, sz) ? 0 : HIDDEN_STREET_M));
+  };
 
   /** The street path to a goal: the car's own spot on the nearest street, then junctions, then the goal's spot. */
   const route = (x: number, z: number, gx: number, gz: number, heading?: number): { start: { x: number; z: number }; path: { x: number; z: number }[]; blocked: boolean } | null => {
-    const from = snap(x, z);
-    const to = snap(gx, gz);
+    let from = snapInSight(x, z);
+    let to = snap(gx, gz);
     if (from.seg < 0 || to.seg < 0) return null;
+    // A river, or the edge of the district, can cut streets off from each other. Then cross a little open ground to a
+    // street that leads there, or drive to the spot nearest the goal that the streets do reach.
+    const leads = (a: number, b: number): boolean => dist[segments[a]!.a * count + segments[b]!.a]! < INF;
+    const cut = !leads(from.seg, to.seg);
+    if (cut) {
+      const over = snap(x, z, (seg) => (leads(seg, to.seg) ? 0 : CUT_OFF_M));
+      const here = from;
+      const gap = Math.hypot(over.x - x, over.z - z);
+      if (gap <= OPEN_GROUND_M && (geometry.wayClear ?? geometry.clear)(x, z, over.x, over.z)) from = over;
+      else to = snap(gx, gz, (seg) => (leads(here.seg, seg) ? 0 : CUT_OFF_M));
+    }
     const start = { x: from.x, z: from.z };
     /** The extra cost of the wall, if there is one, between a spot on street `seg` and a point on the same street. */
     const wall = (seg: number, a: { x: number; z: number }, b: { x: number; z: number }): number =>
-      segments[seg]!.blocked && !geometry.clear(a.x, a.z, b.x, b.z) ? BLOCKED_STREET_M : 0;
-    if (from.seg === to.seg && wall(from.seg, from, to) === 0) return { start, path: [{ x: to.x, z: to.z }], blocked: false };
+      segments[seg]!.blocked && !passes(a, b) ? BLOCKED_STREET_M : 0;
+    if (from.seg === to.seg && wall(from.seg, from, to) === 0) return { start, path: [{ x: to.x, z: to.z }], blocked: cut };
     let bestCost = INF;
     let bestS = -1;
     let bestE = -1;
@@ -266,7 +308,7 @@ export function createStreetNav(city: CityData, geometry: CityGeometry): BotNav 
       path.push({ x: nodes[at]!.x, z: nodes[at]!.z });
     }
     path.push({ x: to.x, z: to.z });
-    return { start, path, blocked: bestCost >= BLOCKED_STREET_M };
+    return { start, path, blocked: cut || bestCost >= BLOCKED_STREET_M };
   };
 
   const { bounds } = city;
@@ -279,8 +321,9 @@ export function createStreetNav(city: CityData, geometry: CityGeometry): BotNav 
 
   return {
     clear: geometry.clear,
-    open: (x, z, margin) => x > bounds.minX + margin && x < bounds.maxX - margin && z > bounds.minZ + margin && z < bounds.maxZ - margin
-      && geometry.wallDistance(x, z, margin) >= margin,
+    wayClear: geometry.wayClear ?? geometry.clear,
+    open: (x, z, margin, ignoreWater) => x > bounds.minX + margin && x < bounds.maxX - margin && z > bounds.minZ + margin && z < bounds.maxZ - margin
+      && geometry.wallDistance(x, z, margin, ignoreWater) >= margin,
     waypoint(x, z, gx, gz, heading) {
       const path = route(x, z, gx, gz, heading)?.path;
       if (!path) return null;
@@ -467,7 +510,7 @@ export function createBotBrain(
         let byStreet = false;
         let ahead: { distance: number; angle: number } | undefined;
         const toGoal = Math.hypot(goal.x - self.x, goal.z - self.z);
-        if (nav && !(toGoal < DIRECT_M && nav.clear(self.x, self.z, goal.x, goal.z))) {
+        if (nav && !(toGoal < DIRECT_M && nav.wayClear(self.x, self.z, goal.x, goal.z))) {
           const lane = nav.steer(self.x, self.z, goal.x, goal.z, self.heading, self.speed);
           if (lane) {
             aim = lane;
@@ -480,10 +523,13 @@ export function createBotBrain(
         else if (weaving) desired += weaveDir * 0.55;
         // Look ahead for cover or walls and swing wide when the way is blocked.
         const lookAhead = nav ? 7 + Math.abs(self.speed) * 0.45 : 7;
+        // A street over a bridge has water close on both sides. While the way to the next bit of street is dry, that water
+        // is nothing to swerve from.
+        const onBridge = byStreet && nav !== undefined && nav.wayClear(self.x, self.z, aim.x, aim.z);
         const probe = (angle: number): boolean => {
           const px = self.x + Math.sin(angle) * lookAhead;
           const pz = self.z + Math.cos(angle) * lookAhead;
-          if (nav) return nav.clear(self.x, self.z, px, pz) && nav.open(px, pz, 2.5);
+          if (nav) return onBridge ? nav.clear(self.x, self.z, px, pz) && nav.open(px, pz, 2.5, true) : nav.wayClear(self.x, self.z, px, pz) && nav.open(px, pz, 2.5);
           if (Math.abs(px) > layout.halfExtent - 3 || Math.abs(pz) > layout.halfExtent - 3) return false;
           return lineClear(layout, self.x, self.z, px, pz) && layout.obstacles.every((o) => Math.abs(px - o.x) > o.halfX + 1.5 || Math.abs(pz - o.z) > o.halfZ + 1.5);
         };
