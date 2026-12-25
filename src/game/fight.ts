@@ -42,9 +42,13 @@ export interface FightLog {
   /** The player's last hit on each car: how a wreck is judged. */
   lastHit: Readonly<Record<string, { weapon: WeaponKind; metres: number }>>;
   wreckTicks: readonly number[];
+  /** The weapon of the last hit on the player from each source, the player's own mine included. */
+  lastHurtBy: Readonly<Record<string, WeaponKind>>;
+  /** The car and weapon that wrecked the player; null until a wreck, and when nothing is to blame. */
+  wreckedBy: { id: string; weapon: WeaponKind } | null;
 }
 
-export const NO_FIGHT: FightLog = { shots: 0, shotsHit: 0, damage: 0, wrecks: 0, medals: [], hurts: [], callout: null, lastHit: {}, wreckTicks: [] };
+export const NO_FIGHT: FightLog = { shots: 0, shotsHit: 0, damage: 0, wrecks: 0, medals: [], hurts: [], callout: null, lastHit: {}, wreckTicks: [], lastHurtBy: {}, wreckedBy: null };
 
 const CAR_NAMES: Record<VehicleKind, string> = { switchback: "Switchback", rivet: "Rivet", voltage: "Voltage" };
 
@@ -64,6 +68,7 @@ export function followFight(previous: FightLog, events: readonly SimEvent[], sna
   if (!player || events.length === 0) return previous;
   let log = previous;
   for (const event of events) {
+    if (event.kind === "hit" && event.targetId === playerId) log = { ...log, lastHurtBy: { ...log.lastHurtBy, [event.playerId]: event.weapon } };
     if (event.kind === "spawned" && event.playerId === playerId) log = NO_FIGHT;
     else if (event.kind === "shot" && event.playerId === playerId) log = { ...log, shots: log.shots + 1 };
     else if (event.kind === "hit" && event.targetId === playerId && event.playerId !== playerId) {
@@ -77,6 +82,9 @@ export function followFight(previous: FightLog, events: readonly SimEvent[], sna
         damage: log.damage + event.damage,
         lastHit: { ...log.lastHit, [event.targetId]: { weapon: event.weapon, metres } },
       };
+    } else if (event.kind === "wrecked" && event.playerId === playerId) {
+      const weapon = event.byId === null ? undefined : log.lastHurtBy[event.byId];
+      log = { ...log, wreckedBy: event.byId !== null && weapon ? { id: event.byId, weapon } : null };
     } else if (event.kind === "wrecked" && event.byId === playerId && event.playerId !== playerId) {
       const medal = medalFor(log, event.playerId, event.tick, player.health / player.maxHealth);
       const wrecked = snapshot.vehicles.find((car) => car.playerId === event.playerId);
@@ -93,6 +101,24 @@ export function followFight(previous: FightLog, events: readonly SimEvent[], sna
     }
   }
   return log;
+}
+
+/** Who wrecked the player's car, with what, and how much health that car had left. Null when the car was not wrecked by anyone. */
+export function wreckLine(log: FightLog, snapshot: CombatSnapshot, playerId: string): string | null {
+  const by = log.wreckedBy;
+  if (!by) return null;
+  if (by.id === playerId) return by.weapon === "mine" ? "Your own mine wrecked you." : "You wrecked your own car.";
+  const car = snapshot.vehicles.find((other) => other.playerId === by.id);
+  const name = car?.role === "rammer" ? "The Rammer" : car ? CAR_NAMES[car.kind] : "Another car";
+  const what: Record<WeaponKind, string> = {
+    gun: `${name}'s guns wrecked you.`,
+    missile: `${name}'s missile wrecked you.`,
+    special: `${name}'s shockwave wrecked you.`,
+    mine: `You drove onto ${name}'s mine.`,
+    ram: `${name} rammed you.`,
+  };
+  const left = car?.alive && car.maxHealth > 0 ? ` ${name} had ${Math.round((100 * car.health) / car.maxHealth)}% left.` : "";
+  return `${what[by.weapon]}${left}`;
 }
 
 /** The call on the screen now. It plays out in full, also when the wreck that earned it ended the match. */

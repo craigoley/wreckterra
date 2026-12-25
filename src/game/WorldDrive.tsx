@@ -18,7 +18,7 @@ import type { DriveCityLoader } from "../ui/StartScreen";
 import type { FrameShift } from "./ChaseCamera";
 import type { DrivingControls } from "./input";
 import { RUNNING, type LifecycleState } from "./lifecycle";
-import { followFight, NO_FIGHT, type FightLog } from "./fight";
+import { followFight, NO_FIGHT, wreckLine, type FightLog } from "./fight";
 import { DriveHud, PauseButton, PausePanel, SoundSwitch } from "./Hud";
 import { usePauseKeys } from "./pause";
 import { cuesFor } from "./sound";
@@ -277,6 +277,7 @@ export default function WorldDrive(props: WorldDriveProps) {
   const [page, setPage] = useState<LifecycleState>(RUNNING);
   const [edge, setEdge] = useState<Edge | null>(null);
   const [wrecked, setWrecked] = useState(false);
+  const [wreckedBy, setWreckedBy] = useState<string | null>(null);
   const [wrecks, setWrecks] = useState(0);
   const [failure, setFailure] = useState<string | null>(null);
   const hudFeed = useRef<HudFeed>({ snapshot: null, fight: NO_FIGHT, listeners: new Set() });
@@ -330,7 +331,7 @@ export default function WorldDrive(props: WorldDriveProps) {
         let credited = 0;
         for (const event of events) {
           if (event.kind !== "wrecked") continue;
-          if (event.playerId === PLAYER_ID) setWrecked(true);
+          if (event.playerId === PLAYER_ID) { setWreckedBy(wreckLine(hudFeed.current.fight, snapshot, PLAYER_ID)); setWrecked(true); }
           else if (event.byId === PLAYER_ID && snapshot.vehicles.some((car) => car.bot && car.playerId === event.playerId)) credited += 1;
         }
         if (credited > 0) setWrecks((count) => count + credited);
@@ -362,6 +363,7 @@ export default function WorldDrive(props: WorldDriveProps) {
     driveRef.current?.driveOn();
     controls.clear();
     setWrecked(false);
+    setWreckedBy(null);
   };
   const retry = edge?.retry;
   const pause = () => { if (!wrecked) runtimeRef.current?.hold(); };
@@ -383,6 +385,7 @@ export default function WorldDrive(props: WorldDriveProps) {
       {scene && !wrecked && <LiveTouchControls feed={hudFeed.current} controls={controls} />}
       {wrecked && !page.paused && <div className="world-drive-wrecked">
         <p role="status">Wrecked</p>
+        {wreckedBy && <p className="world-drive-wrecked-by">{wreckedBy}</p>}
         <button type="button" onClick={driveOn}>Drive on</button>
       </div>}
       {page.paused && page.graphics === "ok" && <PausePanel onResume={resume} />}
