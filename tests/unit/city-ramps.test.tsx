@@ -184,8 +184,8 @@ it("WRECK-T62: Training and World Drive replay exactly as before", () => {
   // scripted drive differed from the one they were taken with). Neither mode loads a ramp (cityPlace skips cityRamps
   // for Training and World Drive, and their driveCity path is unchanged with no ramps), and traceHash checks that
   // no car leaves the ground and no launch comes. Taken again when Midtown's map gained its missing landmarks; src/sim
-  // did not change.
-  expect(traceHash({ seed: 26, training: true })).toBe("4c7c362ac404e0cc5aa19f93fab5050ad27ce66946ccca7d0c71a52732e55f8b");
-  expect(traceHash({ seed: 26, freeDrive: { ...drive, encounter: { bots: 2 } } })).toBe("7e3887d25b36113d8de9cb994edc010123f2052afbaf2a1abf5590efc4c04736");
+  // did not change then. Taken again on purpose when cars became nearly as fast off the road as on it, and rivals stopped circling.
+  expect(traceHash({ seed: 26, training: true })).toBe("e556ed310cf64c72ffbd19f93d4a0bd0f6afad9942afb5cfcbb2471be571cf80");
+  expect(traceHash({ seed: 26, freeDrive: { ...drive, encounter: { bots: 2 } } })).toBe("8edc4321d176800a6ecf04038d8e9fd9f8eb70d792c0cce07c738984b302b1a3");
   expect(MATCH_TICKS).toBeGreaterThan(1800);
 }, 30_000);

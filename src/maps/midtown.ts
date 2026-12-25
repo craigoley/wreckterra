@@ -307,8 +307,12 @@ export const CITY_SPEED_SCALE = 1.6;
 export const CITY_ACCEL_SCALE = 1.5;
 const BRAKE_DECELERATION = 38;
 const DRAG = 0.35;
-const OFFROAD_DRAG = 1.6;
-const OFFROAD_SPEED_KEPT = 0.6;
+/**
+ * Off the road a car keeps this share of its top speed. The extra drag must stay small enough for every engine to reach
+ * that: at 1.6 it held every car to a third of its road speed, whatever the share said.
+ */
+export const OFFROAD_SPEED_KEPT = 0.9;
+export const OFFROAD_DRAG = 0.15;
 const GRIP_RATE = 7;
 const DRIFT_GRIP_RATE = 1.4;
 const HIT_RADIUS = 1.05;

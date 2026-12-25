@@ -50,8 +50,8 @@ it("WRECK-T28: a free drive without an encounter replays exactly as before", () 
   const baseline = [replay({}), replay({ start })];
   expect([replay({ encounter: undefined }), replay({ start, encounter: undefined })]).toEqual(baseline);
   const trace = JSON.stringify(baseline, (_key, value) => typeof value === "number" ? Number(value.toFixed(6)) : value);
-  // Captured on e80f623 with the WRECK-T26 simulation.
-  expect(createHash("sha256").update(trace).digest("hex")).toBe("a91a56a95ee77984c5f497db3ff0a8f41d1fca1e31a93d5dfad591d1d1a9f10e");
+  // Taken again on purpose when cars became nearly as fast off the road as on it.
+  expect(createHash("sha256").update(trace).digest("hex")).toBe("49314fabbf31e4c4b46f1a8f65784c824deb5d20407e7fc64e468b95990b46d2");
 });
 
 it("WRECK-T28: an encounter puts armed bots on the streets away from the entry and never ends the drive", () => {

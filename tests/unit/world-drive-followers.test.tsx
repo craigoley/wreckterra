@@ -42,7 +42,8 @@ vi.mock(import("../../src/sim/combat"), async (original) => {
       { ...behind(first!, stage.near), health: 55, missiles: 2, specialCooldown: 123 },
       behind(second!, stage.far),
     ];
-    return { ...snapshot, vehicles: [car!, ...stage.placed] };
+    // An undamaged car: the drive back must not depend on how the fight went so far.
+    return { ...snapshot, vehicles: [{ ...car!, health: car!.maxHealth }, ...stage.placed] };
   };
   return {
     ...real,

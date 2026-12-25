@@ -21,6 +21,8 @@ export interface BotNav {
    * look-ahead along the street path, and the next sharp corner on it (how far, how sharp) if any.
    */
   steer(x: number, z: number, gx: number, gz: number, heading: number, speed: number): { x: number; z: number; corner?: { distance: number; angle: number } } | null;
+  /** Is this spot on a street? */
+  onStreet(x: number, z: number): boolean;
   /** A car can get from one place to the other by street, without a building in the way. */
   joined(ax: number, az: number, bx: number, bz: number): boolean;
   /** A street spot near (x, z) that a threat at (tx, tz) cannot see, or null when there is none. */
@@ -78,7 +80,10 @@ const WAIT_CONE = 0.45;
 const COVER_TICKS = 150;
 const COVER_COOLDOWN_TICKS = 600;
 const STUCK_TICKS = 30;
+/** A stuck bot backs off for this long, and in a city up to twice as long: two that block each other must not move in step. */
 const REVERSE_TICKS = 40;
+/** A bot that has turned at full lock beside its target for this long is going round in circles: it backs up instead. */
+const CIRCLING_TICKS = 150;
 
 function wrap(angle: number): number {
   let a = angle;
@@ -107,6 +112,8 @@ const CORNER_MIN_ANGLE = 0.5;
 const CORNER_SCAN_M = 90;
 /** Inside this distance, with nothing in the way, a bot drives straight at its goal instead of by street. */
 const DIRECT_M = 26;
+/** Off the street a rival drives no faster than this, in metres per second, unless it chases a car that does. */
+const OFF_STREET_SPEED = 11;
 /** The braking a bot plans a corner with, m/s squared: well under what the car can do. */
 const PLANNED_BRAKE = 24;
 /** Cell edge of the street-segment grid, metres. */
@@ -264,6 +271,7 @@ export function createStreetNav(city: CityData, geometry: CityGeometry): BotNav 
       }
       return { x: aim.x, z: aim.z, corner };
     },
+    onStreet: geometry.onRoad,
     joined: (ax, az, bx, bz) => route(ax, az, bx, bz)?.blocked === false,
     coverSpot(x, z, tx, tz) {
       let best: { x: number; z: number } | null = null;
@@ -302,6 +310,7 @@ export function createBotBrain(
   let coverUntil = 0;
   let coverReadyAt = 0;
   let stuck = 0;
+  let circling = 0;
   let reverseUntil = 0;
   let reverseSteer = 1;
 
@@ -386,7 +395,7 @@ export function createBotBrain(
       const weaving = !rammer && !minelayer && target !== null && goal === target && distance < 24 && (weaveUntil - tick) % 100 < 35;
 
       if (stuck >= STUCK_TICKS && tick >= reverseUntil) {
-        reverseUntil = tick + REVERSE_TICKS;
+        reverseUntil = tick + REVERSE_TICKS + (nav ? Math.floor(rng() * REVERSE_TICKS) : 0);
         reverseSteer = rng() < 0.5 ? -1 : 1;
         stuck = 0;
       }
@@ -448,7 +457,17 @@ export function createBotBrain(
           command.throttle = 0;
           command.brake = true;
         }
+        const chasing = target !== null && goal === target && Math.abs(target.speed) > OFF_STREET_SPEED;
+        if (nav && !charging && !chasing && self.speed > OFF_STREET_SPEED && !nav.onStreet(self.x, self.z)) command.throttle = 0;
         if (holdPosition) command.brake = true;
+      }
+
+      // Two cars can circle each other for good, neither getting its nose round: back up and turn the nose in reverse.
+      circling = nav && goal === target && distance < DIRECT_M && Math.abs(command.steer) === 1 ? circling + 1 : 0;
+      if (circling >= CIRCLING_TICKS) {
+        circling = 0;
+        reverseUntil = tick + REVERSE_TICKS + Math.floor(rng() * REVERSE_TICKS);
+        reverseSteer = -command.steer;
       }
 
       if (command.throttle > 0.2 && Math.abs(self.speed) < 1.5) stuck += 1;

@@ -368,6 +368,8 @@ describe("WRECK-T13: a fast city match with bots on the streets", () => {
         for (const bot of s.vehicles.filter((v) => v.bot && v.alive)) {
           // Far from the player a bot is travelling, not fighting: that is where it must keep to the road.
           if (Math.hypot(bot.x - me(s).x, bot.z - me(s).z) <= 30) continue;
+          // Rivals fight each other too, and such a fight may end up on a square.
+          if (s.vehicles.some((v) => v.alive && v.playerId !== bot.playerId && Math.hypot(v.x - bot.x, v.z - bot.z) <= 15)) continue;
           seedSamples += 1;
           if (geometry.roadDistance(bot.x, bot.z) < 12) seedOn += 1;
         }
