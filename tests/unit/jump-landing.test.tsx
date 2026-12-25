@@ -1,0 +1,131 @@
+import { readFileSync } from "node:fs";
+import { afterEach, expect, it, vi } from "vitest";
+import { hasLanded, LANDING_PUFFS, LANDING_SHAKE, landingDust, landingShake } from "../../src/game/landing";
+import { createMatchSound } from "../../src/game/sound";
+import type { CityData } from "../../src/maps/city-compiler";
+import { parseCity } from "../../src/maps/midtown";
+import { createCityMatch, PLAYER_ID, type CityMatchAuthority } from "../../src/sim/combat";
+import { CONTRACT_VERSION, TICK_SECONDS, type CombatVehicleState, type SimEvent } from "../../src/sim/contracts";
+
+const midtown = parseCity(JSON.parse(readFileSync("public/maps/midtown/city.json", "utf8")));
+
+/** A straight street along x with no buildings (as tests/unit/city-ramps.test.tsx builds): the ramp lies ahead of the player. */
+function street(player: { x: number; z: number; heading: number }, width = 80, half = 340): CityData {
+  const road = { ...midtown.roads[0]!, points: [[-half, 0], [half, 0]] as [number, number][], nodeIds: [1, 2], width };
+  return {
+    ...midtown,
+    bounds: { minX: -350, maxX: 350, minZ: -350, maxZ: 350 },
+    buildings: [], parks: [], sidewalks: [], trees: [], lamps: [], roads: [road],
+    graph: { nodes: [{ id: 1, x: -half, z: 0 }, { id: 2, x: half, z: 0 }], edges: [{ from: 0, to: 1, length: 2 * half, roadId: road.id, width }] },
+    spawns: [player, ...[300, 310, 320, 330].map((x) => ({ x, z: 0, heading: -Math.PI / 2 }))],
+  };
+}
+
+function step(match: CityMatchAuthority, throttle: number): SimEvent[] {
+  match.submitInput({ v: CONTRACT_VERSION, playerId: PLAYER_ID, tick: match.snapshot().tick, steer: 0, throttle, brake: false });
+  match.advance(TICK_SECONDS);
+  return match.drainEvents();
+}
+
+const parameter = () => ({ value: 1, setValueAtTime: vi.fn(), exponentialRampToValueAtTime: vi.fn(), setTargetAtTime: vi.fn() });
+const audioNode = () => ({ connect: vi.fn(), disconnect: vi.fn() });
+const sourceNode = () => ({ ...audioNode(), start: vi.fn(), stop: vi.fn(), onended: null });
+
+class FakeAudio {
+  state: AudioContextState = "running";
+  currentTime = 10;
+  sampleRate = 24000;
+  destination = audioNode();
+  createGain = vi.fn(() => ({ ...audioNode(), gain: parameter() }));
+  createBiquadFilter = vi.fn(() => ({ ...audioNode(), frequency: parameter(), type: "lowpass" }));
+  createOscillator = vi.fn(() => ({ ...sourceNode(), frequency: parameter() }));
+  createBuffer = vi.fn((_channels: number, length: number) => ({ getChannelData: () => new Float32Array(length) }));
+  createBufferSource = vi.fn(sourceNode);
+}
+
+afterEach(() => vi.restoreAllMocks());
+
+it("WRECK-T63: a car is landed only on the frame its airtime runs out", () => {
+  expect(hasLanded(5, { alive: true, airborne: 0 })).toBe(true);
+  expect(hasLanded(5, { alive: true, airborne: 4 })).toBe(false);
+  expect(hasLanded(0, { alive: true, airborne: 0 })).toBe(false);
+  expect(hasLanded(undefined, { alive: true, airborne: 0 })).toBe(false);
+  expect(hasLanded(5, { alive: false, airborne: 0 })).toBe(false);
+});
+
+it("WRECK-T63: a real jump in a city match ends in exactly one landing", () => {
+  const match = createCityMatch(street({ x: -60, z: 0, heading: Math.PI / 2 }), { seed: 62 });
+  let before: CombatVehicleState = match.snapshot().vehicles[0]!;
+  let launchedAt: number | null = null;
+  const landings: number[] = [];
+  for (let t = 0; t < 600; t += 1) {
+    const events = step(match, 1);
+    const tick = match.snapshot().tick;
+    if (launchedAt === null && events.some((e) => e.kind === "launch" && e.playerId === PLAYER_ID)) launchedAt = tick;
+    const car = match.snapshot().vehicles[0]!;
+    if (hasLanded(before.airborne, car)) landings.push(tick);
+    before = car;
+  }
+  expect(launchedAt).not.toBeNull();
+  expect(landings).toHaveLength(1);
+  expect(landings[0]!).toBeGreaterThan(launchedAt!);
+});
+
+it("WRECK-T63: the player's landing plays one thud and the sound switch silences it", () => {
+  const car = (airborne: number) => ({ kind: "switchback" as const, speed: 20, boost: 0, alive: true, airborne });
+  const thuds = (muted: boolean) => {
+    const audio = new FakeAudio();
+    const sound = createMatchSound({ context: () => audio as unknown as AudioContext, muted });
+    sound.engine(car(0));
+    sound.engine(car(20));
+    const before = audio.createBufferSource.mock.calls.length;
+    sound.engine(car(1));
+    expect(audio.createBufferSource).toHaveBeenCalledTimes(before);
+    sound.engine(car(0));
+    sound.engine(car(0));
+    return { audio, sound, noise: audio.createBufferSource.mock.calls.length - before };
+  };
+  // The landed voice is the only voice with a noise burst here: one thud is one noise source.
+  const loud = thuds(false);
+  expect(loud.noise).toBe(1);
+  expect(thuds(true).noise).toBe(0);
+  expect(thuds(true).audio.createOscillator).not.toHaveBeenCalled();
+  // After clear(), a car first seen on the ground does not thud.
+  loud.sound.engine(car(20));
+  loud.sound.clear();
+  const noise = loud.audio.createBufferSource.mock.calls.length;
+  loud.sound.engine(car(0));
+  expect(loud.audio.createBufferSource).toHaveBeenCalledTimes(noise);
+  // A broken engine note never silences the landing.
+  const broken = new FakeAudio();
+  broken.createBiquadFilter = vi.fn(() => { throw new Error("no filter"); });
+  vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  const sound = createMatchSound({ context: () => broken as unknown as AudioContext, muted: false });
+  sound.engine(car(20));
+  sound.engine(car(0));
+  expect(broken.createBufferSource).toHaveBeenCalledTimes(1);
+});
+
+it("WRECK-T63: a landing raises dust round the car and jolts the camera only for the player and only without less motion", () => {
+  const car = { x: 12, z: -7, heading: 0.8 };
+  const puffs = landingDust(car);
+  expect(puffs).toHaveLength(LANDING_PUFFS);
+  expect(landingDust(car)).toEqual(puffs);
+  for (const puff of puffs) {
+    const dx = puff.x - car.x;
+    const dz = puff.z - car.z;
+    expect(Math.hypot(dx, dz)).toBeCloseTo(1.3, 6);
+    const speed = Math.hypot(puff.vx, puff.vz);
+    expect(speed).toBeGreaterThanOrEqual(3 - 1e-9);
+    expect(speed).toBeLessThanOrEqual(4 + 1e-9);
+    // Moving outward: along the way from the centre.
+    expect(puff.vx * dx + puff.vz * dz).toBeGreaterThan(0);
+  }
+  // Spread evenly round the car: the puffs' average position is its centre.
+  expect(puffs.reduce((sum, p) => sum + p.x, 0) / puffs.length).toBeCloseTo(car.x, 6);
+  expect(puffs.reduce((sum, p) => sum + p.z, 0) / puffs.length).toBeCloseTo(car.z, 6);
+
+  expect(landingShake({ playerId: PLAYER_ID }, PLAYER_ID, false)).toBe(LANDING_SHAKE);
+  expect(landingShake({ playerId: "bot-1" }, PLAYER_ID, false)).toBe(0);
+  expect(landingShake({ playerId: PLAYER_ID }, PLAYER_ID, true)).toBe(0);
+});
