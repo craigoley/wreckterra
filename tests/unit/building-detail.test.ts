@@ -2,7 +2,7 @@ import { fromGeojsonVt } from "@maplibre/vt-pbf";
 import { describe, expect, it, vi } from "vitest";
 import { cityCacheKey, createMemoryStore, writeCachedCity } from "../../src/maps/city-cache";
 import { DETAIL_CATALOG_URL, fetchBuildingDetail } from "../../src/maps/detail-tiles";
-import { fetchTileFeatures, TILEJSON_URL } from "../../src/maps/live-tiles";
+import { DETAIL_GRACE_MS, fetchTileFeatures, TILEJSON_URL } from "../../src/maps/live-tiles";
 import { buildTileCity, lonLatToTile, loadLiveCity, OPENMAPTILES_ATTRIBUTION, tilePointToLonLat, type TileFeature, type TileSet } from "../../src/maps/tile-city";
 
 const EXTENT = 4096;
@@ -150,6 +150,40 @@ describe("building detail for any place", () => {
     const settled = await visit();
     expect(settled).toMatchObject({ from: "cache" });
     expect(settled.ok && settled.city.source.credits).toContain("Overture Maps Foundation");
+    expect(fetchTiles).toHaveBeenCalledTimes(2);
+  });
+
+  it("gives a waiting player the place without its detail after a second, and asks for it again next time", async () => {
+    const osm = (async (input: RequestInfo | URL) => String(input) === TILEJSON_URL
+      ? Response.json({ tiles: ["https://tiles.example/planet/v1/{z}/{x}/{y}.pbf"] })
+      : new Response(null, { status: 404 })) as typeof fetch;
+    vi.useFakeTimers();
+    try {
+      let arrive!: (detail: { release: string; features: TileFeature[] }) => void;
+      const detail = () => new Promise<{ release: string; features: TileFeature[] }>((resolve) => { arrive = resolve; });
+      const waited = fetchTileFeatures(request, { fetchImpl: osm, detail });
+      await vi.advanceTimersByTimeAsync(DETAIL_GRACE_MS + 1);
+      expect(await waited).toMatchObject({ detailLate: true });
+
+      // Built ahead of Play, nobody waits, so slow detail is worth waiting for.
+      const ahead = fetchTileFeatures(request, { fetchImpl: osm, detail, waiting: new Promise<void>(() => {}) });
+      await vi.advanceTimersByTimeAsync(5 * DETAIL_GRACE_MS);
+      arrive({ release: RELEASE, features: [] });
+      expect((await ahead).detail).toEqual({ release: RELEASE, features: [] });
+
+      // Until the player presses Play.
+      let press!: () => void;
+      const pressed = fetchTileFeatures(request, { fetchImpl: osm, detail, waiting: new Promise<void>((resolve) => { press = resolve; }) });
+      await vi.advanceTimersByTimeAsync(2 * DETAIL_GRACE_MS);
+      press();
+      await vi.advanceTimersByTimeAsync(DETAIL_GRACE_MS + 1);
+      expect(await pressed).toMatchObject({ detailLate: true });
+    } finally {
+      vi.useRealTimers();
+    }
+    const cache = createMemoryStore();
+    const fetchTiles = vi.fn(async (): Promise<TileSet> => ({ ...tiles(), detailLate: true }));
+    for (let visit = 1; visit <= 2; visit += 1) expect(await loadLiveCity(center, { cache, fetchTiles })).toMatchObject({ ok: true, from: "network" });
     expect(fetchTiles).toHaveBeenCalledTimes(2);
   });
 });

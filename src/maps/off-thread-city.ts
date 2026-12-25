@@ -15,9 +15,9 @@ function reportFeatures(report: Report, count: number): void {
   report(`Building the city from ${count} map features…`);
 }
 
-async function buildOnMainThread(request: TileRequest, report: Report): Promise<PreparedTileCity> {
+async function buildOnMainThread(request: TileRequest, report: Report, waiting?: Promise<void>): Promise<PreparedTileCity> {
   const { fetchTileFeatures } = await import("./live-tiles");
-  const tiles = await fetchTileFeatures(request);
+  const tiles = await (waiting ? fetchTileFeatures(request, { waiting }) : fetchTileFeatures(request));
   reportFeatures(report, tiles.features.length);
   return { tileVersion: tiles.tileVersion, built: buildTileCity(tiles, request.center) };
 }
@@ -54,7 +54,7 @@ export function createOffThreadCityBuild(makeWorker: () => CityWorker | null = m
     pending.clear();
   }
 
-  return async (request: TileRequest, report: Report): Promise<PreparedTileCity> => {
+  return async (request: TileRequest, report: Report, waiting?: Promise<void>): Promise<PreparedTileCity> => {
     if (worker === undefined) {
       try {
         worker = makeWorker();
@@ -69,16 +69,17 @@ export function createOffThreadCityBuild(makeWorker: () => CityWorker | null = m
 
     report("Fetching map tiles…");
     const active = worker;
-    if (!active) return buildOnMainThread(request, report);
+    if (!active) return buildOnMainThread(request, report, waiting);
 
     const id = ++nextId;
     return new Promise<PreparedTileCity>((resolve, reject) => {
       pending.set(id, {
         report, resolve, reject,
-        retryOnMainThread: () => { void buildOnMainThread(request, report).then(resolve, reject); },
+        retryOnMainThread: () => { void buildOnMainThread(request, report, waiting).then(resolve, reject); },
       });
       try {
-        active.postMessage({ id, request });
+        active.postMessage(waiting ? { id, request, ahead: true } : { id, request });
+        void waiting?.then(() => { if (pending.has(id) && worker === active) active.postMessage({ id, hurry: true }); });
       } catch {
         // Treat a synchronous delivery failure like the worker's error events.
         disableWorker();

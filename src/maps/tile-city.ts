@@ -67,6 +67,8 @@ export interface TileSet {
   features: TileFeature[];
   /** Buildings from Overture Maps, tagged as in OpenStreetMap; they replace the tiles' own buildings. */
   detail?: { release: string; features: TileFeature[] };
+  /** The detail was still on its way when a player had waited long enough. */
+  detailLate?: true;
 }
 
 export interface TileRequest { center: LatLon; halfSizeM: number }
@@ -388,7 +390,8 @@ export function buildTileCity(tiles: TileSet, center: LatLon, options: { halfSiz
       ...compiled.source,
       attribution: [OPENMAPTILES_ATTRIBUTION, ...credits].join(", "),
       licence: OPENMAPTILES_LICENCE,
-      credits,
+      // Without credits the place counts as unfinished, and the next visit asks for its detail again.
+      ...(tiles.detailLate ? {} : { credits }),
     },
   };
   return { ok: true, city, stats };
