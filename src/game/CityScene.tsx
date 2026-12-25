@@ -3,10 +3,11 @@ import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type Mutab
 import { BackSide, BufferGeometry, CanvasTexture, Color, DirectionalLight, Float32BufferAttribute, Group, IcosahedronGeometry, InstancedMesh, Mesh, MeshBasicMaterial, MeshLambertMaterial, MeshStandardMaterial, Object3D, PMREMGenerator, RepeatWrapping, Scene, ShapeUtils, SphereGeometry, SRGBColorSpace, Vector2, Vector3, type Material, type PerspectiveCamera, type Texture } from "three";
 import type { Building, CityData, Road, Vec2 } from "../maps/city-compiler";
 import { CITY_PAD_RADIUS, MAX_BOTS, MINE_MAX_LIVE, MINE_TRIGGER_RADIUS, RAMP_AIR_TICKS } from "../sim/combat";
-import type { CombatAuthority, CombatSnapshot, Ramp } from "../sim/contracts";
+import type { CombatAuthority, CombatSnapshot, Ramp, VehicleKind } from "../sim/contracts";
 import type { EventBus } from "../sim/world";
 import { CombatEffects, wantsCalm } from "./CombatEffects";
 import { createCarModel, WHEEL_RADIUS } from "./carModel";
+import { fleetLooks } from "./fight";
 import { angleDelta, ChaseCamera, type CameraRebase, type ChaseTarget, type FrameShift } from "./ChaseCamera";
 import { cityLook, type CityLook } from "./cityLook";
 import { createCityMaterials, createSkyGeometry, FACADE_PALETTES, facadeVariant, GROUND_FLOOR_M, ROAD_TILE_M, TILE_HEIGHT_M, TILE_WIDTH_M, type CityMaterials } from "./cityMaterials";
@@ -476,15 +477,29 @@ function Hub({ match, live, pose, shift, rebase }: {
   return null;
 }
 
-export interface FleetEntry { id: string; kind: string; bot: boolean; role?: "rammer" | "minelayer" }
+export interface FleetEntry { id: string; kind: VehicleKind; bot: boolean; role?: "rammer" | "minelayer" }
 
 /** Paint for a rival that drives the player's own kind of car. */
 const RIVAL_PAINT = "#8a5cc4";
 
-/** Every car's paint. A rival never wears the player's: in a fight you know your own car by its colour. */
+/** How much of its colour a twin gunner keeps, per channel: dark enough to tell from the first one across the street on a phone. */
+const TWIN_SHADE = 0.55;
+
+/** A "#rrggbb" colour with each channel multiplied by TWIN_SHADE. */
+function darker(hex: string): string {
+  const match = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex);
+  if (!match) return hex;
+  return `#${[match[1]!, match[2]!, match[3]!].map((channel) => Math.floor(parseInt(channel, 16) * TWIN_SHADE).toString(16).padStart(2, "0")).join("")}`;
+}
+
+/** Every car's paint, from the same rule that names it (fleetLooks). A rival never wears the player's: in a fight you know your own car by its colour. */
 export function fleetPaint(fleet: readonly FleetEntry[], colors: Record<string, string>): Record<string, string> {
-  const mine = fleet.find((entry) => !entry.bot)?.kind;
-  return Object.fromEntries(fleet.map((entry) => [entry.id, entry.bot && entry.kind === mine ? RIVAL_PAINT : colors[entry.kind] ?? "#cccccc"]));
+  const looks = fleetLooks(fleet);
+  return Object.fromEntries(fleet.map((entry) => {
+    const shade = looks[entry.id]?.shade ?? "plain";
+    const base = shade === "rival" || shade === "dark-rival" ? RIVAL_PAINT : colors[entry.kind] ?? "#cccccc";
+    return [entry.id, shade === "dark" || shade === "dark-rival" ? darker(base) : base];
+  }));
 }
 
 const SEE_THROUGH = 0.22;

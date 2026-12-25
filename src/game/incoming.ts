@@ -50,7 +50,7 @@ export function lockedOnPlayer(snapshot: CombatSnapshot, playerId: string): Lock
       const ahead = dx * Math.sin(me.heading) + dz * Math.cos(me.heading);
       const right = dz * Math.sin(me.heading) - dx * Math.cos(me.heading);
       const degrees = Math.round((Math.atan2(right, ahead) * 180) / Math.PI);
-      return { id: car.playerId, name: carName(car), angle: degrees === -180 ? 180 : degrees + 0, metres: Math.hypot(dx, dz) };
+      return { id: car.playerId, name: carName(car, snapshot.vehicles), angle: degrees === -180 ? 180 : degrees + 0, metres: Math.hypot(dx, dz) };
     })
     .sort((a, b) => a.metres - b.metres);
 }
