@@ -66,10 +66,14 @@ it("WRECK-T26: a match without free drive replays exactly as before", () => {
   // only) and car-to-car impacts (WRECK-T44).
   // WRECK-T51 re-pinned this on purpose: the Minelayer joined the level matches and changed their part of
   // the trace; training has no Minelayer, so training's part is unchanged.
-  expect(traceHash(baseline.slice(1))).toBe("f4fc43e191d5bd9075d5dc5a3da809bad0829cfc5e39f37cd227b21ae60bc0af");
+  // WRECK-T62 re-pinned it on purpose too: see the Easy pin below.
+  expect(traceHash(baseline.slice(1))).toBe("f8eef04b669ca7a70b1f02f19e881c93babb308348ca06f8d40bcc9880e3adb7");
   // Easy: pinned again on purpose when its bots began to take turns to shoot.
   // WRECK-T51 re-pinned this on purpose too: the Minelayer joined the Easy level match.
-  expect(traceHash(baseline.slice(0, 1))).toBe("3d05b2f0b93e677c60c11756ae63c70e5c611dfc23343298d366d290a9d1b421");
+  // WRECK-T62 re-pinned this on purpose: level matches now have three jump ramps and cars launch from them.
+  // Training has no ramps, so its part is unchanged (tests/unit/city-ramps.test.tsx pins its trace and World
+  // Drive's from before ramps).
+  expect(traceHash(baseline.slice(0, 1))).toBe("f14b0af11628e9a74c3e6e353e88cbfecddc5c6d0afa24c2939e7e15f0d2fa60");
 }, 30_000);
 
 function cell(lattice: ReturnType<typeof createCellLattice>, i: number, j: number) {
