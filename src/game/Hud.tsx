@@ -4,7 +4,7 @@ import { MINE_MAX_LIVE, PLAYER_ID } from "../sim/combat";
 import { TICK_RATE } from "../sim/contracts";
 import { minesOut } from "./TouchControls";
 import { accuracy, currentCall, hurtMarks, MEDALS, NO_FIGHT, type FightLog } from "./fight";
-import { incomingMissiles } from "./incoming";
+import { incomingMissiles, lockedOnPlayer } from "./incoming";
 import { TRAINING_STEPS, type TrainingDone } from "./training";
 
 const SPECIAL_NAMES: Record<SpecialKind, string> = { repair: "Repair kit", shockwave: "Shockwave", afterburner: "Afterburner" };
@@ -17,7 +17,7 @@ function clock(seconds: number): string {
 const RADAR_METRES = 160;
 const RADAR_RADIUS = 46;
 
-interface RadarMark { id: string; pickup: "health" | "other" | null; x: number; y: number; far: boolean; locked: boolean; rammer?: boolean; minelayer?: boolean; missile?: boolean }
+interface RadarMark { id: string; pickup: "health" | "other" | null; x: number; y: number; far: boolean; locked: boolean; rammer?: boolean; minelayer?: boolean; missile?: boolean; lockingYou?: boolean }
 
 /** Where each ready pickup and living bot sits on the radar, relative to the car; null with no player car. */
 function radarMarks(snapshot: CombatSnapshot): RadarMark[] | null {
@@ -36,9 +36,10 @@ function radarMarks(snapshot: CombatSnapshot): RadarMark[] | null {
     if (far) { px = (px / length) * RADAR_RADIUS; py = (py / length) * RADAR_RADIUS; }
     return { x: px, y: py, far };
   };
+  const lockers = new Set(lockedOnPlayer(snapshot, PLAYER_ID).map((locker) => locker.id));
   return [
     ...snapshot.pickups.filter((p) => p.ready).map((p) => ({ id: p.id, pickup: p.kind === "health" ? "health" as const : "other" as const, ...place(p.x, p.z), locked: false })),
-    ...snapshot.vehicles.filter((v) => v.bot && v.alive).map((v) => ({ id: v.playerId, pickup: null, ...place(v.x, v.z), locked: me.lockId === v.playerId, ...(v.role === "rammer" ? { rammer: true } : {}), ...(v.role === "minelayer" ? { minelayer: true } : {}) })),
+    ...snapshot.vehicles.filter((v) => v.bot && v.alive).map((v) => ({ id: v.playerId, pickup: null, ...place(v.x, v.z), locked: me.lockId === v.playerId, ...(v.role === "rammer" ? { rammer: true } : {}), ...(v.role === "minelayer" ? { minelayer: true } : {}), ...(lockers.has(v.playerId) ? { lockingYou: true } : {}) })),
     ...incomingMissiles(snapshot, PLAYER_ID).flatMap((incoming) => {
       const missile = snapshot.missiles.find((m) => m.id === incoming.id);
       return missile ? [{ id: `missile-${incoming.id}`, pickup: null, ...place(missile.x, missile.z), locked: false, missile: true }] : [];
@@ -62,6 +63,9 @@ const RadarView = memo(function RadarView({ marks }: { marks: RadarMark[] }) {
       ) : (
         <circle key={m.id} cx={m.x} cy={m.y} r={m.far ? 3 : 4} fill="#e8553f" stroke={m.locked ? "#ffffff" : "none"} strokeWidth="1.5" />
       ))}
+      {marks.filter((m) => m.lockingYou).map((m) => (
+        <circle key={`locking-${m.id}`} className="radar-locking" role="img" aria-label="Locking on you" cx={m.x} cy={m.y} r="7.5" fill="none" stroke="#ff2a1a" strokeWidth="1.6" />
+      ))}
       {marks.filter((m) => m.missile).map((m) => (
         <circle key={m.id} className="radar-missile" role="img" aria-label="Missile" cx={m.x} cy={m.y} r={m.far ? 2 : 2.6} fill="#ff2a1a" stroke="#ffffff" strokeWidth="0.8" />
       ))}
@@ -70,7 +74,7 @@ const RadarView = memo(function RadarView({ marks }: { marks: RadarMark[] }) {
   );
 }, (before, after) => before.marks.length === after.marks.length && before.marks.every((m, i) => {
   const n = after.marks[i]!;
-  return m.id === n.id && m.pickup === n.pickup && m.x === n.x && m.y === n.y && m.far === n.far && m.locked === n.locked && m.rammer === n.rammer && m.minelayer === n.minelayer && m.missile === n.missile;
+  return m.id === n.id && m.pickup === n.pickup && m.x === n.x && m.y === n.y && m.far === n.far && m.locked === n.locked && m.rammer === n.rammer && m.minelayer === n.minelayer && m.missile === n.missile && m.lockingYou === n.lockingYou;
 }));
 
 /** Bots and pickups around you, in the direction you are facing, so a fight in the streets is never lost behind a block. */
@@ -106,6 +110,13 @@ function MissileWarning({ snapshot }: { snapshot: CombatSnapshot }) {
   // then the text drops below the ring, which no arrow ever reaches.
   const lane = missiles.some((missile) => Math.abs(missile.angle) <= AHEAD_ARROW_DEGREES) ? "below-ring" : "below-ram";
   return <p className="missile-warning" data-lane={lane} aria-live="assertive" hidden={!flying}>{flying ? "Missile incoming!" : ""}</p>;
+}
+
+/** "<name> has a lock on you" while a bot that can fire holds a lock on the car; "Missile incoming!" takes over once one flies. */
+function LockWarning({ snapshot }: { snapshot: CombatSnapshot }) {
+  const lockers = incomingMissiles(snapshot, PLAYER_ID).length > 0 ? [] : lockedOnPlayer(snapshot, PLAYER_ID);
+  const text = lockers.length === 0 ? "" : lockers.length === 1 ? `${lockers[0]!.name} has a lock on you` : `${lockers.length} cars have a lock on you`;
+  return <p className="lock-warning" aria-live="polite" hidden={lockers.length === 0}>{text}</p>;
 }
 
 /** How far either side of straight ahead an arrow can still reach the text's usual place under the Rammer warning. */
@@ -256,6 +267,7 @@ export function DriveHud({ snapshot, fight = NO_FIGHT }: { snapshot: CombatSnaps
       <CarPanel player={player} mines={minesOut(snapshot)} />
       <ScanPanel snapshot={snapshot} player={player} />
       <MissileWarning snapshot={snapshot} />
+      <LockWarning snapshot={snapshot} />
       <FightOverlay snapshot={snapshot} fight={fight} />
     </div>
   );
@@ -287,6 +299,7 @@ export function Hud({ snapshot, fight = NO_FIGHT, onRestart, muted, onToggleSoun
         <RamWarning snapshot={snapshot} />
       </div>
       <MissileWarning snapshot={snapshot} />
+      <LockWarning snapshot={snapshot} />
       <div className="hud-actions">
         {onPause && <PauseButton onPause={onPause} />}
         <SoundSwitch muted={muted} onToggle={onToggleSound} />
