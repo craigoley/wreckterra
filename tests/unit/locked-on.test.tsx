@@ -34,7 +34,9 @@ function scene(bots: Record<string, Bot>, options: { playerAlive?: boolean; miss
   return { ...snapshot, vehicles, missiles: options.missiles ?? [] };
 }
 
-const hud = (snapshot: CombatSnapshot) => <Hud snapshot={snapshot} onRestart={vi.fn()} muted onToggleSound={vi.fn()} />;
+const hud = (snapshot: CombatSnapshot, fight: FightLog = NO_FIGHT) => <Hud snapshot={snapshot} fight={fight} onRestart={vi.fn()} muted onToggleSound={vi.fn()} />;
+/** A fight log in which the car with this id has just hit the player. */
+const hurtBy = (fromId: string): FightLog => ({ ...NO_FIGHT, hurts: [{ fromId, tick: opening.tick }] });
 const rings = (container: HTMLElement) => container.querySelectorAll(".radar-locking").length;
 const line = (container: HTMLElement) => container.querySelector(".lock-warning")!;
 
@@ -86,6 +88,21 @@ it("WRECK-T61: the match HUD names the bot locked onto the player, rings it on t
   expect(screen.getByText("2 cars have a lock on you")).toBeTruthy();
   expect(rings(view.container)).toBe(2);
 
+  // The locker lands a hit from straight ahead: its red arrow takes the top of the ring, so the line drops below the ring.
+  const ahead = scene({ "bot-1": { ...rivet, z: 40 }, "bot-2": { kind: "voltage", z: -40 } });
+  expect(line(view.container).getAttribute("data-lane")).toBe("below-ram");
+  view.rerender(hud(ahead, hurtBy("bot-1")));
+  expect(view.container.querySelectorAll(".hurt-ring path").length).toBe(1);
+  expect(screen.getByText("Rivet has a lock on you").getAttribute("data-lane")).toBe("below-ring");
+  expect(screen.getByText("Rivet has a lock on you").hasAttribute("hidden")).toBe(false);
+  expect(rings(view.container)).toBe(1);
+  // Any arrow from ahead does it, from a car that holds no lock too; an arrow from behind leaves the line in its place.
+  const behind = scene({ "bot-1": { ...rivet, z: -40 }, "bot-2": { kind: "voltage", z: 40 } });
+  view.rerender(hud(behind, hurtBy("bot-2")));
+  expect(line(view.container).getAttribute("data-lane")).toBe("below-ring");
+  view.rerender(hud(ahead, hurtBy("bot-2")));
+  expect(line(view.container).getAttribute("data-lane")).toBe("below-ram");
+
   view.rerender(hud(scene({ "bot-1": { kind: "rivet", lockId: null }, "bot-2": { kind: "voltage", lockId: null } })));
   expect(screen.queryByText(/have a lock on you|has a lock on you/)).toBeNull();
   expect(line(view.container).hasAttribute("hidden")).toBe(true);
@@ -101,37 +118,24 @@ it("WRECK-T61: the lock warning gives way to Missile incoming! while a missile f
   expect(rings(view.container)).toBe(1);
 });
 
-it("WRECK-T61: the lock line drops below the ring while a hurt arrow from ahead is on it", () => {
-  const tick = opening.tick;
-  const hurt = (fromId: string): FightLog => ({ ...NO_FIGHT, hurts: [{ fromId, tick }] });
-  const lane = (container: HTMLElement) => line(container).getAttribute("data-lane");
-  const ahead = scene({ "bot-1": { kind: "rivet", lockId: PLAYER_ID, z: 40 }, "bot-2": { kind: "voltage", z: -40 } });
-
-  // No arrow, and an arrow from behind, leave the line where it was.
-  const view = render(<Hud snapshot={ahead} fight={NO_FIGHT} onRestart={vi.fn()} muted onToggleSound={vi.fn()} />);
-  expect(lane(view.container)).toBe("below-ram");
-  view.rerender(<Hud snapshot={ahead} fight={hurt("bot-2")} onRestart={vi.fn()} muted onToggleSound={vi.fn()} />);
-  expect(lane(view.container)).toBe("below-ram");
-
-  // A fresh arrow from ahead, from the locker or from any other car, moves it clear of the ring.
-  view.rerender(<Hud snapshot={ahead} fight={hurt("bot-1")} onRestart={vi.fn()} muted onToggleSound={vi.fn()} />);
-  expect(lane(view.container)).toBe("below-ring");
-  expect(screen.getByText("Rivet has a lock on you").hasAttribute("hidden")).toBe(false);
-  const other = scene({ "bot-1": { kind: "rivet", lockId: PLAYER_ID, z: -40 }, "bot-2": { kind: "voltage", z: 40 } });
-  view.rerender(<Hud snapshot={other} fight={hurt("bot-2")} onRestart={vi.fn()} muted onToggleSound={vi.fn()} />);
-  expect(lane(view.container)).toBe("below-ring");
-
-  // The same in World Drive.
-  view.rerender(<DriveHud snapshot={ahead} fight={hurt("bot-1")} />);
-  expect(lane(view.container)).toBe("below-ring");
-  view.rerender(<DriveHud snapshot={ahead} fight={NO_FIGHT} />);
-  expect(lane(view.container)).toBe("below-ram");
-});
-
 it("WRECK-T61: World Drive names the bot locked onto the car", () => {
   const view = render(<DriveHud snapshot={scene({ "bot-1": { kind: "voltage", lockId: PLAYER_ID } })} />);
   expect(screen.getByText("Voltage has a lock on you")).toBeTruthy();
   expect(rings(view.container)).toBe(1);
+
+  // Two lockers, one of which lands a head-on hit: the arrow takes the top of the ring, so the line sits below the ring.
+  const locked = { lockId: PLAYER_ID };
+  const ahead = scene({ "bot-1": { kind: "voltage", ...locked, z: 40 }, "bot-2": { kind: "rivet", ...locked, z: -40 } });
+  view.rerender(<DriveHud snapshot={ahead} />);
+  expect(screen.getByText("2 cars have a lock on you").getAttribute("data-lane")).toBe("below-ram");
+  view.rerender(<DriveHud snapshot={ahead} fight={hurtBy("bot-1")} />);
+  expect(view.container.querySelectorAll(".hurt-ring path").length).toBe(1);
+  expect(screen.getByText("2 cars have a lock on you").getAttribute("data-lane")).toBe("below-ring");
+  expect(rings(view.container)).toBe(2);
+  // An arrow from behind leaves it in its place.
+  view.rerender(<DriveHud snapshot={ahead} fight={hurtBy("bot-2")} />);
+  expect(screen.getByText("2 cars have a lock on you").getAttribute("data-lane")).toBe("below-ram");
+
   view.rerender(<DriveHud snapshot={scene({ "bot-1": { kind: "voltage", lockId: null } })} />);
   expect(screen.queryByText("Voltage has a lock on you")).toBeNull();
   expect(rings(view.container)).toBe(0);
