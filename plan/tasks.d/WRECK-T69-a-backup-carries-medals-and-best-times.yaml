@@ -1,0 +1,89 @@
+- id: WRECK-T69
+  title: Make "Back up or restore progress" carry the medals a player has earned and their own best times at picked places, so restoring a backup on a new phone or after Safari clears the site brings them back with the results
+  repo: wreckterra
+  depends_on: []
+  priority: 1
+  type: implement
+  verify: auto
+  principles:
+    tdd: strict
+  budget_usd: 14
+  risk: high
+  band_meaning: span
+  origin: architect
+  files:
+    - src/progress/backup.ts
+    - src/progress/medals.ts
+    - src/progress/place-bests.ts
+    - src/game/Garage.tsx
+    - tests/unit/backup-books.test.tsx
+  status: queued
+  attempts: 0
+  rationale: |
+    Research: the roadmap (https://github.com/craigoley/wreckterra/blob/HEAD/plan/roadmap.md) lists Decided goal 3, "A reason to return": "Mastery, the city passport and favourite places make a second city worth playing after the first, and no progress is lost to a closed tab", and Decided goal 9: "New records are new entries beside the saved progress. They stay on the device, and what is saved today keeps its entries and its format." This task is for Decided goal 3, for the records that goal 9 added. WebKit's "7-Day Cap on All Script-Writeable Storage" says Safari deletes a site's LocalStorage after seven days of Safari use with no visit to the site (https://webkit.org/blog/10218/full-third-party-cookie-blocking-and-more/), and the roadmap's player is on a phone, so a backup is how that player gets their progress back.
+    What the player notices: the start screen's "Back up or restore progress" panel (src/game/Garage.tsx) says it backs up progress, and the Progress panel tells a player with no saved results to "restore a backup below". But the backup holds only match results. A player who restores it on a new phone, or after Safari has cleared the site, gets their garage points and passport back and loses every medal (WRECK-T58) and every own best time at a place they picked (WRECK-T60). The results then say "New medal" for a medal they had already earned, offer "Go for" a medal they already have, and show "New best here" for a slower time than their old best. After this task, "Show backup" and "Download backup file" also carry the medals and best times. Restoring them brings them back beside the results ("Restored 12 results, 3 medals and 2 best times."), and the panel says what a backup holds. A backup made before this task still restores its results, and an older copy of the game still reads a new backup's results.
+    Settled by lookup: is this already filed or decided? -> not filed, and named as later work twice. WRECK-T58's note: "Left for later tasks: carrying the medal book in a backup (WRECK-T22's export and import cover the profile only)". WRECK-T60's note: "Left for later: carrying the medal and place books in a backup". No shard in plan/tasks.d puts either book in a backup, and src/progress/profile.ts `exportBackup: () => encodeProfile(memory)` writes only `format`, `version` and `matches`.
+    Settled by lookup: which goal comes first? -> goal 3, the earliest goal with work left that can be built now. Goal 1 (World Drive) is reached: WRECK-T26 and T28 to T37 are merged. Goal 2: every line of plan/feel-checklist.md has merged work (T44 bumps, T52 and T53, T57 and T61 warnings, T62 to T64 ramps), and github.com/craigoley/wreckterra/issues has no open issue or play report naming a missed line (0 open, 2026-12-25). Goal 3's results, mastery, passport and favourites are merged (WRECK-T5, T20, T22, T30, T38), but the medal and best-time records added since then are not in its backup, which is this task. Goal 4 comes last and needs the owner (WRECK-T9 reserved). Goals 5 to 9 are reached (T39; T43 and T51; T57 to T61 and T65 to T68; T56; T55, T58 and T60). The roadmap has no Proposed goal.
+    Settled by lookup: does an older copy of the game still read a new backup? -> yes. decodeProfile in src/progress/profile.ts reads only `format`, `version` and `matches` and ignores any other top-level field, so extra `medals` and `placeWins` fields leave the results readable and the format and PROFILE_VERSION 2 unchanged.
+    Settled by lookup: does it change what is saved today? -> no. The save under `wreckterra.profile` keeps writing `encodeProfile(` only. The medal book (`wreckterra.medals.v1`) and the place book (`wreckterra.place-bests.v1`) keep their keys and their `{ version: 1, byMatch }` form. Only the backup text a player copies or downloads gains two fields.
+    Settled by lookup: does anything leave the device? -> no. The backup is text the player copies or a file the browser downloads, as WRECK-T22 made it. Nothing is sent anywhere, as the roadmap's "What a player did is saved on the device only" requires.
+    Settled by lookup: does it clash with open work? -> no. The one open pull request, #232, changes the Vercel build skip and no file here.
+    Docs: README.md does not mention backups, medals or best times (no match for those words), so it needs no change. The one text that misleads a player today, the panel's promise to back up progress, is fixed inside this task.
+    Sizing (Rule 19): risk high, band_meaning span. The backup text (src/progress/backup.ts), the two books' readers it reuses (medals.ts, place-bests.ts) and the panel that shows and restores it (src/game/Garage.tsx) must land together. A backup that carries the books with no restore puts nothing back, and a restore with no books in the backup has nothing to restore.
+  design: |
+    INVARIANT garage-backup: the Progress panel still says what is and is not saved and offers recovery, export and import, and a pasted results-only backup still restores as "Restored 1 result" (WRECK-T5, WRECK-T22).
+    INVARIANT file-restore: a backup chosen as a file still restores its results.
+    INVARIANT save-format: the saved profile keeps its format and PROFILE_VERSION 2, and a save written today still reads back with no migration.
+    INVARIANT medal-book-reads: a garbled or missing medal book still reads as empty and leaves the saved profile alone (WRECK-T58).
+    INVARIANT place-book-reads: a garbled or missing place book still reads as empty and leaves the profile and medal book alone (WRECK-T60).
+    1. src/progress/medals.ts: export `parseMedalBook(value: unknown): MedalBook`, the part of readMedalBook that turns parsed JSON into a book (unknown medal names dropped, matches with none left out). readMedalBook calls it and reads exactly as today.
+    2. src/progress/place-bests.ts: export `parsePlaceBook(value: unknown): PlaceBook` the same way (entries that do not parse dropped). readPlaceBook calls it and reads exactly as today.
+    3. New src/progress/backup.ts:
+       - `export function backupWithBooks(profileText: string, storage?: Storage | null): string`: parses the store's `exportBackup()` text and returns it with two more top-level fields, `medals: { byMatch }` from readMedalBook and `placeWins: { byMatch }` from readPlaceBook. `format`, `version` and `matches` are unchanged.
+       - `export function restoreBooks(text: string, storage?: Storage | null): { medals: number; bestTimes: number }`: reads `medals` and `placeWins` from a backup with parseMedalBook and parsePlaceBook (a missing or garbled field reads as an empty book). It merges them into the device books by match id: an entry already on the device is kept as it is, and each place win goes in through `recordPlaceWin(`, so the MAX_PLACE_WINS cap and the keep-the-fastest rule hold. It saves each book only when it gained an entry, then reads both back. `medals` is the number of distinct medals earned after that read that were not earned before, and `bestTimes` the number of place wins that read back and were not there before, so a storage that refuses the write claims nothing. It never writes `wreckterra.profile`.
+    4. src/game/Garage.tsx Backup panel:
+       - "Show backup" shows `backupWithBooks(store.exportBackup())`. The download link and its file name are unchanged.
+       - "Restore backup" calls `store.importBackup(text)` as today. Only when that succeeds does it call `restoreBooks(` with the same text. The message keeps "Restored N result(s)" and adds ", M medal(s) and K best time(s)" (or only the part that is above zero) before the full stop; with both at zero it is exactly today's message. A backup that is not readable restores nothing, as today.
+       - Under the summary, the panel says: "A backup holds your match results, medals and best times at places you picked."
+    5. src/progress/profile.ts, src/App.tsx, src/sim and the keys and formats of the profile, medal book and place book do not change.
+    6. tests/unit/backup-books.test.tsx, using the real jsdom localStorage and the `device()` store pattern of tests/unit/progress.test.ts, with these exact titles (the acceptance proofs name them):
+       - "WRECK-T69: a backup carries the medals and best times and restoring it brings them back": with two results, a medal book holding two matches' medals and a place book holding two wins, backupWithBooks gives text whose decodeProfile matches equal the store's; after clearing both book keys, restoreBooks gives back books equal to the originals and reports the medals and best times added; restoring the same text again adds nothing and reports zero; a device entry for the same match id is kept as it was; a backup with more than MAX_PLACE_WINS wins leaves at most MAX_PLACE_WINS with the fastest win of each place, car and level kept.
+       - "WRECK-T69: old and new backups and old and new copies of the game still read each other": decodeProfile of a new backup gives the same profile as of `encodeProfile(` of the same results; a results-only backup restores its results and leaves both books unchanged with zero counts; a backup whose `medals` or `placeWins` is garbled or holds unknown medals, vehicles or levels restores its results and only its readable entries; the `wreckterra.profile` text after a restore holds no `medals` or `placeWins` field.
+       - "WRECK-T69: the progress panel backs up and restores medals and best times": in the rendered Garage, "Show backup" text holds the medal and place entries; after clearing localStorage's book keys, pasting it and pressing "Restore backup" shows "Restored 2 results, 3 medals and 2 best times."; earnedMedals(readMedalBook()) holds the earned medals again; pasting a backup of a newer version (version 3) that carries medals shows "from a newer version" and leaves both books unchanged; the panel shows "A backup holds your match results, medals and best times at places you picked."
+  acceptance:
+    - claim: "invariant:garage-backup — the Progress panel still says what is and is not saved and offers recovery, export and import"
+      kind: guard
+      proof: "unit test: the garage says what is and is not saved"
+    - claim: "invariant:file-restore — a backup chosen as a file still restores its results"
+      kind: guard
+      proof: "unit test: restores a backup chosen as a file"
+    - claim: "invariant:save-format — the saved profile keeps its format, and a save written today still reads back with no migration"
+      kind: guard
+      proof: "unit test: migrates an older save forward and rejects one it has no migration for"
+    - claim: "invariant:medal-book-reads — a garbled or missing medal book still reads as empty and leaves the saved profile alone"
+      kind: guard
+      proof: "unit test: WRECK-T58: a garbled or missing medal book reads as empty and leaves the saved profile alone"
+    - claim: "invariant:place-book-reads — a garbled or missing place book still reads as empty and leaves the profile and medal book alone"
+      kind: guard
+      proof: "unit test: WRECK-T60: a garbled or missing place book reads as empty and leaves the profile and medal book alone"
+    - claim: "A backup carries the medals and best times, and restoring it brings them back once"
+      proof: "unit test: WRECK-T69: a backup carries the medals and best times and restoring it brings them back"
+    - claim: "Old and new backups and old and new copies of the game still read each other's results"
+      proof: "unit test: WRECK-T69: old and new backups and old and new copies of the game still read each other"
+    - claim: "The Progress panel shows a backup with medals and best times, restores them and says what a backup holds"
+      proof: "unit test: WRECK-T69: the progress panel backs up and restores medals and best times"
+    - claim: "The panel's Show backup writes the books into the backup (the runtime call site)"
+      proof: "grep: backupWithBooks( in src/game/Garage.tsx"
+    - claim: "The panel's Restore backup puts the books back (the runtime call site)"
+      proof: "grep: restoreBooks( in src/game/Garage.tsx"
+  falsifier: |
+    Each of these should fail a test:
+    - Leave Show backup as the results only: the panel test finds no medal entry in the backup text.
+    - Put the books inside the saved profile or bump PROFILE_VERSION: the save-format guard or the no-medals-field-in-wreckterra.profile check fails.
+    - Replace device entries with the backup's instead of merging: the kept-device-entry check fails.
+    - Write place wins straight into the book without recordPlaceWin: the MAX_PLACE_WINS check fails.
+    - Refuse a backup whose books are garbled: the old-and-new test's results-restored check fails.
+    - Restore the books from a backup the profile store refused: the panel test's newer-version case finds the books changed.
+    - Never call restoreBooks( from the panel: the grep proof fails.
+  note: |
+    Filed by the architect (PLAN expand) for roadmap Decided goal 3, as the backup follow-up that WRECK-T58's and WRECK-T60's notes name. It changes no rule and no saved key or format, so no trace hash moves. Left out on purpose: favourite and recent places and the World Drive checkpoint in the backup (src/ui/StartScreen.tsx keeps those under their own keys), and any copy that leaves the device. Either can be a later task if a play report asks for it. Physical-device receipts stay with WRECK-T6.
