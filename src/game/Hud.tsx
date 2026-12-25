@@ -3,7 +3,7 @@ import type { CombatSnapshot, CombatVehicleState, Ramp, SpecialKind } from "../s
 import { MINE_MAX_LIVE, PLAYER_ID } from "../sim/combat";
 import { TICK_RATE } from "../sim/contracts";
 import { minesOut } from "./TouchControls";
-import { accuracy, currentCall, hurtMarks, MEDALS, NO_FIGHT, targetLine, type FightLog } from "./fight";
+import { accuracy, currentCall, hitByLine, hurtMarks, MEDALS, NO_FIGHT, targetLine, type FightLog } from "./fight";
 import { incomingMissiles, lockedOnPlayer } from "./incoming";
 import { TRAINING_STEPS, type TrainingDone } from "./training";
 
@@ -280,6 +280,12 @@ function TargetPanel({ snapshot, fight }: { snapshot: CombatSnapshot; fight: Fig
   </section>;
 }
 
+/** Who just hit the player's car, with what and for how much. Plain text with no motion and no live region: a stream of gun hits must not flood a screen reader. */
+function HitByLine({ snapshot, fight }: { snapshot: CombatSnapshot; fight: FightLog }) {
+  const line = hitByLine(fight, snapshot, PLAYER_ID);
+  return line === null ? null : <p className="hud-hit-by" aria-label="Hit by">{line}</p>;
+}
+
 /** The car's own state, in the top left corner: health over the weapons, and under them the target. */
 function CarPanel({ player, mines, snapshot, fight }: { player: CombatVehicleState; mines: number; snapshot: CombatSnapshot; fight: FightLog }) {
   return <div className="hud-car">
@@ -291,6 +297,7 @@ function CarPanel({ player, mines, snapshot, fight }: { player: CombatVehicleSta
       <MineStat cooldown={player.mineCooldown} mines={mines} />
     </div>
     <TargetPanel snapshot={snapshot} fight={fight} />
+    <HitByLine snapshot={snapshot} fight={fight} />
   </div>;
 }
 
