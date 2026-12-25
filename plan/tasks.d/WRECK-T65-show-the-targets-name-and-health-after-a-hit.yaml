@@ -1,0 +1,75 @@
+- id: WRECK-T65
+  title: Show the bot the player is locked onto or just hit, with its name, a health bar and the damage of the last hit, so a player can see a shot land and how close that car is to a wreck
+  repo: wreckterra
+  depends_on: []
+  priority: 1
+  type: implement
+  verify: auto
+  principles:
+    tdd: strict
+  budget_usd: 14
+  risk: high
+  band_meaning: span
+  origin: architect
+  files:
+    - src/game/fight.ts
+    - src/game/Hud.tsx
+    - tests/unit/target-health.test.tsx
+  status: queued
+  attempts: 0
+  rationale: |
+    Research: the roadmap (https://github.com/craigoley/wreckterra/blob/HEAD/plan/roadmap.md) lists Decided goal 7, "Every hit tells you something": "A player always knows who hit them, from where, and what they just did, and a wreck feels bigger than a scratch. Players who asked for less motion or no sound still get all of it." This task is for Decided goal 7, the "what they just did" part.
+    What the player notices: today a player who shoots a bot sees sparks at the impact point and hears a hit, but nothing says how much that did or how close the bot is to a wreck. The HUD shows only "Bots left n/total", the radar drops a bot only once it is wrecked, and a bot shows its state only by smoke below 45 % health and fire below 25 %. So a player cannot tell whether to keep shooting the car in front or turn to another, and a missile spent on a nearly wrecked car feels wasted. After this task a small "Target" panel shows the bot the player is locked onto, or else the bot they hit in the last few seconds: its name ("Rivet", "The Rammer"), a health bar with "38 / 100", and for a second after each hit the damage it took ("−12"). When that bot is wrecked the panel goes, and the existing "<name> wrecked" callout takes over. It works in city matches, Training and World Drive alike. It is text and a bar with no animation, so a player with less motion or no sound gets all of it.
+    Settled by lookup: is this already filed or decided? -> no. No shard in plan/tasks.d mentions a hit marker, damage number, target health or a bot health bar (grep of plan/tasks.d). The December 2026 work the roadmap says not to redo (marks pointing at an attacker, named wrecks, numbers after a match) is about who hit the player and totals after the match. WRECK-T59 tells the player the health of the car that wrecked them, only after they are wrecked. WRECK-T61 names a bot locked onto the player, not the player's own target.
+    Settled by lookup: which goal comes first? -> goal 7. Goal 1 is reached (WRECK-T26, T28 to T37 merged). Goal 2's feel-checklist lines are met as far as the code shows: bots chase and use pickups, hits spark and shake (T44), ramps and landings (T62, T64 merged, T63 in open PR #221). No play report names a missed line. Goals 3, 5, 6, 8 and 9 are reached (T5, T20, T22, T38, T39, T43, T51, T55, T56, T58, T60 merged). Goal 4 comes last by its own wording, and there is no Proposed goal.
+    Settled by lookup: does the game already know the target and its health? -> yes, without a sim change. CombatVehicleState in src/sim/contracts.ts carries `health`, `maxHealth`, `alive` and the player's `lockId` ("The enemy the missile would home on right now"). The `hit` SimEvent carries `playerId`, `targetId`, `damage` and `tick`. src/game/fight.ts already follows every event in `followFight(previous, events, snapshot, playerId)` and names cars with `carName(`. Hud and DriveHud in src/game/Hud.tsx both already receive `snapshot` and `fight`, so src/App.tsx and src/game/WorldDrive.tsx need no change.
+    Settled by lookup: does it change the rules or replays? -> no. It only reads snapshots and events and draws. src/sim is untouched.
+    Settled by lookup: does it clash with other work? -> no. Open PR #221 (WRECK-T63) edits src/game/landing.ts, src/game/sound.ts and src/game/CombatEffects.tsx, none of which this task touches.
+    Sizing (Rule 19): risk high, band_meaning span. The target rule (fight.ts) and the panel that shows it (Hud.tsx) must land together, or the rule has no caller and the panel has nothing to show.
+  design: |
+    INVARIANT wreck-line: the wreck line still names the car, the weapon and the health that car had left (WRECK-T59).
+    INVARIANT lock-warning: the match HUD still names a bot locked onto the player, rings it on the radar and clears when the lock is gone (WRECK-T61).
+    INVARIANT drive-hud: World Drive still shows health and missiles but no match clock (WRECK-T36).
+    INVARIANT app-hud: the app still runs the city match with a HUD (WRECK-T12).
+    1. src/game/fight.ts:
+       - FightLog gains an optional `lastTarget?: { id: string; tick: number; damage: number }`. `followFight` sets it on every `hit` event whose `playerId` is the player and whose target is another car, to that target, the event's tick and its damage. NO_FIGHT has none. Every other FightLog field is updated exactly as today.
+       - New `FIGHT.targetTicks` (about 3 s of ticks) and `FIGHT.damageTicks` (about 1 s).
+       - New exported `targetLine(log: FightLog, snapshot: CombatSnapshot, playerId: string): { id: string; name: string; health: number; maxHealth: number; damage: number | null } | null`. The target is the living car named by the player's `lockId`; else the living car in `log.lastTarget` when `snapshot.tick - lastTarget.tick < FIGHT.targetTicks`; else null. A missing or wrecked player car gives null. `name` comes from `carName(` (so "The Rammer"). `health` is rounded up to a whole number and never below 0. `damage` is `lastTarget.damage` rounded when lastTarget is this same car and fresher than FIGHT.damageTicks, else null.
+    2. src/game/Hud.tsx:
+       - Hud and DriveHud both call `targetLine(fight, snapshot, PLAYER_ID)` and, when it is not null, render a small panel `aria-label="Target"` beside the car panel: the name, a `role="meter"` health bar with `aria-valuenow`/`aria-valuemax` and the text "<health> / <maxHealth>", and, when `damage` is not null, the text "−<damage>". The bar turns red below 30 % as the player's own does. No animation or transition, so less motion changes nothing.
+       - Nothing else in the HUD moves or changes.
+    3. tests/unit/target-health.test.tsx, with these exact titles (the acceptance proofs name them):
+       - "WRECK-T65: the target is the locked car, else the car last hit": with a hand-built snapshot, a lock on bot-2 names bot-2 even after a hit on bot-1; with no lock, a hit on bot-1 names bot-1 until FIGHT.targetTicks pass; a wrecked target or a wrecked player gives null; a bot hitting another bot sets no target.
+       - "WRECK-T65: the target line gives the hit's damage for a second and the health left": a hit of 12 on a car at 38/100 gives health 38 and damage 12, and FIGHT.damageTicks later damage null with health 38; the Rammer is named "The Rammer".
+       - "WRECK-T65: the match HUD and World Drive show the target's name, health bar and last damage": a Hud fed a fight log with a fresh hit shows the "Target" panel with the name, a meter at the target's health and "−12"; DriveHud does the same; with no target neither shows the panel.
+  acceptance:
+    - claim: "invariant:wreck-line — the wreck line still names the car, the weapon and the health that car had left"
+      kind: guard
+      proof: "unit test: WRECK-T59: the wreck line names the car, the weapon and the health that car had left"
+    - claim: "invariant:lock-warning — the match HUD still names a bot locked onto the player, rings it on the radar and clears when the lock is gone"
+      kind: guard
+      proof: "unit test: WRECK-T61: the match HUD names the bot locked onto the player, rings it on the radar and clears when the lock is gone"
+    - claim: "invariant:drive-hud — World Drive still shows health and missiles but no match clock"
+      kind: guard
+      proof: "unit test: WRECK-T36: World Drive shows health and missiles but no match clock"
+    - claim: "invariant:app-hud — the app still runs the city match with a HUD"
+      kind: guard
+      proof: "unit test: WRECK-T12: the app runs the city match with a HUD"
+    - claim: "The target is the locked car, else the car the player hit in the last few seconds, and there is none once it is wrecked"
+      proof: "unit test: WRECK-T65: the target is the locked car, else the car last hit"
+    - claim: "The target line gives the last hit's damage for a second and the health left"
+      proof: "unit test: WRECK-T65: the target line gives the hit's damage for a second and the health left"
+    - claim: "The match HUD and World Drive show the target's name, health bar and last damage"
+      proof: "unit test: WRECK-T65: the match HUD and World Drive show the target's name, health bar and last damage"
+    - claim: "The HUD reads the target line (the runtime call site)"
+      proof: "grep: targetLine( in src/game/Hud.tsx"
+  falsifier: |
+    Each of these should fail a test:
+    - Prefer the last hit over the lock: the locked-car check names bot-1.
+    - Keep a wrecked target or never age out the last hit: the goes-when-wrecked-or-old check fails.
+    - Set lastTarget on a bot's hit on another bot: the bot-on-bot check names a target.
+    - Show the damage forever: the damage-null-after-a-second check fails.
+    - Render the panel only in Hud and not DriveHud: the World Drive half of the HUD test fails.
+    - Never call targetLine( from the HUD: the grep proof fails.
+  note: |
+    Filed by the architect (PLAN expand) for roadmap Decided goal 7, "what they just did". It reads the snapshot's lockId and the fight log's hits and does not touch src/sim, so no trace hash moves. Left out on purpose: a health bar floating over each bot in the 3D view (src/game/CityScene.tsx and VehicleScene.tsx, a draw-call cost on a phone) and a hit marker at the screen centre. Either can be a later task if a play report asks for it.
