@@ -66,10 +66,11 @@ it("WRECK-T26: a match without free drive replays exactly as before", () => {
   // only) and car-to-car impacts (WRECK-T44).
   // WRECK-T51 re-pinned this on purpose: the Minelayer joined the level matches and changed their part of
   // the trace; training has no Minelayer, so training's part is unchanged.
-  expect(traceHash(baseline.slice(1))).toBe("f4fc43e191d5bd9075d5dc5a3da809bad0829cfc5e39f37cd227b21ae60bc0af");
+  // All of them, Easy below too, were pinned again on purpose when a wall behind a rival stopped blocking the missile lock.
+  expect(traceHash(baseline.slice(1))).toBe("d9d7995b905e68dca59a170adebe886399e0d83ec1c20da2f31c37327d1c54f0");
   // Easy: pinned again on purpose when its bots began to take turns to shoot.
   // WRECK-T51 re-pinned this on purpose too: the Minelayer joined the Easy level match.
-  expect(traceHash(baseline.slice(0, 1))).toBe("3d05b2f0b93e677c60c11756ae63c70e5c611dfc23343298d366d290a9d1b421");
+  expect(traceHash(baseline.slice(0, 1))).toBe("824bb0e0e108a2d29cc1ce7b91e1126a18d7e12eeb59a945c5ec5181c6e01824");
 }, 30_000);
 
 function cell(lattice: ReturnType<typeof createCellLattice>, i: number, j: number) {

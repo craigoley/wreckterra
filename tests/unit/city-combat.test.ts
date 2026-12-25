@@ -246,6 +246,20 @@ describe("WRECK-T12: fight bots through the real city streets", () => {
     expect(rocket.snapshot().missiles).toEqual([]);
   });
 
+  it("a missile locks a rival in plain sight with a wall behind it, and never through a wall", () => {
+    const wallAt = (x: number) => building(9100, [[x, -30], [x + 10, -30], [x + 10, 30], [x, 30]]);
+    // The player is at x -14 and the rival at x 14, each facing the other.
+    const locks = (buildings: Building[]) => {
+      const match = createCityMatch(across(buildings), { seed: 3, bots: 1 });
+      tickOnce(match);
+      return match.snapshot().vehicles.slice(0, 2).map((car) => car.lockId);
+    };
+    const eachOther = ["bot-1", PLAYER_ID];
+    expect(locks([]), "nothing around").toEqual(eachOther);
+    for (const x of [20, 40, 100]) expect(locks([wallAt(x), wallAt(-x - 10)]), `walls behind both cars, ${x} m out`).toEqual(eachOther);
+    expect(locks([BLOCK]), "a block between them").toEqual([null, null]);
+  });
+
   it("WRECK-T12: a city match ends within five minutes and restarts", () => {
     // Standing still gets you wrecked inside the limit.
     const idle = createCityMatch(city, { seed: 2 });
@@ -380,7 +394,8 @@ describe("WRECK-T13: a fast city match with bots on the streets", () => {
     const nav = createStreetNav(city, geometry);
     // One full pass: five simulated minutes, returning the processor time it took and how often the match restarted.
     const simulate = (): { elapsedMs: number; ticks: number; restarts: number } => {
-      const match = createCityMatch(city, { seed: 17 });
+      // Of the seeds 1 to 30, this match costs the most, and it runs its full five minutes.
+      const match = createCityMatch(city, { seed: 27 });
       const brain = createBotBrain(99);
       // Processor time, not clock time: a busy machine makes the clock run on while the simulation waits for its turn.
       const started = process.threadCpuUsage();

@@ -696,12 +696,12 @@ function createMatch(place: Place, options: CombatOptions, freeDrive: CombatOpti
     const fx = Math.sin(car.heading);
     const fz = Math.cos(car.heading);
     const angleTo = (other: Car): number => Math.abs(Math.atan2(fx * (other.z - car.z) - fz * (other.x - car.x), fx * (other.x - car.x) + fz * (other.z - car.z)));
-    // The direction is not normalised, so the ray's parameter is in car-to-car lengths: the rule is
-    // unchanged, and `gap` is the farthest the ray needs to be followed.
+    // The direction is not normalised, so the ray's parameter is in car-to-car lengths: 1 is the other car, and
+    // only a wall before it is in the way. What stands behind the other car does not matter.
     const visible = (other: Car): boolean => {
       const gap = Math.hypot(other.x - car.x, other.z - car.z);
       return other.alive && other.playerId !== car.playerId && gap <= LOCK_RANGE
-        && place.cover(car.x, car.z, other.x - car.x, other.z - car.z, gap) >= gap;
+        && place.cover(car.x, car.z, other.x - car.x, other.z - car.z, 1) >= 1;
     };
     // The angle first: it is far cheaper than a ray through the city, and most cars are not in the cone.
     const kept = carById(car.lockId);
