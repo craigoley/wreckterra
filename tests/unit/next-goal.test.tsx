@@ -8,7 +8,7 @@ import { nextGoal } from "../../src/progress/next-goal";
 import { decodeProfile, PROFILE_FORMAT, PROFILE_KEY, type MatchRecord, type Profile } from "../../src/progress/profile";
 import { createCityMatch } from "../../src/sim/combat";
 import type { CombatAuthority } from "../../src/sim/contracts";
-import { NOMINATIM_ATTRIBUTION, type PlaceSearch } from "../../src/ui/place-search";
+import type { PlaceSearch } from "../../src/ui/place-search";
 import { formatRaceTime } from "../../src/ui/challenge";
 import { SUGGESTED_PLACES, type MapFactory } from "../../src/ui/StartScreen";
 
@@ -246,7 +246,7 @@ it("WRECK-T55: Beat <time> restarts the same match and names a new best", async 
   expect(savedMatches()).toHaveLength(6);
 });
 
-it("WRECK-T55: training, an accepted challenge and a place with no tour name offer no next goal", async () => {
+it("WRECK-T55: training and an accepted challenge offer no next goal", async () => {
   const offersNothing = () => {
     expect(document.querySelector(".results-best")).toBeNull();
     expect(actions().filter((label) => label!.startsWith("Play ") || label!.startsWith("Beat "))).toEqual([]);
@@ -272,21 +272,6 @@ it("WRECK-T55: training, an accepted challenge and a place with no tour name off
   expect(challenged.getByText("Challenge time 1:42.5")).toBeTruthy();
   offersNothing();
   expect(savedMatches()).toHaveLength(4);
-  cleanup();
-  createMatch.mockClear();
-
-  // A place with no tour name: a searched place offers nothing, even after a win.
-  const paris = { name: "Paris, France", lat: 48.8566, lon: 2.3522 };
-  const placeSearch: PlaceSearch = { attribution: NOMINATIM_ATTRIBUTION, search: vi.fn(async () => ({ ok: true as const, places: [paris] })) };
-  openApp("", placeSearch);
-  fireEvent.change(screen.getByLabelText("Search for a place"), { target: { value: "Paris" } });
-  fireEvent.submit(screen.getByRole("search"));
-  fireEvent.click(await screen.findByRole("button", { name: paris.name }));
-  await pressPlay();
-  finish("won", 6000);
-  offersNothing();
-  expect(savedMatches()).toHaveLength(5);
-  expect(savedMatches().at(-1)).toMatchObject({ passport: null, outcome: "won" });
   expect(TOUR).toHaveLength(4);
 });
 

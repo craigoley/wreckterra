@@ -11,7 +11,7 @@ import { cuesFor, readSoundMuted, saveSoundMuted } from "./game/sound";
 import { minesOut, TouchControls } from "./game/TouchControls";
 import { bindMatchRuntime, CityBattle, useDriverControls, VEHICLES, type MatchRuntimeHandle, type Vehicle } from "./game/VehicleScene";
 import { toCommand } from "./input/intent";
-import { createIndexedDbStore, type LatLon } from "./maps/city-cache";
+import { cityCacheKey, createIndexedDbStore, type LatLon } from "./maps/city-cache";
 import type { CityData } from "./maps/city-compiler";
 import { createCityJobs } from "./maps/city-jobs";
 import { parseCity } from "./maps/midtown";
@@ -21,6 +21,7 @@ import { loadLiveCity, type LiveCityOutcome } from "./maps/tile-city";
 import { createProgressStore, saveOnInterruption, type ProgressStore } from "./progress/profile";
 import { earnedMedals, MEDAL_ORDER, MEDALS_KEY, readMedalBook, recordMedals, saveMedalBook } from "./progress/medals";
 import { nextGoal } from "./progress/next-goal";
+import { placeWins, readPlaceBook, recordPlaceWin, savePlaceBook } from "./progress/place-bests";
 import { awardMatch, newMatchId, type Award } from "./progress/rewards";
 import { createCityMatch, MATCH_TICKS, PLAYER_ID } from "./sim/combat";
 import { CONTRACT_VERSION, type CombatAuthority, type CombatSnapshot } from "./sim/contracts";
@@ -126,6 +127,32 @@ function useMedalBook(award: Award | null, fight: FightLog): MedalNote | null {
   return note?.matchId === matchId ? note : null;
 }
 
+/** The player's earlier wins at a picked place with this car and level, as the book held them before this match. */
+interface PlaceNote { matchId: string; earlier: readonly number[] }
+
+/**
+ * At a place with no tour name, keep each won match in the device's place book once per match id and say which wins
+ * came before it. The book is read once per award, before this win is recorded, so a win is never its own earlier best.
+ */
+function usePlaceBook(award: Award | null, place: Place, vehicle: Vehicle, training: boolean): PlaceNote | null {
+  const [note, setNote] = useState<PlaceNote | null>(null);
+  const matchId = award?.record.id;
+  useEffect(() => {
+    const record = award?.record;
+    if (matchId === undefined || !record || training || record.passport !== null || record.difficulty === null) { setNote(null); return; }
+    const book = readPlaceBook();
+    const key = cityCacheKey(place);
+    const earlier = placeWins(book, key, vehicle.id, record.difficulty, matchId);
+    if (record.outcome === "won") {
+      const next = recordPlaceWin(book, matchId, { place: key, vehicle: vehicle.id, difficulty: record.difficulty, ticks: record.ticks });
+      if (next !== book) savePlaceBook(next);
+    }
+    setNote({ matchId, earlier });
+    // Keyed on the match id alone: the place, car and level of a finished match no longer change.
+  }, [matchId]);
+  return note?.matchId === matchId ? note : null;
+}
+
 const VERDICT_LABEL ={ beaten: "Beaten", "not-beaten": "Not beaten", tied: "Tied" } as const;
 
 function levelLabel(level: Difficulty): string {
@@ -180,6 +207,7 @@ function CombatSurface({ city, place, vehicle, difficulty, training, challenge, 
   const [failure, setFailure] = useState<string | null>(null);
   const award = useMatchReward(progress, snapshot, vehicle, place, training);
   const medalNote = useMedalBook(award, fight);
+  const placeNote = usePlaceBook(award, place, vehicle, training);
   // The goal follows the saved profile, so a win saved from another tab moves it as it moves RewardSummary.
   const { profile } = useSyncExternalStore(progress.subscribe, progress.state, progress.state);
   const [trained, setTrained] = useState<TrainingDone>(NO_TRAINING_DONE);
@@ -287,8 +315,8 @@ function CombatSurface({ city, place, vehicle, difficulty, training, challenge, 
   const retry = DIFFICULTIES.find(({ id }) => id === retryLevel);
   const endedTick = won && !training ? result.endedTick : null;
   const myTicks = endedTick !== null && endedTick >= 1 && endedTick <= MATCH_TICKS ? endedTick : null;
-  // One next thing to try. A training run, an accepted challenge's own comparison and a place with no tour name offer none.
-  const goal = result && award && !training && !challenge ? nextGoal(profile, award.record, SUGGESTED_PLACES.map((p) => p.name), medalNote?.earned) : null;
+  // One next thing to try. A training run, an accepted challenge's own comparison and a place with no tour name before the place book is read offer none.
+  const goal = result && award && !training && !challenge ? nextGoal(profile, award.record, SUGGESTED_PLACES.map((p) => p.name), medalNote?.earned, award.record.passport === null ? placeNote?.earlier : undefined) : null;
   const goalPlace = goal?.kind === "city" ? SUGGESTED_PLACES.find((p) => p.name === goal.place) : undefined;
   const shareLink = () => {
     if (myTicks === null || !result) return;
