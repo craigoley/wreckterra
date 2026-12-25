@@ -258,21 +258,27 @@ function cityPlace(city: CityData, freeDrive: CombatOptions["freeDrive"], encoun
   if (!freeDrive && !training) layout.ramps = cityRamps(city, layout.pads, geometry);
   const margin = HIT_OFFSET + CAR_HIT_RADIUS;
   const inside = (x: number, z: number): boolean => x > bounds.minX && x < bounds.maxX && z > bounds.minZ && z < bounds.maxZ;
+  const nav = !freeDrive || encounterBots > 0 || followers > 0 ? createStreetNav(city, geometry) : undefined;
   return {
     layout,
     padRadius: CITY_PAD_RADIUS,
     spawns(rng, botCount) {
       const pool: Spawn[] = city.spawns.length > 0 ? city.spawns : [{ x: 0, z: 0, heading: 0 }];
-      const player = freeDrive?.start ?? pool[0]!;
+      // Cars that can never reach each other make no fight. Buildings can wall off a street or a yard, so in a match
+      // the player starts where most of the others can be reached, and the bots start on streets that lead there.
+      const reachable = (from: Spawn): Spawn[] => pool.filter((s) => s !== from && nav?.joined(from.x, from.z, s.x, s.z));
+      const player = freeDrive ? freeDrive.start ?? pool[0]! : pool.find((s) => reachable(s).length >= pool.length / 2) ?? pool[0]!;
       if (freeDrive && botCount === 0) return [player];
       // Bots start on streets near the player, but not on top of them: a fight within seconds, not at once.
       const gap = (s: Spawn): number => Math.hypot(s.x - player.x, s.z - player.z);
-      const all = pool.slice(1).sort((a, b) => gap(a) - gap(b));
+      const others = pool.filter((s) => s !== (freeDrive ? pool[0] : player));
+      const joined = freeDrive ? others : reachable(player);
+      const all = (joined.length >= botCount ? joined : others).sort((a, b) => gap(a) - gap(b));
       const apart = freeDrive
         ? all.filter((s) => gap(s) >= ENCOUNTER_MIN_GAP_M && inside(s.x, s.z))
         : all.filter((s) => gap(s) >= CITY_BOT_MIN_GAP);
-      const others = freeDrive || apart.length >= botCount ? apart : all;
-      const near = others.slice(0, Math.max(botCount, Math.min(CITY_BOT_POOL, others.length)));
+      const starts = freeDrive || apart.length >= botCount ? apart : all;
+      const near = starts.slice(0, Math.max(botCount, Math.min(CITY_BOT_POOL, starts.length)));
       for (let i = near.length - 1; i > 0; i -= 1) {
         const j = Math.floor(rng() * (i + 1));
         [near[i], near[j]] = [near[j]!, near[i]!];
@@ -291,7 +297,7 @@ function cityPlace(city: CityData, freeDrive: CombatOptions["freeDrive"], encoun
       car.x = Math.max(bounds.minX + margin, Math.min(bounds.maxX - margin, car.x));
       car.z = Math.max(bounds.minZ + margin, Math.min(bounds.maxZ - margin, car.z));
     },
-    nav: !freeDrive || encounterBots > 0 || followers > 0 ? createStreetNav(city, geometry) : undefined,
+    nav,
     city: { geometry, bounds },
   };
 }
