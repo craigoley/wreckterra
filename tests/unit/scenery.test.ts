@@ -6,7 +6,7 @@ import { regionStyle } from "../../src/game/buildingStyle";
 import { DEFAULT_LOOK } from "../../src/game/cityLook";
 import { MeshBuilder } from "../../src/game/meshBuilder";
 import { openArchways } from "../../src/maps/archways";
-import { pointInRing, project, type Building, type CityData, type Vec2 } from "../../src/maps/city-compiler";
+import { closestOnSegment, pointInRing, project, type Building, type CityData, type Vec2 } from "../../src/maps/city-compiler";
 import { DETAIL_CATALOG_URL } from "../../src/maps/detail-tiles";
 import { fetchTileFeatures, TILEJSON_URL } from "../../src/maps/live-tiles";
 import { joinAcrossTiles } from "../../src/maps/join-tiles";
@@ -130,6 +130,30 @@ describe("scenery from the map", () => {
     expect(of("parking")).toHaveLength(1);
     expect(inPolygons([-40, 200], scenery!.water)).toBe(true);
     expect(inPolygons([-40, 200], of("paving"))).toBe(false);
+  });
+
+  it("brings a beach down to the water without a wall, and keeps the wall at a quay", () => {
+    // The map's sand ends 20 m short of the river, which begins at x = 50.
+    const sand: MappedScenery = { kind: "ground", id: "beach", surface: "sand", outlines: [box(100, 200, 30, 60).map(ll)] };
+    const { scenery } = build(tiles(town, [sand]));
+    const dry = scenery!.ground!.find((g) => g.kind === "sand")!.polygons;
+    expect(inPolygons([100, 200], dry)).toBe(true);
+    expect(inPolygons([60, 200], dry)).toBe(true);
+    // A car can drive a little way in, over wet sand; from there on it is water, with foam on its edge.
+    expect(inPolygons([47, 200], scenery!.shore!.wet)).toBe(true);
+    expect(createIndexedGeometry(build(tiles(town, [sand]))).wayClear(100, 200, 46, 200)).toBe(true);
+    expect(createIndexedGeometry(build(tiles(town, [sand]))).wayClear(100, 200, 40, 200)).toBe(false);
+    expect(inPolygons([47, 200], scenery!.water)).toBe(false);
+    expect(inPolygons([44.5, 200], scenery!.shore!.foam)).toBe(true);
+    expect(inPolygons([44, 200], scenery!.water)).toBe(true);
+    const walled = (x: number, z: number): boolean => scenery!.banks.some(({ a, b }) => Math.hypot(...closestOnSegment([x, z], a, b).map((v, i) => v - [x, z][i]!) as [number, number]) < 1);
+    expect(walled(45, 200)).toBe(false);
+    expect(walled(50, 60)).toBe(true);
+    expect(walled(-50, 200)).toBe(true);
+    // Sand far from water, as in a playground, is only sand.
+    const inland = build(tiles(town, [{ ...sand, outlines: [box(-250, 100, 10, 10).map(ll)] }])).scenery!;
+    expect(inland.shore).toBeUndefined();
+    expect(inland.banks).toEqual(build(tiles(town, [])).scenery!.banks);
   });
 
   it("plants a mapped row of trees along its line, and not again beside its own trees", () => {
@@ -351,9 +375,10 @@ describe("how scenery is drawn", () => {
     const square = draw({ ground: [{ kind: "paving", polygons: [[ring]] }] });
     expect([square.solid.empty, square.grass.empty, square.decks.empty]).toEqual([true, true, false]);
     expect(draw({ ground: [{ kind: "grass", polygons: [[ring]] }] }).grass.empty).toBe(false);
-    const court = draw({ ground: [{ kind: "court", polygons: [[ring]] }] }).solid;
+    const court = draw({ ground: [{ kind: "court", polygons: [[ring]] }] }).flats;
+    const beach = draw({ shore: { wet: [[ring]], foam: [[ring]] } });
     // The streets are drawn 2 cm up.
-    for (const flat of [square.decks, court]) expect(highest(flat)).toBeLessThan(0.02);
+    for (const flat of [square.decks, court, beach.flats, beach.foam]) expect(highest(flat)).toBeLessThan(0.02);
     // The white lines lie inside the court.
     const box3 = court.toGeometry(); box3.computeBoundingBox();
     expect(box3.boundingBox!.max.x).toBeCloseTo(10, 5);

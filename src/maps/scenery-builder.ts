@@ -59,6 +59,13 @@ const LIGHTS_APART_M = 6;
 const KERB_M = 0.7;
 /** How far past the play square open ground is drawn. */
 const GROUND_VIEW_M = 120;
+/** Between a mapped beach and its water the map often leaves a strip of nothing. Up to this wide it is beach too. */
+const BEACH_GAP_M = 90;
+/** How far a car can drive into the water at a beach, and the lines of foam from there on: how far out, how wide. */
+const WADE_M = 5;
+const FOAM: readonly (readonly [from: number, width: number])[] = [[0, 1.1], [4.5, 0.5]];
+const OVERLAP_M = 0.3;
+const SLIVER_M = 1;
 const WOOD_STEP_M = 8;
 const ROW_STEP_M = 9;
 const POINT_FOUNTAIN_M = 2.4;
@@ -187,11 +194,40 @@ export function buildScenery(input: SceneryInput): { scenery: Scenery; trees: Ve
     water = polygonsOf(differenceD(whole, across, FillRule.NonZero, PRECISION));
     decks = polygonsOf(intersectD(whole, across, FillRule.NonZero, PRECISION));
   }
+
+  /* ---- beaches: the map's sand down to the water, and no wall between them */
+  const surfaces = (kind: GroundKind, reach: number): Vec2[][] => things.flatMap((f) => (f.kind === "ground" && f.surface === kind ? f.outlines.map(local) : []))
+    .filter((ring) => ring.length >= 3 && meets(boxOf(ring), [-reach, -reach, reach, reach])).map((ring) => wound(ring, true));
+  const grow = (paths: PathsD, by: number): PathsD => inflatePathsD(paths, by, JoinType.Round, EndType.Polygon, 2, PRECISION, 0.25);
+  const seas = toPaths(water.filter((polygon) => signedArea(polygon[0]!) >= POOL_M2).flat());
+  let beach = intersectD(unionD(toPaths(surfaces("sand", view)), FillRule.NonZero, PRECISION), frame, FillRule.NonZero, PRECISION);
+  let shore: Scenery["shore"];
+  if (beach.length > 0 && seas.length > 0) {
+    const nearBeach = grow(beach, BEACH_GAP_M);
+    const coast = simplifyPathsD(intersectD(seas, nearBeach, FillRule.NonZero, PRECISION), 0.5);
+    // Closing the gap: what a disc of this size cannot get into from outside.
+    const closed = grow(grow(unionD([...simplifyPathsD(beach, 0.5), ...coast], FillRule.NonZero, PRECISION), BEACH_GAP_M / 2), -BEACH_GAP_M / 2);
+    const between = differenceD(intersectD(intersectD(closed, nearBeach, FillRule.NonZero, PRECISION), grow(coast, BEACH_GAP_M), FillRule.NonZero, PRECISION), [...seas, ...beach], FillRule.NonZero, PRECISION);
+    // Slivers along the bank are rounding, not beach. The rest is grown a little, so no hairline of grass is left.
+    beach = differenceD(unionD([...beach, ...grow(grow(between, -SLIVER_M), SLIVER_M + OVERLAP_M)], FillRule.NonZero, PRECISION), toPaths([...water.flat(), ...decks.flat()]), FillRule.NonZero, PRECISION);
+    const wet = intersectD(grow(beach, WADE_M), seas, FillRule.NonZero, PRECISION);
+    if (wet.length > 0) {
+      const open = differenceD(seas, wet, FillRule.NonZero, PRECISION);
+      const foam = FOAM.flatMap(([from, width]) => intersectD(differenceD(grow(wet, from + width), from > 0 ? grow(wet, from) : wet, FillRule.NonZero, PRECISION), open, FillRule.NonZero, PRECISION));
+      water = [...polygonsOf(open), ...water.filter((polygon) => signedArea(polygon[0]!) < POOL_M2)];
+      shore = { wet: polygonsOf(grow(wet, 2 * SLIVER_M)), foam: polygonsOf(foam) };
+    }
+  }
+  const onWetSand = (p: Vec2): boolean => shore !== undefined && shore.wet.some((polygon) => pointInRing(p, polygon[0]!) && !polygon.slice(1).some((hole) => pointInRing(p, hole)));
   const onEdge = (v: number, w: number): boolean => Math.abs(v) >= view - 0.02 && v === w;
   const banks = water.flatMap((polygon) => {
     const pool = signedArea(polygon[0]!) < POOL_M2 ? { pool: true as const } : {};
     return polygon.flatMap((ring) => ring.map((a, i): Bank => ({ a, b: ring[(i + 1) % ring.length]!, ...pool })));
-  }).filter(({ a, b }) => !onEdge(a[0], b[0]) && !onEdge(a[1], b[1]) && (inPlay(a, 150) || inPlay(b, 150)));
+  }).filter(({ a, b }) => !onEdge(a[0], b[0]) && !onEdge(a[1], b[1]) && (inPlay(a, 150) || inPlay(b, 150))).filter(({ a, b }) => {
+    // The land is right of every edge.
+    const length = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+    return !onWetSand([(a[0] + b[0]) / 2 + ((b[1] - a[1]) / length) * WADE_M / 2, (a[1] + b[1]) / 2 - ((b[0] - a[0]) / length) * WADE_M / 2]);
+  });
   const inWater = (p: Vec2): boolean => water.some((polygon) => pointInRing(p, polygon[0]!) && !polygon.slice(1).some((hole) => pointInRing(p, hole)));
 
   /* ---- what stands above a bridge's deck */
@@ -317,13 +353,14 @@ export function buildScenery(input: SceneryInput): { scenery: Scenery; trees: Ve
   const nearFrame = toPaths([[[-near, -near], [near, -near], [near, near], [-near, near]]]);
   let above: PathsD = toPaths(water.flat());
   for (const kind of [...GROUND_KINDS].reverse()) {
-    const rings = things.flatMap((f) => (f.kind === "ground" && f.surface === kind ? f.outlines.map(local) : [])).filter((ring) => ring.length >= 3 && meets(boxOf(ring), [-near, -near, near, near])).map((ring) => wound(ring, true));
-    if (rings.length === 0) continue;
-    const whole = intersectD(unionD(toPaths(rings), FillRule.NonZero, PRECISION), nearFrame, FillRule.NonZero, PRECISION);
+    const rings = kind === "sand" ? [] : surfaces(kind, near);
+    if (rings.length === 0 && (kind !== "sand" || beach.length === 0)) continue;
+    // A beach is seen from far along the coast, so it is drawn as far as the water is.
+    const whole = kind === "sand" ? beach : intersectD(unionD(toPaths(rings), FillRule.NonZero, PRECISION), nearFrame, FillRule.NonZero, PRECISION);
     const polygons = polygonsOf(differenceD(whole, above, FillRule.NonZero, PRECISION));
     above = unionD([...above, ...whole], FillRule.NonZero, PRECISION);
     if (polygons.length > 0) ground.unshift({ kind, polygons });
   }
 
-  return { scenery: { water, decks, banks, spans, fountains, statues, ground, lights, ...(mapped ? { full: true as const } : {}) }, trees, lamps, bridgeTowers };
+  return { scenery: { water, decks, banks, spans, fountains, statues, ground, lights, ...(shore ? { shore } : {}), ...(mapped ? { full: true as const } : {}) }, trees, lamps, bridgeTowers };
 }

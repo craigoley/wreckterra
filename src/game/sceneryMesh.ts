@@ -150,6 +150,8 @@ function addStatue(statue: Statue, id: number, out: MeshBuilder): void {
 }
 
 const GROUND_PAINT: Record<Exclude<GroundKind, "paving" | "grass">, string> = { sand: "#d9c69a", parking: "#5b5d60", turf: "#4f8f3c", court: "#3f6f8f" };
+const WET_SAND = "#b39c70";
+const GRAIN_TILE_M = 6;
 const LINE_M = 0.25;
 
 /** The white line around a pitch, a little inside its edge. */
@@ -182,26 +184,35 @@ function addLight({ x, z, turn }: TrafficLight, out: MeshBuilder): void {
   }
 }
 
+/** `flats` lies on the lawns and `foam` on the water, so each has a material that is drawn over what is below it. */
+export interface SceneryMeshes { water: MeshBuilder; flats: MeshBuilder; foam: MeshBuilder; decks: MeshBuilder; spray: MeshBuilder }
+
 /** Add a place's scenery: painted solids go into `solid`, the rest comes back as meshes of its own. */
-export function addScenery(city: CityData, solid: MeshBuilder, grass: MeshBuilder): { water: MeshBuilder; decks: MeshBuilder; spray: MeshBuilder } {
+export function addScenery(city: CityData, solid: MeshBuilder, grass: MeshBuilder): SceneryMeshes {
   const water = new MeshBuilder();
+  const flats = new MeshBuilder();
+  const foam = new MeshBuilder();
   const decks = new MeshBuilder();
   const spray = new MeshBuilder();
   const scenery = city.scenery;
-  if (!scenery) return { water, decks, spray };
+  if (!scenery) return { water, flats, foam, decks, spray };
   for (const [ring, ...holes] of scenery.water) water.polygon(ring!, WATER_Y, WATER_TILE_M, holes);
   for (const [ring, ...holes] of scenery.decks) decks.polygon(ring!, DECK_Y, 4, holes);
+  // First, so the dry sand is drawn over it.
+  flats.paint(new Color(WET_SAND));
+  for (const [ring, ...holes] of scenery.shore?.wet ?? []) flats.polygon(ring!, GROUND_Y, GRAIN_TILE_M, holes);
   for (const { kind, polygons } of scenery.ground ?? []) for (const [ring, ...holes] of polygons) {
     if (kind === "paving") decks.polygon(ring!, GROUND_Y, 4, holes);
     else if (kind === "grass") grass.polygon(ring!, 0.012, 8, holes);
     else {
-      solid.paint(new Color(GROUND_PAINT[kind]));
-      solid.polygon(ring!, GROUND_Y, 1, holes);
+      flats.paint(new Color(GROUND_PAINT[kind]));
+      flats.polygon(ring!, GROUND_Y, GRAIN_TILE_M, holes);
       if (kind === "sand" || kind === "parking") continue;
-      solid.paint(new Color("#e4e6e2"));
-      addLines(ring!, solid);
+      flats.paint(new Color("#e4e6e2"));
+      addLines(ring!, flats);
     }
   }
+  for (const [ring, ...holes] of scenery.shore?.foam ?? []) foam.polygon(ring!, GROUND_Y, 1, holes);
   for (const light of scenery.lights ?? []) addLight(light, solid);
   solid.paint(new Color(BANK_STONE));
   for (const bank of scenery.banks) addBank(bank, solid);
@@ -209,5 +220,5 @@ export function addScenery(city: CityData, solid: MeshBuilder, grass: MeshBuilde
   for (const span of scenery.spans) addSpan(span, soften(span.colour ?? paint), solid);
   for (const fountain of scenery.fountains) addFountain(fountain, solid, spray);
   scenery.statues.forEach((statue, i) => addStatue(statue, i, solid));
-  return { water, decks, spray };
+  return { water, flats, foam, decks, spray };
 }

@@ -34,6 +34,11 @@ export interface Scenery {
   spans: Span[];
   fountains: Fountain[];
   statues: Statue[];
+  /**
+   * Where the sea or a lake runs up a beach there is no wall: wet sand a car can drive on, then foam, where it stops.
+   * The wet sand reaches a little under the dry sand and under the water.
+   */
+  shore?: { wet: Vec2[][][]; foam: Vec2[][][] };
   /** Squares, car parks, lawns, beaches and sports pitches: polygons with their holes, clear of each other and of water. */
   ground?: { kind: GroundKind; polygons: Vec2[][][] }[];
   lights?: TrafficLight[];
