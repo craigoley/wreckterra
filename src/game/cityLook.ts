@@ -3,7 +3,7 @@
  * chosen from where the city is, so a live build and a pinned copy of one city are lit alike. Midtown,
  * Training and every other place keep today's late-afternoon look.
  */
-import { FACADE_PALETTES, HAZE, SKY_TOP, type FacadePalette } from "./cityMaterials";
+import { FACADE_PALETTES, HAZE, SKY_TOP, type CentreLine, type FacadePalette } from "./cityMaterials";
 
 export interface CityLook {
   name: string;
@@ -25,6 +25,8 @@ export interface CityLook {
   /** Share of upper-storey windows that are lit, 0 to 1. */
   litChance: number;
   palettes: readonly FacadePalette[];
+  /** Paint down the middle of two-way streets. */
+  centreLine: CentreLine;
 }
 
 export const DEFAULT_LOOK: CityLook = {
@@ -44,6 +46,7 @@ export const DEFAULT_LOOK: CityLook = {
   cloud: "255,246,232",
   litChance: 0.14,
   palettes: FACADE_PALETTES,
+  centreLine: "double-yellow",
 };
 
 /** Clear, cool lakefront light over dark steel, granite, terracotta and limestone. */
@@ -71,6 +74,7 @@ const CHICAGO: CityLook = {
     { wall: "#6e4a38", trim: "#a38573", glass: "#222d36", lit: "#f1d58c", storefront: "#191f24", awning: "#4f6f8f", roof: "#413530" },
     { wall: "#58616b", trim: "#8e98a2", glass: "#17222c", lit: "#cfe6ff", storefront: "#10171d", awning: "#8a6bb0", roof: "#373d43" },
   ],
+  centreLine: "double-yellow",
 };
 
 /** A pale marine haze that closes in sooner, a soft white sun and pastel stucco. */
@@ -98,6 +102,7 @@ const SAN_FRANCISCO: CityLook = {
     { wall: "#b2c4a4", trim: "#dbe5d0", glass: "#2e3f45", lit: "#f3e1a0", storefront: "#22313a", awning: "#a15a8a", roof: "#5f665a" },
     { wall: "#ecd48a", trim: "#f8eab8", glass: "#34444e", lit: "#f8e4a2", storefront: "#26343b", awning: "#2f5d8a", roof: "#6d6550" },
   ],
+  centreLine: "double-yellow",
 };
 
 /** Dusk: deep blue to orange, a low warm sun, many lit windows and neon awnings. */
@@ -125,6 +130,7 @@ const SHIBUYA: CityLook = {
     { wall: "#b7b0a6", trim: "#dcd6cc", glass: "#232d3a", lit: "#ffe7a2", storefront: "#151b24", awning: "#27d3ff", roof: "#4d4c4e" },
     { wall: "#5e6269", trim: "#8f939b", glass: "#171f2b", lit: "#d2e6ff", storefront: "#0f141b", awning: "#ffd23f", roof: "#383a40" },
   ],
+  centreLine: "white",
 };
 
 /** The tour cities' looks, each with the centre it is chosen from (the SUGGESTED_PLACES coordinates). */
