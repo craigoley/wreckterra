@@ -26,6 +26,9 @@ export const FIGHT = {
   /** How long the screen shows where a hit came from, and what the driver just did. */
   hurtTicks: 66,
   calloutTicks: 130,
+  /** How long the car the driver last hit stays the target once nothing is locked, and how long its last damage shows. */
+  targetTicks: 3 * TICK_RATE,
+  damageTicks: TICK_RATE,
 } as const;
 
 /** A hit on the player's car. The mark follows the attacker while it shows. */
@@ -46,6 +49,8 @@ export interface FightLog {
   lastHurtBy: Readonly<Record<string, WeaponKind>>;
   /** The car and weapon that wrecked the player; null until a wreck, and when nothing is to blame. */
   wreckedBy: { id: string; weapon: WeaponKind } | null;
+  /** The car the player hit last, when, and for how much: the target when nothing is locked. */
+  lastTarget?: { id: string; tick: number; damage: number };
 }
 
 export const NO_FIGHT: FightLog = { shots: 0, shotsHit: 0, damage: 0, wrecks: 0, medals: [], hurts: [], callout: null, lastHit: {}, wreckTicks: [], lastHurtBy: {}, wreckedBy: null };
@@ -86,6 +91,7 @@ export function followFight(previous: FightLog, events: readonly SimEvent[], sna
         shotsHit: log.shotsHit + (event.weapon === "gun" ? 1 : 0),
         damage: log.damage + event.damage,
         lastHit: { ...log.lastHit, [event.targetId]: { weapon: event.weapon, metres } },
+        lastTarget: { id: event.targetId, tick: event.tick, damage: event.damage },
       };
     } else if (event.kind === "wrecked" && event.playerId === playerId) {
       const weapon = event.byId === null ? undefined : log.lastHurtBy[event.byId];
@@ -124,6 +130,22 @@ export function wreckLine(log: FightLog, snapshot: CombatSnapshot, playerId: str
   };
   const left = car?.alive && car.maxHealth > 0 ? ` ${name} had ${Math.round((100 * car.health) / car.maxHealth)}% left.` : "";
   return `${what[by.weapon]}${left}`;
+}
+
+/**
+ * The car the HUD shows as the target: the living car the player's missile would home on, else the living car the player hit
+ * in the last FIGHT.targetTicks. Its health is whole and never below 0; `damage` is the last hit's, for FIGHT.damageTicks only.
+ * Null with no player car or a wrecked one, and with no target.
+ */
+export function targetLine(log: FightLog, snapshot: CombatSnapshot, playerId: string): { id: string; name: string; health: number; maxHealth: number; damage: number | null } | null {
+  const me = snapshot.vehicles.find((car) => car.playerId === playerId);
+  if (!me?.alive) return null;
+  const last = log.lastTarget;
+  const id = me.lockId ?? (last && snapshot.tick - last.tick < FIGHT.targetTicks ? last.id : null);
+  const car = id === null ? undefined : snapshot.vehicles.find((other) => other.playerId === id);
+  if (!car?.alive || car.playerId === playerId) return null;
+  const fresh = last?.id === car.playerId && snapshot.tick - last.tick < FIGHT.damageTicks;
+  return { id: car.playerId, name: carName(car), health: Math.max(0, Math.ceil(car.health)), maxHealth: car.maxHealth, damage: fresh ? Math.round(last.damage) : null };
 }
 
 /** The call on the screen now. It plays out in full, also when the wreck that earned it ended the match. */
