@@ -63,7 +63,40 @@ it("WRECK-T56: each World Tour city has its own look", () => {
   expect(chicago.sunOffset[1]).toBeGreaterThan(80);
 });
 
-it("WRECK-T56: Midtown, Training and other places keep today's look", () => {
+/** Paints the real materials onto a recording 2D context and returns each radial gradient's colour stops. */
+async function radialStops(look?: CityLook): Promise<Array<Array<[number, string]>>> {
+  const real = await vi.importActual<typeof import("../../src/game/cityMaterials")>("../../src/game/cityMaterials");
+  const radial: Array<Array<[number, string]>> = [];
+  const gradient = (record?: Array<[number, string]>) => ({ addColorStop: (at: number, colour: string) => { record?.push([at, colour]); } });
+  const context = new Proxy({}, {
+    get: (_target, name) => {
+      if (name === "createRadialGradient") return () => { const stops: Array<[number, string]> = []; radial.push(stops); return gradient(stops); };
+      if (name === "createLinearGradient") return () => gradient();
+      return () => undefined;
+    },
+    set: () => true,
+  });
+  const spy = vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(context as unknown as CanvasRenderingContext2D);
+  try {
+    real.createCityMaterials(look).dispose();
+  } finally {
+    spy.mockRestore();
+  }
+  return radial;
+}
+
+it("WRECK-T56: Midtown, Training and other places keep today's look", async () => {
+  // Midtown's cloud puffs fade out through a slightly deeper tone: with no look, and with DEFAULT_LOOK, as before.
+  for (const look of [undefined, DEFAULT_LOOK]) {
+    const clouds = (await radialStops(look)).filter((stops) => stops[0]?.[1] === "rgba(255,246,232,0.34)");
+    expect(clouds.length).toBeGreaterThan(0);
+    for (const stops of clouds) expect(stops).toEqual([[0, "rgba(255,246,232,0.34)"], [1, "rgba(255,240,222,0)"]]);
+  }
+  // Another city's cloud fades out in its own colour.
+  const chicagoClouds = (await radialStops(cityLook(LOOP))).filter((stops) => stops[0]?.[1] === `rgba(${cityLook(LOOP).cloud},0.34)`);
+  expect(chicagoClouds.length).toBeGreaterThan(0);
+  for (const stops of chicagoClouds) expect(stops[1]).toEqual([1, `rgba(${cityLook(LOOP).cloud},0)`]);
+
   expect(cityLook(MIDTOWN)).toBe(DEFAULT_LOOK);
   expect(cityLook({ lat: 48.8566, lon: 2.3522 })).toBe(DEFAULT_LOOK);
   expect(DEFAULT_LOOK.haze).toBe(HAZE);
