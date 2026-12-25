@@ -265,14 +265,16 @@ export function FightSummary({ fight }: { fight: FightLog }) {
 function TargetPanel({ snapshot, fight }: { snapshot: CombatSnapshot; fight: FightLog }) {
   const target = targetLine(fight, snapshot, PLAYER_ID);
   if (!target) return null;
-  const low = target.maxHealth > 0 && target.health / target.maxHealth < 0.3;
+  // Red from the car's real health, not the rounded-up whole number shown: 29.5 of 100 is below 30 %.
+  const car = snapshot.vehicles.find((other) => other.playerId === target.id);
+  const low = !!car && car.maxHealth > 0 && car.health / car.maxHealth < 0.3;
   return <section className="hud-target" aria-label="Target" style={{ marginTop: ".35rem", padding: ".3rem .6rem .4rem", background: "rgba(12, 18, 15, .66)", borderLeft: `4px solid ${low ? "#ff5a45" : "#e8553f"}`, fontSize: ".85rem", fontWeight: 600 }}>
     <div style={{ display: "flex", justifyContent: "space-between", gap: ".5rem" }}>
-      <span className="hud-label">{target.name}</span>
+      <span className="hud-target-name" style={{ fontSize: ".7rem", fontWeight: 600, letterSpacing: ".12em", textTransform: "uppercase", color: "#c9d4c2" }}>{target.name}</span>
       {target.damage !== null && <span className="hud-target-damage" style={{ color: "#ffd21a" }}>−{target.damage}</span>}
     </div>
     <div className="meter" role="meter" aria-label={`${target.name} health`} aria-valuemin={0} aria-valuemax={target.maxHealth} aria-valuenow={target.health}>
-      <div className="meter-fill" style={{ width: `${Math.round((target.health / target.maxHealth) * 100)}%`, transition: "none", ...(low ? { background: "#ff5a45" } : {}) }} />
+      <div className="meter-fill" style={{ width: `${Math.round((target.health / target.maxHealth) * 100)}%`, transition: "none", background: low ? "#ff5a45" : "#6fd48a" }} />
     </div>
     <span className="hud-value" style={{ fontSize: "1rem" }}>{target.health} / {target.maxHealth}</span>
   </section>;

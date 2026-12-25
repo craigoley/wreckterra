@@ -140,11 +140,13 @@ export function wreckLine(log: FightLog, snapshot: CombatSnapshot, playerId: str
 export function targetLine(log: FightLog, snapshot: CombatSnapshot, playerId: string): { id: string; name: string; health: number; maxHealth: number; damage: number | null } | null {
   const me = snapshot.vehicles.find((car) => car.playerId === playerId);
   if (!me?.alive) return null;
+  // A hit from the future belongs to an earlier match (a World Drive square hands over with the old log and tick 0): it is never fresh.
   const last = log.lastTarget;
-  const id = me.lockId ?? (last && snapshot.tick - last.tick < FIGHT.targetTicks ? last.id : null);
+  const age = last ? snapshot.tick - last.tick : -1;
+  const id = me.lockId ?? (last && age >= 0 && age < FIGHT.targetTicks ? last.id : null);
   const car = id === null ? undefined : snapshot.vehicles.find((other) => other.playerId === id);
   if (!car?.alive || car.playerId === playerId) return null;
-  const fresh = last?.id === car.playerId && snapshot.tick - last.tick < FIGHT.damageTicks;
+  const fresh = last?.id === car.playerId && age >= 0 && age < FIGHT.damageTicks;
   return { id: car.playerId, name: carName(car), health: Math.max(0, Math.ceil(car.health)), maxHealth: car.maxHealth, damage: fresh ? Math.round(last.damage) : null };
 }
 

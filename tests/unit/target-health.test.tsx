@@ -57,6 +57,12 @@ it("WRECK-T65: the target is the locked car, else the car last hit", () => {
   expect(follow([hit(100, PLAYER_ID, 12, "bot-2")], scene(100, bots)).lastTarget).toBeUndefined();
   // A new match forgets the target.
   expect(follow([{ v, tick: 0, kind: "spawned", playerId: PLAYER_ID }], scene(0, bots), log).lastTarget).toBeUndefined();
+  // A World Drive handoff shows the next square's tick-0 snapshot with the old log: a hit from a later tick than the
+  // snapshot is another match's, so a car with the reused id is not the target, whatever the age or the hit's distance.
+  const old = follow([hit(500, "bot-1")], scene(500, bots));
+  for (const tick of [0, 1, 250, 499]) expect(targetLine(old, scene(tick, bots), PLAYER_ID)).toBeNull();
+  // Its lock still names the car.
+  expect(targetLine(old, scene(0, bots, { lockId: "bot-2" }), PLAYER_ID)?.id).toBe("bot-2");
 });
 
 it("WRECK-T65: the target line gives the hit's damage for a second and the health left", () => {
@@ -69,6 +75,10 @@ it("WRECK-T65: the target line gives the hit's damage for a second and the healt
   expect(targetLine(log, scene(101, bots, { lockId: "bot-2" }), PLAYER_ID)).toMatchObject({ id: "bot-2", name: "The Rammer", health: 1, damage: null });
   // Health is never below 0.
   expect(targetLine(log, scene(101, { "bot-1": { health: -3 } }), PLAYER_ID)?.health).toBe(0);
+  // A hit from an earlier match (a later tick than the snapshot) is never fresh damage on a locked car with the reused id.
+  const old = follow([hit(500, "bot-1", 12)], scene(500, bots));
+  expect(targetLine(old, scene(0, bots, { lockId: "bot-1" }), PLAYER_ID)).toMatchObject({ id: "bot-1", damage: null });
+  expect(targetLine(old, scene(499, bots, { lockId: "bot-1" }), PLAYER_ID)).toMatchObject({ id: "bot-1", damage: null });
 });
 
 it("WRECK-T65: the match HUD and World Drive show the target's name, health bar and last damage", () => {
@@ -98,4 +108,24 @@ it("WRECK-T65: the match HUD and World Drive show the target's name, health bar 
     expect(screen.queryByLabelText("Target")).toBeNull();
     cleanup();
   }
+
+  // The name is not the player's "Health" label, which the narrow-phone rule hides.
+  render(huds[1]!(scene(101, bots)));
+  expect(within(screen.getByLabelText("Target")).getByText("Rivet").classList.contains("hud-label")).toBe(false);
+  cleanup();
+
+  // The bar is red from the car's real health ratio, not the rounded-up number, and a hurt player's red does not reach it.
+  const redOf = (snapshot: CombatSnapshot) => {
+    render(huds[1]!(snapshot));
+    const fill = within(screen.getByLabelText("Target")).getByRole("meter").querySelector<HTMLElement>(".meter-fill")!;
+    const colour = fill.style.background;
+    cleanup();
+    return colour;
+  };
+  const healthy = redOf(scene(101, { "bot-1": { health: 38 } }));
+  const red = redOf(scene(101, { "bot-1": { health: 29.5 } }));
+  expect(red).not.toBe(healthy);
+  expect(redOf(scene(101, { "bot-1": { health: 30 } }))).toBe(healthy);
+  expect(redOf(scene(101, { "bot-1": { health: 38 } }, { health: 5 }))).toBe(healthy);
+  expect(redOf(scene(101, { "bot-1": { health: 20 } }, { health: 80 }))).toBe(red);
 });
