@@ -1,7 +1,7 @@
 import { lazy, memo, Suspense, useCallback, useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from "react";
 import cityFile from "../public/maps/midtown/city.json";
 import { Garage, RewardSummary } from "./game/Garage";
-import { currentCall, followFight, MEDALS, NO_FIGHT, type FightLog, type Medal } from "./game/fight";
+import { currentCall, followFight, MEDALS, NO_FIGHT, wreckLine, type FightLog, type Medal } from "./game/fight";
 import { FightSummary, Hud, PausePanel } from "./game/Hud";
 import { NO_TRAINING_DONE, trainingComplete, trainingSteps, type TrainingDone } from "./game/training";
 import type { DrivingControls } from "./game/input";
@@ -282,6 +282,7 @@ function CombatSurface({ city, place, vehicle, difficulty, training, challenge, 
   // The wreck that ends a match gets its call too: the results wait for it, but never while the match is held.
   const lastCall = !!snapshot && !page.paused && currentCall(fight, snapshot.tick) !== null;
   const onClock = !training && result?.reason === "time-limit";
+  const wreckedBy = result && !training && !won && !onClock && snapshot ? wreckLine(fight, snapshot, PLAYER_ID) : null;
   const retryLevel = result && !training && stepDifficulty(result.difficulty, won ? "harder" : "easier");
   const retry = DIFFICULTIES.find(({ id }) => id === retryLevel);
   const endedTick = won && !training ? result.endedTick : null;
@@ -308,6 +309,7 @@ function CombatSurface({ city, place, vehicle, difficulty, training, challenge, 
       <TouchControls controls={controls} car={player} mines={minesOut(snapshot)} />
       {result && !lastCall && <div className={`results results-${training ? "training" : won ? "won" : "lost"}`} role="dialog" aria-label="Match results">
         <p className="results-title">{training ? (trainingComplete(trained) ? "Training complete" : "Training over") : won ? "Victory" : onClock ? "Time's up" : "Wrecked"}</p>
+        {wreckedBy && <p className="results-reason results-wrecked-by">{wreckedBy}</p>}
         {onClock && <p className="results-reason">{won ? "Time ran out and your car was the healthiest." : `The healthiest car wins when time runs out. Yours had ${healthPercent(player)}%, the healthiest bot ${healthPercent(snapshot ? bestBot(snapshot) : undefined)}%.`}</p>}
         {!training && <p className="results-level">Difficulty: {levelLabel(result.difficulty)}</p>}
         {challenge && !training && <p className="results-challenge">{`Challenge time ${formatRaceTime(challenge.ticks)}`}</p>}
