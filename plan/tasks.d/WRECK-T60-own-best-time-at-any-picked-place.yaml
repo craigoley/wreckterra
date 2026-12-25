@@ -1,0 +1,102 @@
+- id: WRECK-T60
+  title: After a match at a place the player picked themselves, offer the next medal or their own best time there with one tap, as a World Tour city already does
+  repo: wreckterra
+  depends_on: []
+  priority: 1
+  type: implement
+  verify: auto
+  principles:
+    tdd: strict
+  budget_usd: 20
+  risk: high
+  band_meaning: span
+  origin: architect
+  files:
+    - src/progress/place-bests.ts
+    - src/progress/next-goal.ts
+    - src/App.tsx
+    - tests/unit/place-bests.test.tsx
+    - tests/unit/next-goal.test.tsx
+  status: queued
+  attempts: 0
+  rationale: |
+    Research: the roadmap (https://github.com/craigoley/wreckterra/blob/HEAD/plan/roadmap.md) lists Decided goal 9, "One more match": "After a match the player sees one clear thing to try next, such as a medal not yet earned, a city not yet won or an own best time to beat, and starts it with one tap. New records are new entries beside the saved progress. They stay on the device, and what is saved today keeps its entries and its format." The same page says who the game is for: "someone with a phone and five minutes who wants to wreck cars in a city they know". This task is for Decided goal 9.
+    What the player notices: today the one-tap next goal (WRECK-T55, WRECK-T58) appears only after a match in one of the four World Tour cities. A player who picks their own street on the world map, by search or by a dropped pin, finishes a match and sees no next goal: no medal to go for, no best time and no "Beat" button. That is the player the roadmap is written for. After this task, a match at any picked place offers a next goal too. A player who has earned a medal and not all six sees "Next medal: <name> — <how>" and "Go for <name>". Otherwise a win shows "New best here: 1:38.0" the first time or when it is faster, or "Your best here: 1:42.3" with the button "Beat 1:42.3". A loss at a place already won shows the best to beat. The button restarts the same place, car and level. Wins at the same place come back after the tab is closed, because they are kept on the device.
+    Settled by lookup: is this already filed or decided? -> not filed, and named as later work. WRECK-T55's note leaves "a best time at places with no tour name (new saved entries beside today's records)" for a later goal-9 task. WRECK-T58's note leaves "a best time at places with no tour name" for later too. No shard in plan/tasks.d keeps wins for a place with no tour name.
+    Settled by lookup: why does a picked place get no next goal today? -> nextGoal in src/progress/next-goal.ts starts with `if (record.passport === null || record.difficulty === null) return null;`. src/App.tsx sets `passport: passportName(place)`, which is a SUGGESTED_PLACES name only when name, lat and lon all match, and null for every search result or dropped pin. MatchRecord.passport in src/progress/profile.ts is documented as "The curated place the match was fought in, or null anywhere else".
+    Settled by lookup: is there a stable key for a picked place? -> yes. `cityCacheKey(point)` in src/maps/city-cache.ts gives `live-city:<lat>,<lon>` rounded to POINT_DECIMALS = 3 (about 110 m), the same key WRECK-T22 uses to share one city build per place. So two picks of the same street share one best, and this task invents no new place identity. `Place` in src/ui/place-search.ts is `LatLon` plus `name`.
+    Settled by lookup: can it keep what is saved today in its entries and format? -> yes, the way WRECK-T58 did for medals. Wins at picked places go under their own key, `wreckterra.place-bests.v1`, keyed by the MatchRecord id. The profile (`wreckterra.profile`, PROFILE_VERSION 2), its records and the medal book (`wreckterra.medals.v1`) do not change.
+    Settled by lookup: which goal comes first? -> goal 9 is the earliest goal with work that can be built now. Goal 1 (World Drive) is reached: WRECK-T26 and T28 to T37 are merged. Goal 2 has no device report naming a missed line of plan/feel-checklist.md beyond WRECK-T52 and T53 (merged) and WRECK-T54 (closed by PR #184). Goal 3 is merged (WRECK-T5, T20, T22, T30, T38). Goal 4 comes last. Goal 5 is live (WRECK-T39). Goal 6 is reached with the Rammer (WRECK-T43) and the Minelayer (WRECK-T51). Goal 7's remaining work is in open PRs #205 (WRECK-T57, the incoming-missile warning) and #207 (WRECK-T59, who wrecked the car). The one goal-7 idea left in their notes, a warning when a bot first locks on, edits the same src/game/Hud.tsx and src/game/sound.ts as PR #205 and would depend on it, so it is not filed here. Goal 8 is reached (WRECK-T56). Goal 9 has the tour-city slice (WRECK-T55) and the medal slice (WRECK-T58) merged, and nothing for places with no tour name.
+    Settled by lookup: should a win at a picked place offer the next World Tour city first, as a tour win does? -> no. The roadmap's player wants a city they know, so at a place with no tour name the city rule is skipped and the medal rule, then the own best time, apply. A tour city's order (city, medal, best) is unchanged.
+    Settled by lookup: does it change the rules or a replay? -> no. Nothing in src/sim, src/game/fight.ts, src/progress/profile.ts or src/progress/rewards.ts changes. The reward stays the one WRECK-T5 gives, once per match.
+    Settled by lookup: does anything leave the device? -> no. The book is in localStorage only, as the roadmap's "What a player did is saved on the device only" requires.
+    Settled by lookup: does it clash with open work? -> it shares src/App.tsx with open PR #207 (WRECK-T59), which adds a wreck line under the results title. This task changes the nextGoal call and adds a hook beside useMedalBook, so the two touch different lines. It does not depend on PR #207, and it shares no file with PR #205.
+    Docs: README.md does not describe the results screen or best times, so it needs no change.
+    Sizing (Rule 19): risk high, band_meaning span. The book of wins (src/progress/place-bests.ts), the chooser rule (src/progress/next-goal.ts) and the results hook (src/App.tsx) must land together. A book that nothing writes or reads changes nothing a player sees, and a chooser rule with no wins to read cannot name a best. WRECK-T55's test of "a place with no tour name" is the behaviour this task changes on purpose, so its test file changes too.
+  design: |
+    INVARIANT one-reward: a finished match is still rewarded once, and a new play is a new result (WRECK-T5).
+    INVARIANT tour-goals: nextGoal called without the new argument still offers the next unwon tour city after a tour win, the best time otherwise, and null at a place with no tour name (WRECK-T55).
+    INVARIANT tour-best: Beat <time> at a tour city still restarts the same match and names a new best (WRECK-T55).
+    INVARIANT medal-goal: the next medal not yet earned is still offered once one is earned (WRECK-T58).
+    INVARIANT save-format: the saved profile keeps its format and PROFILE_VERSION 2, and a save written today still reads back with no migration (tests/unit/progress.test.ts).
+    INVARIANT no-goal-cases: training and an accepted challenge still offer no next goal, at a tour city or at a picked place (WRECK-T55).
+    1. New src/progress/place-bests.ts exports:
+       - `export const PLACE_BESTS_KEY = "wreckterra.place-bests.v1";` and `export const MAX_PLACE_WINS = 500;`
+       - `export interface PlaceWin { place: string; vehicle: VehicleKind; difficulty: Difficulty; ticks: number }` where `place` is `cityCacheKey(` of the picked point (src/maps/city-cache.ts).
+       - `export interface PlaceBook { byMatch: Readonly<Record<string, PlaceWin>> }`
+       - `export function readPlaceBook(storage?: Storage | null): PlaceBook`: the saved book, or an empty one when the key is missing, the JSON is garbled, or storage throws. An entry with an unknown vehicle or level, or ticks that are not a positive whole number, is dropped. It never touches `wreckterra.profile` or `wreckterra.medals.v1`.
+       - `export function recordPlaceWin(book: PlaceBook, matchId: string, win: PlaceWin): PlaceBook`: a new book with the win under its match id. Recording the same id again gives the same book (the same object). Past MAX_PLACE_WINS entries, the oldest entry that is not the fastest for its own place, vehicle and level is dropped. It does not change its input.
+       - `export function savePlaceBook(book: PlaceBook, storage?: Storage | null): void`: writes `{ "version": 1, "byMatch": ... }` under PLACE_BESTS_KEY and swallows storage errors.
+       - `export function placeWins(book: PlaceBook, place: string, vehicle: VehicleKind, difficulty: Difficulty, excludeId: string): number[]`: the ticks of every win with that place, vehicle and level except `excludeId`.
+    2. src/progress/next-goal.ts: nextGoal gains a fifth parameter `placeWins?: readonly number[]`, the ticks of earlier wins at this picked place with this car and level. The early exit becomes: `record.difficulty === null` gives null; `record.passport === null` gives null only when `placeWins` is undefined. When `record.passport === null` and `placeWins` is given, the next-tour-city rule is skipped, the medal rule applies exactly as today, and the best-time rule uses `placeWins` in place of the earlier tour wins (a faster win is newBest, no earlier win and a win is newBest with its own ticks, a loss with no earlier win is null). Every call without the fifth argument returns exactly what it does today.
+    3. src/App.tsx: a `usePlaceBook` hook beside useMedalBook. When `award` is present, the match is not training, `award.record.passport === null`, `award.record.difficulty !== null` and the place is known, it reads the book once per award and keeps `earlier = placeWins(book, cityCacheKey(place), vehicle, difficulty, award.record.id)` from that read. For a won record it then calls `recordPlaceWin(` with that match id and saves the book, so re-rendering the results or a second tab cannot record it twice and cannot turn this win into its own earlier best. The results dialog passes `earlier` as nextGoal's fifth argument only for a picked place; for a tour city it passes nothing new. The "best" and "medal" paragraphs and buttons are the ones WRECK-T55 and WRECK-T58 already render. Training and an accepted challenge still compute no goal. Restart, the retry one level easier or harder, Change place, the challenge lines, the share button and RewardSummary stay as they are.
+    4. tests/unit/next-goal.test.tsx: the WRECK-T55 app test "WRECK-T55: training, an accepted challenge and a place with no tour name offer no next goal" checks the behaviour this task changes. Rename it "WRECK-T55: training and an accepted challenge offer no next goal" and move its picked-place case to the new tests below. The nextGoal unit test keeps its three-argument null for a place with no tour name.
+    5. src/sim, src/game/fight.ts, src/progress/profile.ts, src/progress/rewards.ts, src/progress/medals.ts and src/styles.css do not change.
+    6. tests/unit/place-bests.test.tsx, using the real jsdom localStorage and the mocked-snapshot app pattern of tests/unit/next-goal.test.tsx with a picked place that is not in SUGGESTED_PLACES, with these exact titles (the acceptance proofs name them):
+       - "WRECK-T60: the place book keeps each win once under its rounded place and reads back after a reload": recording a match twice gives one entry; two picks within the same rounded point share one place; placeWins filters by place, car and level and leaves out the given id; past MAX_PLACE_WINS the fastest win of each place, car and level is kept; the saved book reads back equal.
+       - "WRECK-T60: a garbled or missing place book reads as empty and leaves the profile and medal book alone": a missing key, garbled JSON, an unknown vehicle and a throwing storage read as an empty or filtered book, and the `wreckterra.profile` and `wreckterra.medals.v1` texts are byte for byte the same before and after a win is recorded.
+       - "WRECK-T60: nextGoal offers a medal or the player's own best time at a place with no tour name": with placeWins given and no medal earned, a first win is a new best, a faster win is a new best, a slower win and a loss give the earlier best, and a loss with none gives null; with one medal earned it offers the next medal; with unwon tour cities a win still gives no city; without placeWins the result equals today's.
+       - "WRECK-T60: a win at a picked place shows the best time here and Beat <time> restarts it": a first won match at a dropped pin shows "New best here: <time>"; after a reload a slower win there shows "Your best here: <first time>" and the first results button "Beat <first time>", and pressing it gives a running match at tick 0 at the same place, with no match started before the press. The book holds one entry per won match.
+       - "WRECK-T60: training and an accepted challenge still offer no next goal, at any place": a training run and an accepted challenge, at a tour city and at a picked place, show no "results-best" paragraph and no "Play ", "Go for " or "Beat " button.
+  acceptance:
+    - claim: "invariant:one-reward — a finished match is still rewarded once, and a new play is a new result"
+      kind: guard
+      proof: "unit test: WRECK-T5: the running app awards a finished match once, and again only for a new match"
+    - claim: "invariant:tour-goals — nextGoal without the new argument still offers the next tour city after a tour win, the best time otherwise, and null at a place with no tour name"
+      kind: guard
+      proof: "unit test: WRECK-T55: nextGoal offers the next unwon tour city after a tour win and the player's best time otherwise"
+    - claim: "invariant:tour-best — Beat <time> at a tour city still restarts the same match and names a new best"
+      kind: guard
+      proof: "unit test: WRECK-T55: Beat <time> restarts the same match and names a new best"
+    - claim: "invariant:medal-goal — the next medal not yet earned is still offered once one is earned"
+      kind: guard
+      proof: "unit test: WRECK-T58: nextGoal offers the next medal not yet earned once the player has earned one"
+    - claim: "invariant:save-format — the saved profile keeps its format, and a save written today still reads back with no migration"
+      kind: guard
+      proof: "unit test: migrates an older save forward and rejects one it has no migration for"
+    - claim: "invariant:no-goal-cases — training and an accepted challenge still offer no next goal, at a tour city or a picked place"
+      kind: guard
+      proof: "unit test: WRECK-T60: training and an accepted challenge still offer no next goal, at any place"
+    - claim: "The place book keeps each win once under its rounded place and reads back after a reload"
+      proof: "unit test: WRECK-T60: the place book keeps each win once under its rounded place and reads back after a reload"
+    - claim: "A garbled or missing place book reads as empty, and recording a win leaves the profile and the medal book byte for byte the same"
+      proof: "unit test: WRECK-T60: a garbled or missing place book reads as empty and leaves the profile and medal book alone"
+    - claim: "At a place with no tour name, the chooser offers the next medal or the player's own best time with this car and level"
+      proof: "unit test: WRECK-T60: nextGoal offers a medal or the player's own best time at a place with no tour name"
+    - claim: "A win at a picked place shows the best time there, and one tap on Beat <time> restarts it"
+      proof: "unit test: WRECK-T60: a win at a picked place shows the best time here and Beat <time> restarts it"
+    - claim: "The place book is exported from its own module"
+      proof: "grep: export function recordPlaceWin( in src/progress/place-bests.ts"
+    - claim: "The results record a win at a picked place (the runtime call site)"
+      proof: "grep: recordPlaceWin( in src/App.tsx"
+  falsifier: |
+    Each of these should fail a test:
+    - Store the wins inside the profile or bump PROFILE_VERSION: the save-format guard or the leaves-the-profile-alone test fails.
+    - Key the wins by the place's name instead of the rounded point: two picks of one street with different names do not share a best, and the book test fails.
+    - Record the win before reading the earlier wins, or on every render: the app test shows "Your best here" with this match's own time, or the book holds two entries.
+    - Count wins in another car or on another level: the nextGoal test fails.
+    - Offer the next World Tour city after a win at a picked place: the nextGoal test fails.
+    - Apply the new rule when the fifth argument is missing: the WRECK-T55 nextGoal guard fails.
+    - Offer a goal during training or a challenge: the no-goal-cases test fails.
+  note: |
+    Filed by the architect (PLAN expand) as the picked-place slice of roadmap Decided goal 9, after WRECK-T55 and WRECK-T58. It adds entries under their own key and changes nothing that is saved today. It shares src/App.tsx with open PR #207 (WRECK-T59) on different lines and does not depend on it. Left for later: carrying the medal and place books in a backup (WRECK-T22's export and import cover the profile only), and a lock-on warning for goal 7 once PR #205 has merged. Physical-device receipts stay with WRECK-T6.
