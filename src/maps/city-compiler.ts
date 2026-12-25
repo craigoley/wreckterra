@@ -324,8 +324,8 @@ function readRelationRings(elements: readonly unknown[], ways: readonly OsmWay[]
 const WHOLE_COVER = 0.6;
 /** Of that, this much must stand on the ground: the legs of an arch are enough, a lone roof terrace is not. */
 const GROUNDED_COVER = 0.12;
-/** A piece that starts this low reaches the ground as a player sees it. */
-const GROUNDED_M = 4;
+/** A piece that starts lower than this stops a car. The tallest one, the Rammer, passes under anything higher. */
+export const GROUNDED_M = 2.5;
 
 /** Below this share of a footprint on the ground, a player sees a way through: an arch, legs, or a yard. */
 const OPEN_COVER = 0.95;

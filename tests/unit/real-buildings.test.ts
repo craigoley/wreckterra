@@ -4,9 +4,11 @@ import type { BufferGeometry } from "three";
 import { describe, expect, it } from "vitest";
 import { buildCityGeometry } from "../../src/game/CityScene";
 import { buildingStyle, likelyUse, regionStyle } from "../../src/game/buildingStyle";
+import { carScale, createCarGeometry } from "../../src/game/carModel";
+import { VEHICLES } from "../../src/game/VehicleScene";
 import { cityLook, DEFAULT_LOOK } from "../../src/game/cityLook";
 import { mapColour, readLook, type RoofShape } from "../../src/maps/building-look";
-import { compileCity, pointInRing, type Building, type CityData, type OsmSnapshot, type Vec2 } from "../../src/maps/city-compiler";
+import { compileCity, GROUNDED_M, pointInRing, type Building, type CityData, type OsmSnapshot, type Vec2 } from "../../src/maps/city-compiler";
 import { createCityWorld, parseCity } from "../../src/maps/midtown";
 import { CONTRACT_VERSION, TICK_SECONDS } from "../../src/sim/contracts";
 import { PINNED_CITIES } from "../../src/maps/pinned-cities";
@@ -44,6 +46,47 @@ describe("what the map says about a building", () => {
     expect(readLook({ building: "yes" })).toBeUndefined();
     expect(mapColour("constructor")).toBeUndefined();
     expect(mapColour("not a colour")).toBeUndefined();
+    // Mappers leave the hash out, use any CSS name and list more than one material.
+    expect([mapColour("B09C81"), mapColour("#B09C81"), mapColour("abc"), mapColour("LightBrown"), mapColour("peachpuff"), mapColour("gray;orange")]).toEqual(["#b09c81", "#b09c81", "#aabbcc", "#b08d6a", "#ffdab9", "#808080"]);
+    expect(readLook({ building: "yes", "building:material": "concrete/glass" })).toEqual({ wall: "#b3aea5" });
+  });
+
+  it("shows every colour, material and roof shape that the built-in cities' maps hold", () => {
+    let stated = 0;
+    for (const { id } of PINNED_CITIES) {
+      const read = (name: string): unknown => JSON.parse(readFileSync(resolve("public/maps", id, name), "utf8"));
+      const city = parseCity(read("city.json"));
+      const drawn = new Map(city.buildings.map((b) => [b.id, b]));
+      for (const { id: way, tags } of (read("source.osm.json") as { elements: { id: number; tags?: Record<string, string> }[] }).elements) {
+        const building = drawn.get(way);
+        if (!building || !tags?.building) continue;
+        if (tags["building:colour"] || tags["building:material"]) { stated += 1; expect(building.look?.wall, `${id} ${way}`).toMatch(/^#[0-9a-f]{6}$/); }
+        if (tags["roof:colour"] || tags["roof:material"]) { stated += 1; expect(building.look?.roof, `${id} ${way}`).toMatch(/^#[0-9a-f]{6}$/); }
+        if (tags["roof:shape"]) { stated += 1; expect(building.look?.shape, `${id} ${way}`).toBeDefined(); }
+      }
+    }
+    expect(stated).toBeGreaterThan(100);
+    // The tower in Shibuya whose colour is written without a hash.
+    const shibuya = parseCity(JSON.parse(readFileSync(resolve("public/maps/shibuya/city.json"), "utf8")));
+    expect(shibuya.buildings.find((b) => b.id === 138670863)?.look?.wall).toBe("#b09c81");
+  });
+
+  it("lets every car under a mapped span as soon as the span is higher than the car", () => {
+    for (const shape of VEHICLES) for (const rammer of [false, true]) {
+      const { body, lamps } = createCarGeometry(shape.id, "#ffffff", "#ffffff", rammer);
+      for (const part of [body, lamps]) { part.computeBoundingBox(); expect(part.boundingBox!.max.y * carScale(shape.id)[1]).toBeLessThan(GROUNDED_M); }
+    }
+    const under = (clearance: number): boolean => {
+      const city = compileCity(snapshot([
+        { id: 10, ring: box(-20, -10, 20, 10), tags: { building: "yes", height: "12" } },
+        { id: 11, ring: box(-20, -10, -8, 10), tags: { "building:part": "yes", height: "12" } },
+        { id: 12, ring: box(8, -10, 20, 10), tags: { "building:part": "yes", height: "12" } },
+        { id: 13, ring: box(-8, -10, 8, 10), tags: { "building:part": "yes", height: "12", min_height: String(clearance) } },
+      ]));
+      expect(city.buildings.some((b) => pointInRing([-14, 0], b.footprint))).toBe(true);
+      return !city.buildings.some((b) => pointInRing([0, 0], b.footprint));
+    };
+    expect([1.5, 2.4, 2.5, 3, 4, 30].map(under)).toEqual([false, false, true, true, true, true]);
   });
 
   it("keeps the look out of what the simulation reads", () => {

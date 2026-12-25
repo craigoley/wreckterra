@@ -1,7 +1,8 @@
 import { fromGeojsonVt } from "@maplibre/vt-pbf";
 import { describe, expect, it, vi } from "vitest";
 import { cityCacheKey, createMemoryStore, writeCachedCity } from "../../src/maps/city-cache";
-import { DETAIL_CATALOG_URL, fetchBuildingDetail } from "../../src/maps/detail-tiles";
+import { pointInRing, project } from "../../src/maps/city-compiler";
+import { decodeDetail, DETAIL_CATALOG_URL, fetchBuildingDetail } from "../../src/maps/detail-tiles";
 import { DETAIL_GRACE_MS, fetchTileFeatures, TILEJSON_URL } from "../../src/maps/live-tiles";
 import { buildTileCity, lonLatToTile, loadLiveCity, OPENMAPTILES_ATTRIBUTION, tilePointToLonLat, type TileFeature, type TileSet } from "../../src/maps/tile-city";
 
@@ -95,6 +96,36 @@ describe("building detail for any place", () => {
     expect(vi.mocked(fetchImpl).mock.calls.length - before).toBeLessThan(before);
   });
 
+  it("draws a tower whose pieces share the building's outline, and opens a low arch, from a published tile", () => {
+    const decode = (building: Parameters<typeof layer>[0], parts: Parameters<typeof layer>[0]) => {
+      const bytes = fromGeojsonVt({ building: layer(building), building_part: layer(parts) }, { version: 2, extent: EXTENT });
+      const built = buildTileCity(tiles({ release: RELEASE, features: decodeDetail(bytes, TILE) }), center);
+      if (!built.ok) throw new Error(built.reason);
+      return built.city.buildings;
+    };
+    const outline = square(2100, 2100, 30);
+    const [tower, ...others] = decode([{ ring: outline, tags: { id: "tower", height: 60 } }], [
+      { ring: outline, tags: { id: "base", building_id: "tower", height: 20 } },
+      { ring: outline, tags: { id: "middle", building_id: "tower", height: 40, min_height: 20 } },
+      { ring: square(2100, 2100, 12), tags: { id: "top", building_id: "tower", height: 60, min_height: 40 } },
+    ]);
+    expect(others).toEqual([]);
+    expect(tower?.look).toMatchObject({ whole: true, parts: [{ from: 0, to: 20 }, { from: 20, to: 40 }, { from: 40, to: 60 }] });
+
+    const across = (x0: number, x1: number): Ring => [[x0, 2070], [x1, 2070], [x1, 2130], [x0, 2130], [x0, 2070]];
+    const arch = decode([{ ring: outline, tags: { id: "arch", height: 9 } }], [
+      { ring: across(2070, 2088), tags: { id: "left", building_id: "arch", height: 9 } },
+      { ring: across(2112, 2130), tags: { id: "right", building_id: "arch", height: 9 } },
+      { ring: across(2088, 2112), tags: { id: "span", building_id: "arch", height: 9, min_height: 3 } },
+    ]);
+    const solid = (x: number): boolean => {
+      const [lon, lat] = tilePointToLonLat(TILE, x, 2100, EXTENT);
+      return arch.some((b) => pointInRing(project(lat, lon, center), b.footprint));
+    };
+    expect([2078, 2100, 2122].map(solid)).toEqual([true, false, true]);
+    expect(arch[0]?.look?.parts).toHaveLength(3);
+  });
+
   it("answers null, never an error, when the detail is missing, odd or slow", async () => {
     const failures: ((url: string) => Response | Promise<Response> | null)[] = [
       () => new Response("", { status: 503 }),
@@ -123,7 +154,7 @@ describe("building detail for any place", () => {
     expect(built.city.source).toMatchObject({ credits: [], attribution: OPENMAPTILES_ATTRIBUTION });
   });
 
-  it("rebuilds a place kept from before, plays it as it was when that fails, and asks at most once a day", async () => {
+  it("plays a place kept from before at once, and has the better one ready for the next visit", async () => {
     const detail = (await fetchBuildingDetail(request, { fetchImpl: detailFetch() }))!;
     const plain = buildTileCity(tiles(), center);
     if (!plain.ok) throw new Error(plain.reason);
@@ -132,20 +163,33 @@ describe("building detail for any place", () => {
     const cache = createMemoryStore();
     await writeCachedCity(cache, cityCacheKey(center), "v1", old);
 
-    const offline = await loadLiveCity(center, { cache, fetchTiles: async () => { throw new Error("offline"); } });
-    expect(offline).toMatchObject({ ok: true, from: "cache", city: old });
+    // A player on a slow or dead connection waits for nothing.
+    for (const fetchTiles of [async () => { throw new Error("offline"); }, () => new Promise<TileSet>(() => {})]) {
+      expect(await loadLiveCity(center, { cache, fetchTiles })).toMatchObject({ ok: true, from: "cache", city: old });
+    }
+    // Built ahead of Play there is time to look; pressing Play ends it.
+    let press!: () => void;
+    const ahead = loadLiveCity(center, { cache, fetchTiles: () => new Promise<TileSet>(() => {}), waiting: new Promise<void>((resolve) => { press = resolve; }) });
+    press();
+    expect(await ahead).toMatchObject({ ok: true, from: "cache", city: old });
+    const failed = loadLiveCity(center, { cache, fetchTiles: async () => { throw new Error("offline"); }, waiting: new Promise<void>(() => {}) });
+    expect(await failed).toMatchObject({ ok: true, from: "cache", city: old });
 
     let clock = Date.parse("2026-12-25T01:00:00.000Z");
     let set = tiles();
     const fetchTiles = vi.fn(async () => set);
     const visit = () => loadLiveCity(center, { cache, fetchTiles, now: () => clock });
-    expect(await visit()).toMatchObject({ from: "network", city: { source: { credits: [] } } });
-    expect(await visit()).toMatchObject({ from: "cache" });
+    const behind = () => new Promise((resolve) => setTimeout(resolve, 20));
+    expect(await visit()).toMatchObject({ from: "cache", city: old });
+    await behind();
+    expect(await visit()).toMatchObject({ from: "cache", city: { source: { credits: [] } } });
+    await behind();
     expect(fetchTiles).toHaveBeenCalledTimes(1);
 
     clock += 24 * 60 * 60 * 1000;
     set = tiles(detail);
-    expect(await visit()).toMatchObject({ from: "network" });
+    expect(await visit()).toMatchObject({ from: "cache", city: { source: { credits: [] } } });
+    await behind();
     clock += 30 * 24 * 60 * 60 * 1000;
     const settled = await visit();
     expect(settled).toMatchObject({ from: "cache" });
@@ -184,7 +228,8 @@ describe("building detail for any place", () => {
     }
     const cache = createMemoryStore();
     const fetchTiles = vi.fn(async (): Promise<TileSet> => ({ ...tiles(), detailLate: true }));
-    for (let visit = 1; visit <= 2; visit += 1) expect(await loadLiveCity(center, { cache, fetchTiles })).toMatchObject({ ok: true, from: "network" });
+    expect(await loadLiveCity(center, { cache, fetchTiles })).toMatchObject({ ok: true, from: "network" });
+    expect(await loadLiveCity(center, { cache, fetchTiles })).toMatchObject({ ok: true, from: "cache" });
     expect(fetchTiles).toHaveBeenCalledTimes(2);
   });
 });

@@ -17,7 +17,7 @@ import { createCityJobs } from "./maps/city-jobs";
 import { parseCity } from "./maps/midtown";
 import { createOffThreadCityBuild } from "./maps/off-thread-city";
 import { findPinnedCity, loadPinnedCity } from "./maps/pinned-cities";
-import { loadLiveCity, type LiveCityOutcome } from "./maps/tile-city";
+import { loadLiveCity, type LiveCityOutcome, type TileRequest } from "./maps/tile-city";
 import { createProgressStore, saveOnInterruption, type ProgressStore } from "./progress/profile";
 import { earnedMedals, MEDAL_ORDER, MEDALS_KEY, readMedalBook, recordMedals, saveMedalBook } from "./progress/medals";
 import { nextGoal } from "./progress/next-goal";
@@ -49,11 +49,14 @@ const PINNED_CITY: CityData | null = (() => {
 async function loadLiveCityInBrowser(point: LatLon, report: (message: string) => void, waiting?: Promise<void>) {
   report("Preparing the map tile loader…");
   const cache = createIndexedDbStore();
-  const outcome = await loadLiveCity(point, { cache, prepare: (request) => offThreadBuild(request, report, waiting) });
+  const nobody = new Promise<void>(() => undefined);
+  const behindTheMatch = (request: TileRequest) => offThreadBuild(request, () => undefined, nobody);
+  const outcome = await loadLiveCity(point, {
+    cache, ...(waiting ? { waiting } : {}),
+    prepare: (request, behind) => (behind ? behindTheMatch(request) : offThreadBuild(request, report, waiting)),
+  });
   // The player had waited long enough and plays without the detail. It is worked out behind the match, for the next one.
-  if (outcome.ok && !outcome.city.source.credits) {
-    void loadLiveCity(point, { cache, prepare: (request) => offThreadBuild(request, () => undefined, new Promise<void>(() => undefined)) });
-  }
+  if (outcome.ok && outcome.from === "network" && !outcome.city.source.credits) void loadLiveCity(point, { cache, prepare: behindTheMatch });
   return outcome;
 }
 

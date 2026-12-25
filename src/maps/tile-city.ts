@@ -304,7 +304,9 @@ export function buildTileCity(tiles: TileSet, center: LatLon, options: { halfSiz
   };
   const addWay = (feature: TileFeature, part: LonLat[], tags: Record<string, string>, closed: boolean): boolean => {
     if (part.length < (closed ? 3 : 2) || !part.every(([lon, lat]) => Number.isFinite(lon) && Number.isFinite(lat))) return false;
-    const signature = `${feature.layer}|${part.map(([lon, lat]) => `${lon.toFixed(7)},${lat.toFixed(7)}`).join(";")}`;
+    // A tower's pieces can share one outline, and share it with the building, so a piece is known by its heights too.
+    const piece = tags["building:part"] ? `|${tags.min_height ?? tags["building:min_level"] ?? 0}-${tags.height ?? tags["building:levels"] ?? ""}` : "";
+    const signature = `${feature.layer}${piece}|${part.map(([lon, lat]) => `${lon.toFixed(7)},${lat.toFixed(7)}`).join(";")}`;
     if (seen.has(signature)) { stats.duplicates += 1; return false; }
     seen.add(signature);
     if (!touchesSquare(part)) { stats.outsideSquare += 1; return false; }
@@ -407,8 +409,11 @@ export type LiveCityDeps = {
   /** Where built cities are kept; omit for no caching. */
   cache?: CityStore;
   now?: () => number;
+  /** Settles when a player starts to wait. Without it, one waits already. */
+  waiting?: Promise<void>;
 } & (
-  | { prepare(request: TileRequest): Promise<PreparedTileCity>; fetchTiles?: FetchTiles }
+  /** `behind` marks a build whose result is only for the next visit. */
+  | { prepare(request: TileRequest, behind?: boolean): Promise<PreparedTileCity>; fetchTiles?: FetchTiles }
   | { prepare?: undefined; fetchTiles: FetchTiles }
 );
 
@@ -427,8 +432,9 @@ function isSettled({ source }: CityData, now: number): boolean {
 }
 
 /**
- * Load a live city for a picked point: from the device cache when one exists (no request is made),
- * otherwise from freshly fetched tiles, which are then cached. On any failure the outcome carries a
+ * Load a live city for a picked point: from the device cache when one exists, otherwise from freshly fetched tiles, which
+ * are then cached. A settled place makes no request. A kept place that can look better is built again, but a player never
+ * waits for that: they play the kept one, and the new one is there on the next visit. On any failure the outcome carries a
  * reason and offers the pinned city; it never carries generated geometry.
  */
 export async function loadLiveCity(point: LatLon, deps: LiveCityDeps): Promise<LiveCitySuccess | LiveCityFailure> {
@@ -454,22 +460,30 @@ export async function loadLiveCity(point: LatLon, deps: LiveCityDeps): Promise<L
   // When a kept place cannot be built again, it is played as it is.
   const settle = (outcome: LiveCityFailure): LiveCitySuccess | LiveCityFailure =>
     kept ? { ok: true, city: kept, from: "cache", stats: null, notes: [...notes, outcome.reason] } : outcome;
-  let input: PreparedTileCity | TileSet;
-  try {
-    input = deps.prepare ? await deps.prepare(request) : await deps.fetchTiles(request);
-  } catch (error) {
-    if (error instanceof UnsupportedTileCoverage) return settle(fail("unsupported", error.message));
-    return settle(fail("retryable", `The live map tiles could not be fetched (${error instanceof Error ? error.message : String(error)}).`));
-  }
-  const built = "built" in input ? input.built : buildTileCity(input, center);
-  if (!built.ok) return settle(fail(built.kind, built.reason));
-
-  if (deps.cache) {
+  const build = async (behind: boolean): Promise<LiveCitySuccess | LiveCityFailure> => {
+    let input: PreparedTileCity | TileSet;
     try {
-      await writeCachedCity(deps.cache, pointKey, input.tileVersion, built.city);
+      input = deps.prepare ? await deps.prepare(request, behind) : await deps.fetchTiles(request);
     } catch (error) {
-      notes.push(`The city could not be saved to the device cache: ${error instanceof Error ? error.message : String(error)}`);
+      if (error instanceof UnsupportedTileCoverage) return settle(fail("unsupported", error.message));
+      return settle(fail("retryable", `The live map tiles could not be fetched (${error instanceof Error ? error.message : String(error)}).`));
     }
-  }
-  return { ok: true, city: built.city, from: "network", stats: built.stats, notes };
+    const built = "built" in input ? input.built : buildTileCity(input, center);
+    if (!built.ok) return settle(fail(built.kind, built.reason));
+
+    if (deps.cache) {
+      try {
+        await writeCachedCity(deps.cache, pointKey, input.tileVersion, built.city);
+      } catch (error) {
+        notes.push(`The city could not be saved to the device cache: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
+    return { ok: true, city: built.city, from: "network", stats: built.stats, notes };
+  };
+
+  if (!kept) return build(false);
+  const asKept: LiveCitySuccess = { ok: true, city: kept, from: "cache", stats: null, notes };
+  if (deps.waiting) return Promise.race([build(false), deps.waiting.then(() => asKept)]);
+  void build(true);
+  return asKept;
 }
