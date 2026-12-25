@@ -1,6 +1,7 @@
 import { CITY_SPEED_SCALE } from "../maps/midtown";
 import { VEHICLE_SPECS } from "../sim/arena";
 import type { CombatVehicleState, SimEvent, VehicleKind } from "../sim/contracts";
+import { hasLanded, hasRelaunched } from "./landing";
 
 export const SOUND_KEY = "wreckterra.sound.v1";
 const IMPACT_SPEED = 8;
@@ -17,6 +18,7 @@ const VOICES = {
   pickup: [["sine", 480, 520, 0.08], ["triangle", 755, 890, 0.13, 0.06]],
   special: [["sawtooth", 210, 410, 0.11], ["triangle", 475, 135, 0.17, 0.075]],
   launch: [["triangle", 180, 470, 0.18]],
+  landed: [["sine", 120, 42, 0.18], ["noise", 0, 0, 0.09]],
   impact: [["triangle", 90, 50, 0.12], ["noise", 0, 0, 0.065]],
   won: [["triangle", 392, 392, 0.14], ["triangle", 523, 523, 0.14, 0.1], ["triangle", 659, 659, 0.22, 0.2]],
   lost: [["sine", 310, 275, 0.16], ["triangle", 207, 140, 0.25, 0.13]],
@@ -126,6 +128,8 @@ export function createMatchSound(options: { context: () => AudioContext | null; 
   let noise: AudioBuffer | undefined;
   let failed = false;
   let engineFailed = false;
+  /** The player's airtime on the last frame the engine was fed: a landing is the frame it runs out. */
+  let airborne = 0;
   let motor: { voices: OscillatorNode[]; filter: BiquadFilterNode; level: GainNode; gear: number } | undefined;
   const envelopes = new Set<GainNode>();
 
@@ -168,6 +172,7 @@ export function createMatchSound(options: { context: () => AudioContext | null; 
     for (const envelope of envelopes) envelope.disconnect();
     envelopes.clear();
     stopEngine();
+    airborne = 0;
   }
 
   function playVoice(context: AudioContext, output: GainNode, cue: Cue, voice: Voice, time: number): void {
@@ -202,26 +207,35 @@ export function createMatchSound(options: { context: () => AudioContext | null; 
     source.stop(end);
   }
 
-  return {
-    playCues(cues: readonly Cue[]): void {
-      if (muted || failed || cues.length === 0) return;
-      const context = options.context();
-      if (context?.state !== "running") return;
-      try {
-        const out = output(context);
-        const now = context.currentTime;
-        for (const cue of cues) {
-          for (const voice of VOICES[cue.kind]) playVoice(context, out, cue, voice, now);
-        }
-      } catch (error) {
-        failed = true;
-        clear();
-        console.warn("Combat sound could not play.", error);
+  function playCues(cues: readonly Cue[]): void {
+    if (muted || failed || cues.length === 0) return;
+    const context = options.context();
+    if (context?.state !== "running") return;
+    try {
+      const out = output(context);
+      const now = context.currentTime;
+      for (const cue of cues) {
+        for (const voice of VOICES[cue.kind]) playVoice(context, out, cue, voice, now);
       }
-    },
+    } catch (error) {
+      failed = true;
+      clear();
+      console.warn("Combat sound could not play.", error);
+    }
+  }
+
+  return {
+    playCues,
     /** Follow the car every frame; null, or a wreck, is silence. */
-    engine(car: Pick<CombatVehicleState, "kind" | "speed" | "boost" | "alive"> | null): void {
-      if (muted || engineFailed) return;
+    engine(car: (Pick<CombatVehicleState, "kind" | "speed" | "boost" | "alive"> & { airborne?: number }) | null): void {
+      if (muted) return;
+      // A landing is felt before the engine's own checks, so a broken engine note never silences it.
+      const was = airborne;
+      airborne = car?.alive ? car.airborne ?? 0 : 0;
+      const seen = { alive: car?.alive ?? false, airborne: car?.airborne ?? 0 };
+      // A touchdown and the next launch inside one frame still thuds once.
+      if (car && (hasLanded(was, seen) || hasRelaunched(was, seen))) playCues([{ kind: "landed", volume: 0.9, pitch: 1 }]);
+      if (engineFailed) return;
       if (!car?.alive) { stopEngine(); return; }
       const context = options.context();
       if (context?.state !== "running") return;

@@ -4,6 +4,7 @@ import { BoxGeometry, DynamicDrawUsage, InstancedMesh, MeshLambertMaterial, Obje
 import { PLAYER_ID } from "../sim/combat";
 import { TICK_RATE, type CombatSnapshot, type CombatVehicleState, type SimEvent } from "../sim/contracts";
 import type { EventBus } from "../sim/world";
+import { hasLanded, hasRelaunched, landingDust, landingShake } from "./landing";
 import { createParticles, type ParticleLayer } from "./particles";
 import { cloudInTheWay } from "./sightline";
 import { createStreetMarks, type StreetMarks } from "./streetMarks";
@@ -87,7 +88,7 @@ function lcg(seed: number): () => number {
 interface Chunk { life: number; x: number; y: number; z: number; vx: number; vy: number; vz: number; turn: number; spin: number; size: number }
 interface Spot { x: number; z: number; heading: number }
 /** Where a car was at the last tick that was drawn, and where its newest length of rubber begins. */
-interface Trail extends Spot { rubber: Spot | null; tick: number }
+interface Trail extends Spot { rubber: Spot | null; tick: number; airborne: number }
 
 interface Fx {
   smoke: ParticleLayer;
@@ -219,6 +220,14 @@ function carEffects(fx: Fx, car: CombatVehicleState, tick: number, onBeat: boole
       for (const side of [-0.5, 0.5]) fx.fire.spawn({ life: 0.16, x: car.x - fx0 * 2.4 + fz0 * side, y: 0.6, z: car.z - fz0 * 2.4 - fx0 * side, vx: -fx0 * 9, vz: -fz0 * 9, size: 0.3, grow: -1, stretch: 0.13, r: 0.7, g: 1.4, b: 2.6 });
     }
     if (was && dt <= 0) return;
+    // The frame a jump's airtime runs out: dust kicks up round the wheels, and the player's camera jolts (dust shows with less motion too).
+    // (A touchdown and the next launch inside one frame count too: airtime went up while the car was in the air.)
+    if (hasLanded(was?.airborne, car) || hasRelaunched(was?.airborne, car)) {
+      for (const puff of landingDust(car)) {
+        fx.smoke.spawn({ life: between(fx, 0.6, 0.9), x: puff.x, y: 0.3, z: puff.z, vx: puff.vx, vy: between(fx, 0.5, 1), vz: puff.vz, drag: 2, size: between(fx, 0.5, 0.8), grow: 1.8, r: 0.3, g: 0.29, b: 0.28, a: 0.5, own });
+      }
+      fx.shake = Math.max(fx.shake, landingShake(car, PLAYER_ID, fx.calm));
+    }
     let rubber = was?.rubber ?? null;
     if (was) {
       const here: Spot = { x: car.x, z: car.z, heading: car.heading };
@@ -240,7 +249,7 @@ function carEffects(fx: Fx, car: CombatVehicleState, tick: number, onBeat: boole
         }
       }
     }
-    fx.trails.set(car.playerId, { x: car.x, z: car.z, heading: car.heading, rubber, tick });
+    fx.trails.set(car.playerId, { x: car.x, z: car.z, heading: car.heading, rubber, tick, airborne: car.airborne });
     return;
   }
   if (car.wreckedTick === null || !onBeat) return;
