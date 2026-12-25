@@ -64,9 +64,12 @@ it("WRECK-T26: a match without free drive replays exactly as before", () => {
     typeof value === "number" ? Number(value.toFixed(6)) : value)).digest("hex");
   // Normal, Hard and training: captured from the simulation at 4f501a6, with the Rammer (WRECK-T43, level matches
   // only) and car-to-car impacts (WRECK-T44).
-  expect(traceHash(baseline.slice(1))).toBe("263b797fecc252ec9dba96aea283265b33a83796a1f3a905354dcf0efba871f4");
+  // WRECK-T51 re-pinned this on purpose: the Minelayer joined the level matches and changed their part of
+  // the trace; training has no Minelayer, so training's part is unchanged.
+  expect(traceHash(baseline.slice(1))).toBe("f4fc43e191d5bd9075d5dc5a3da809bad0829cfc5e39f37cd227b21ae60bc0af");
   // Easy: pinned again on purpose when its bots began to take turns to shoot.
-  expect(traceHash(baseline.slice(0, 1))).toBe("5c675c0b06f3a915e1d9e2859b6149e7f31b158864391ca2e8b0e8eac1019c37");
+  // WRECK-T51 re-pinned this on purpose too: the Minelayer joined the Easy level match.
+  expect(traceHash(baseline.slice(0, 1))).toBe("3d05b2f0b93e677c60c11756ae63c70e5c611dfc23343298d366d290a9d1b421");
 }, 30_000);
 
 function cell(lattice: ReturnType<typeof createCellLattice>, i: number, j: number) {

@@ -2,7 +2,7 @@
 
 An original OleyArcade vehicular-combat game with real-world arenas derived from OpenStreetMap. Mobile first, React and Vite on the existing Vercel setup.
 
-Pick any real place on the start screen's world map, choose an original car and fight armed bots and a gunless rammer on its real OpenStreetMap streets, take a World Drive into the squares around it, or learn the controls in Training. A win can be sent to a friend as a link that opens the same place, car and level with your time to beat.
+Pick any real place on the start screen's world map, choose an original car and fight armed bots, a gunless rammer and a minelayer on its real OpenStreetMap streets, take a World Drive into the squares around it, or learn the controls in Training. A win can be sent to a friend as a link that opens the same place, car and level with your time to beat.
 
 Use Node from `.nvmrc`, then `npm ci`, `npm run dev`. Check with `npm run typecheck`, `npm test`, `npm run build`, and `npm run security`. Tests refuse empty selection. `npm run test:coverage` measures coverage; do not invent baselines or treat a measurement as a new gate without review.
 

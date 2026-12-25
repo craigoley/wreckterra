@@ -44,6 +44,8 @@ export interface BotCommand {
   fire: boolean;
   missile: boolean;
   special: boolean;
+  /** Set only by a Minelayer's brain: lay a mine this tick. Every other brain leaves the key out. */
+  mine?: boolean;
 }
 
 export interface BotBrain {
@@ -55,6 +57,14 @@ const GUN_RANGE = 30;
 export const RAM_CHARGE_RANGE = 30;
 /** ...and only with the target this close (radians) to straight ahead. */
 const RAM_CHARGE_CONE = 0.35;
+/** A Minelayer runs from a target nearer than this (metres)... */
+export const MINELAYER_KEEP_AWAY = 22;
+/** ...and drops a mine only with the target this close (metres) and behind it. */
+export const MINELAYER_DROP_RANGE = 30;
+/** "Behind it" means within this many radians of straight back. */
+const MINELAYER_DROP_CONE = 0.6;
+/** How far (metres) past itself, straight away from its target, a Minelayer aims when it runs. */
+const MINELAYER_FLEE_M = 50;
 const LOW_HEALTH = 0.4;
 /** A bot waiting its turn swings off this far to the side (radians) once it is this near. */
 const WAIT_TURN = 1.25;
@@ -265,13 +275,14 @@ function cornerSpeed(angle: number): number {
 /**
  * A bot driver: chases the nearest threat (favouring the player), weaves while it fires, grabs
  * pickups when hurt or empty, ducks behind cover when badly hurt, and backs out when stuck.
+ * A Minelayer never fires: it runs from a target on its tail and drops mines behind it.
  * All randomness comes from the seed it was built with, so a seeded match replays exactly. The rules
  * (a difficulty level) set how soon it fires, how true it aims and how often it launches a missile.
  */
 export function createBotBrain(
   seed: number,
   rules: BotRules = difficultyRules(),
-  { follower = false, rammer = false }: { follower?: boolean; rammer?: boolean } = {},
+  { follower = false, rammer = false, minelayer = false }: { follower?: boolean; rammer?: boolean; minelayer?: boolean } = {},
 ): BotBrain {
   const rng = createRng(seed);
   let weaveUntil = 0;
@@ -313,9 +324,16 @@ export function createBotBrain(
       let holdPosition = false;
       const healthPad = lowHealth ? readyPad("health") : undefined;
       // A Rammer has no gun and no use for ammo.
-      const ammoPad = !rammer && self.missiles === 0 && (!target || distance > 14) ? readyPad("ammo") : undefined;
+      const ammoPad = !rammer && !minelayer && self.missiles === 0 && (!target || distance > 14) ? readyPad("ammo") : undefined;
       if (healthPad) goal = healthPad;
-      else if (ammoPad) goal = ammoPad;
+      else if (minelayer && target && distance < MINELAYER_KEEP_AWAY) {
+        // Too close to a target: aim well past ourselves on the far side from it. The street routing then
+        // snaps that goal onto the nearest street, so the Minelayer runs away along the streets.
+        const awayX = self.x - target.x;
+        const awayZ = self.z - target.z;
+        const awayLength = Math.hypot(awayX, awayZ) || 1;
+        goal = { x: self.x + (awayX / awayLength) * MINELAYER_FLEE_M, z: self.z + (awayZ / awayLength) * MINELAYER_FLEE_M };
+      } else if (ammoPad) goal = ammoPad;
       else if (lowHealth && target && tick >= coverReadyAt) {
         if (coverUntil === 0) coverUntil = tick + COVER_TICKS;
         if (tick >= coverUntil) {
@@ -349,11 +367,11 @@ export function createBotBrain(
       }
 
       // Weave: alternate aiming straight (to shoot) with a sideways drift.
-      if (!rammer && tick >= weaveUntil) {
+      if (!rammer && !minelayer && tick >= weaveUntil) {
         weaveDir = rng() < 0.5 ? -1 : 1;
         weaveUntil = tick + 40 + Math.floor(rng() * 60);
       }
-      const weaving = !rammer && target !== null && goal === target && distance < 24 && (weaveUntil - tick) % 100 < 35;
+      const weaving = !rammer && !minelayer && target !== null && goal === target && distance < 24 && (weaveUntil - tick) % 100 < 35;
 
       if (stuck >= STUCK_TICKS && tick >= reverseUntil) {
         reverseUntil = tick + REVERSE_TICKS;
@@ -440,11 +458,16 @@ export function createBotBrain(
         // Out of turn it also holds fire while the player is in the way of a shot at another bot.
         const inTheWay = view.waiting === true && enemies.some((enemy) => !enemy.bot
           && Math.abs(wrap(Math.atan2(enemy.x - self.x, enemy.z - self.z) - self.heading)) < WAIT_CONE);
-        command.fire = !waiting && !inTheWay && distance < GUN_RANGE && Math.abs(aim) < rules.botGunAlignment && clear;
-        command.missile = !waiting && !nearPlayer(self, WAIT_MISSILE_M) && !nearPlayer(locked, WAIT_MISSILE_M) && self.missiles > 0 && self.lockId !== null && distance > 9 && rng() < rules.botMissileChance;
+        command.fire = !minelayer && !waiting && !inTheWay && distance < GUN_RANGE && Math.abs(aim) < rules.botGunAlignment && clear;
+        command.missile = !minelayer && !waiting && !nearPlayer(self, WAIT_MISSILE_M) && !nearPlayer(locked, WAIT_MISSILE_M) && self.missiles > 0 && self.lockId !== null && distance > 9 && rng() < rules.botMissileChance;
         command.special =
           self.specialCooldown === 0 &&
           (self.special === "repair" ? healthFraction < 0.55 : self.special === "shockwave" ? !waiting && !nearPlayer(self, WAIT_SHOCKWAVE_M) && distance < 9 : distance > 18 || lowHealth);
+      }
+      if (minelayer && target && tick >= rules.botGraceTicks && (self.mineCooldown ?? 0) === 0 && distance <= MINELAYER_DROP_RANGE) {
+        // Only with the target behind it: the mine lands in the path of a car on its tail.
+        const toTarget = wrap(Math.atan2(target.x - self.x, target.z - self.z) - self.heading);
+        if (Math.PI - Math.abs(toTarget) <= MINELAYER_DROP_CONE) command.mine = true;
       }
       return command;
     },

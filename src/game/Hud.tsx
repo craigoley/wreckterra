@@ -17,7 +17,7 @@ function clock(seconds: number): string {
 const RADAR_METRES = 160;
 const RADAR_RADIUS = 46;
 
-interface RadarMark { id: string; pickup: "health" | "other" | null; x: number; y: number; far: boolean; locked: boolean; rammer?: boolean; missile?: boolean }
+interface RadarMark { id: string; pickup: "health" | "other" | null; x: number; y: number; far: boolean; locked: boolean; rammer?: boolean; minelayer?: boolean; missile?: boolean }
 
 /** Where each ready pickup and living bot sits on the radar, relative to the car; null with no player car. */
 function radarMarks(snapshot: CombatSnapshot): RadarMark[] | null {
@@ -38,7 +38,7 @@ function radarMarks(snapshot: CombatSnapshot): RadarMark[] | null {
   };
   return [
     ...snapshot.pickups.filter((p) => p.ready).map((p) => ({ id: p.id, pickup: p.kind === "health" ? "health" as const : "other" as const, ...place(p.x, p.z), locked: false })),
-    ...snapshot.vehicles.filter((v) => v.bot && v.alive).map((v) => ({ id: v.playerId, pickup: null, ...place(v.x, v.z), locked: me.lockId === v.playerId, ...(v.role === "rammer" ? { rammer: true } : {}) })),
+    ...snapshot.vehicles.filter((v) => v.bot && v.alive).map((v) => ({ id: v.playerId, pickup: null, ...place(v.x, v.z), locked: me.lockId === v.playerId, ...(v.role === "rammer" ? { rammer: true } : {}), ...(v.role === "minelayer" ? { minelayer: true } : {}) })),
     ...incomingMissiles(snapshot, PLAYER_ID).flatMap((incoming) => {
       const missile = snapshot.missiles.find((m) => m.id === incoming.id);
       return missile ? [{ id: `missile-${incoming.id}`, pickup: null, ...place(missile.x, missile.z), locked: false, missile: true }] : [];
@@ -57,6 +57,8 @@ const RadarView = memo(function RadarView({ marks }: { marks: RadarMark[] }) {
       ))}
       {marks.filter((m) => !m.pickup && !m.missile).map((m) => m.rammer ? (
         <polygon key={m.id} role="img" aria-label="Rammer" points={`${m.x},${m.y - 6} ${m.x + 5},${m.y} ${m.x},${m.y + 6} ${m.x - 5},${m.y}`} fill="#ffc21a" stroke={m.locked ? "#ffffff" : "#1d2126"} strokeWidth="1.5" opacity={m.far ? 0.7 : 1} />
+      ) : m.minelayer ? (
+        <rect key={m.id} role="img" aria-label="Minelayer" x={m.x - 4.5} y={m.y - 4.5} width="9" height="9" fill="#ffb000" stroke={m.locked ? "#ffffff" : "#1d2126"} strokeWidth="1.5" opacity={m.far ? 0.7 : 1} />
       ) : (
         <circle key={m.id} cx={m.x} cy={m.y} r={m.far ? 3 : 4} fill="#e8553f" stroke={m.locked ? "#ffffff" : "none"} strokeWidth="1.5" />
       ))}
@@ -68,7 +70,7 @@ const RadarView = memo(function RadarView({ marks }: { marks: RadarMark[] }) {
   );
 }, (before, after) => before.marks.length === after.marks.length && before.marks.every((m, i) => {
   const n = after.marks[i]!;
-  return m.id === n.id && m.pickup === n.pickup && m.x === n.x && m.y === n.y && m.far === n.far && m.locked === n.locked && m.rammer === n.rammer && m.missile === n.missile;
+  return m.id === n.id && m.pickup === n.pickup && m.x === n.x && m.y === n.y && m.far === n.far && m.locked === n.locked && m.rammer === n.rammer && m.minelayer === n.minelayer && m.missile === n.missile;
 }));
 
 /** Bots and pickups around you, in the direction you are facing, so a fight in the streets is never lost behind a block. */
