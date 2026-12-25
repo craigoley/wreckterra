@@ -88,6 +88,21 @@ it("WRECK-T69: a backup carries the medals and best times and restoring it bring
   expect(kept.fastest!.ticks).toBe(100);
   expect(gained.bestTimes).toBe(Object.keys(kept).length);
   expect(recordPlaceWin({ byMatch: kept }, "fastest", win())).toEqual({ byMatch: kept });
+
+  // A full device book that shares its oldest win with a two-win backup: the shared win stays, a device-only win
+  // makes room, and restoring the same text again drops and adds nothing.
+  clearBooks();
+  const full: Record<string, PlaceWin> = {};
+  for (let index = 0; index < MAX_PLACE_WINS; index += 1) full[`d${index}`] = win({ ticks: 10000 + index });
+  savePlaceBook({ byMatch: full });
+  const overlap = JSON.stringify({ placeWins: { byMatch: { d0: win({ ticks: 10000 }), extra: win({ ticks: 9000 }) } } });
+  expect(restoreBooks(overlap)).toEqual({ medals: 0, bestTimes: 1 });
+  const afterFirst = readPlaceBook().byMatch;
+  expect(Object.keys(afterFirst).length).toBe(MAX_PLACE_WINS);
+  expect(afterFirst.d0).toBeDefined();
+  expect(afterFirst.extra).toBeDefined();
+  expect(restoreBooks(overlap)).toEqual({ medals: 0, bestTimes: 0 });
+  expect(readPlaceBook().byMatch).toEqual(afterFirst);
 });
 
 it("WRECK-T69: old and new backups and old and new copies of the game still read each other", () => {

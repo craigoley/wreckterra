@@ -6,7 +6,7 @@
  * INVARIANT save-format: nothing here writes `wreckterra.profile`; the books are saved under their own keys only.
  */
 import { earnedMedals, parseMedalBook, readMedalBook, recordMedals, saveMedalBook, type MedalBook } from "./medals";
-import { parsePlaceBook, readPlaceBook, recordPlaceWin, savePlaceBook, type PlaceBook } from "./place-bests";
+import { parsePlaceBook, readPlaceBook, recordPlaceWin, savePlaceBook, type PlaceBook, type PlaceWin } from "./place-bests";
 
 function browserStorage(): Storage | null {
   try { return typeof localStorage === "undefined" ? null : localStorage; }
@@ -40,6 +40,22 @@ function booksOf(text: string): { medals: MedalBook; places: PlaceBook } {
 }
 
 /**
+ * The device place book with the wins of a backup added. The ids of the backup are settled first (a win already on the
+ * device keeps its device entry), the device wins that are not in the backup come first in the order, and the cap is
+ * applied once, by `recordPlaceWin(`. So a win the backup shares with the device is never dropped to make room for
+ * another win of the same backup, and restoring the same backup again drops and adds nothing more.
+ */
+function mergedPlaces(device: PlaceBook, backup: PlaceBook): PlaceBook {
+  const ids = Object.keys(backup.byMatch);
+  if (!ids.some((id) => !Object.hasOwn(device.byMatch, id))) return device;
+  const winOf = (id: string): PlaceWin => (Object.hasOwn(device.byMatch, id) ? device.byMatch[id]! : backup.byMatch[id]!);
+  const deviceOnly = Object.entries(device.byMatch).filter(([id]) => !Object.hasOwn(backup.byMatch, id));
+  const lastId = ids[ids.length - 1]!;
+  const before = Object.fromEntries([...deviceOnly, ...ids.slice(0, -1).map((id): [string, PlaceWin] => [id, winOf(id)])]);
+  return recordPlaceWin({ byMatch: before }, lastId, winOf(lastId));
+}
+
+/**
  * Merge the books of a backup into the device books by match id: an entry already on the device is kept as it is.
  * Returns what was gained, counted after the books are read back, so a storage that refuses the write claims nothing.
  */
@@ -54,9 +70,8 @@ export function restoreBooks(text: string, storage: Storage | null = browserStor
   if (medalBook !== medalsBefore) saveMedalBook(medalBook, storage);
 
   const placesBefore = readPlaceBook(storage);
-  let placeBook = placesBefore;
-  for (const [id, win] of Object.entries(backedPlaces.byMatch)) placeBook = recordPlaceWin(placeBook, id, win);
-  if (placeBook !== placesBefore) savePlaceBook(placeBook, storage);
+  const placeBook = mergedPlaces(placesBefore, backedPlaces);
+  if (Object.keys(placeBook.byMatch).some((id) => !Object.hasOwn(placesBefore.byMatch, id))) savePlaceBook(placeBook, storage);
 
   const earnedBefore = earnedMedals(medalsBefore);
   const medals = [...earnedMedals(readMedalBook(storage))].filter((medal) => !earnedBefore.has(medal)).length;
