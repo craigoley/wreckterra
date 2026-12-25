@@ -1,6 +1,7 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import cityFile from "../../public/maps/midtown/city.json";
+import { NO_FIGHT, type FightLog } from "../../src/game/fight";
 import { DriveHud, Hud } from "../../src/game/Hud";
 import { lockedOnPlayer } from "../../src/game/incoming";
 import { parseCity } from "../../src/maps/midtown";
@@ -98,6 +99,33 @@ it("WRECK-T61: the lock warning gives way to Missile incoming! while a missile f
   expect(screen.queryByText("Rivet has a lock on you")).toBeNull();
   expect(line(view.container).hasAttribute("hidden")).toBe(true);
   expect(rings(view.container)).toBe(1);
+});
+
+it("WRECK-T61: the lock line drops below the ring while a hurt arrow from ahead is on it", () => {
+  const tick = opening.tick;
+  const hurt = (fromId: string): FightLog => ({ ...NO_FIGHT, hurts: [{ fromId, tick }] });
+  const lane = (container: HTMLElement) => line(container).getAttribute("data-lane");
+  const ahead = scene({ "bot-1": { kind: "rivet", lockId: PLAYER_ID, z: 40 }, "bot-2": { kind: "voltage", z: -40 } });
+
+  // No arrow, and an arrow from behind, leave the line where it was.
+  const view = render(<Hud snapshot={ahead} fight={NO_FIGHT} onRestart={vi.fn()} muted onToggleSound={vi.fn()} />);
+  expect(lane(view.container)).toBe("below-ram");
+  view.rerender(<Hud snapshot={ahead} fight={hurt("bot-2")} onRestart={vi.fn()} muted onToggleSound={vi.fn()} />);
+  expect(lane(view.container)).toBe("below-ram");
+
+  // A fresh arrow from ahead, from the locker or from any other car, moves it clear of the ring.
+  view.rerender(<Hud snapshot={ahead} fight={hurt("bot-1")} onRestart={vi.fn()} muted onToggleSound={vi.fn()} />);
+  expect(lane(view.container)).toBe("below-ring");
+  expect(screen.getByText("Rivet has a lock on you").hasAttribute("hidden")).toBe(false);
+  const other = scene({ "bot-1": { kind: "rivet", lockId: PLAYER_ID, z: -40 }, "bot-2": { kind: "voltage", z: 40 } });
+  view.rerender(<Hud snapshot={other} fight={hurt("bot-2")} onRestart={vi.fn()} muted onToggleSound={vi.fn()} />);
+  expect(lane(view.container)).toBe("below-ring");
+
+  // The same in World Drive.
+  view.rerender(<DriveHud snapshot={ahead} fight={hurt("bot-1")} />);
+  expect(lane(view.container)).toBe("below-ring");
+  view.rerender(<DriveHud snapshot={ahead} fight={NO_FIGHT} />);
+  expect(lane(view.container)).toBe("below-ram");
 });
 
 it("WRECK-T61: World Drive names the bot locked onto the car", () => {

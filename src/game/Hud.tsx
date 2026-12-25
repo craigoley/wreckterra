@@ -113,10 +113,13 @@ function MissileWarning({ snapshot }: { snapshot: CombatSnapshot }) {
 }
 
 /** "<name> has a lock on you" while a bot that can fire holds a lock on the car; "Missile incoming!" takes over once one flies. */
-function LockWarning({ snapshot }: { snapshot: CombatSnapshot }) {
+function LockWarning({ snapshot, fight = NO_FIGHT }: { snapshot: CombatSnapshot; fight?: FightLog }) {
   const lockers = incomingMissiles(snapshot, PLAYER_ID).length > 0 ? [] : lockedOnPlayer(snapshot, PLAYER_ID);
   const text = lockers.length === 0 ? "" : lockers.length === 1 ? `${lockers[0]!.name} has a lock on you` : `${lockers.length} cars have a lock on you`;
-  return <p className="lock-warning" aria-live="polite" hidden={lockers.length === 0}>{text}</p>;
+  // A fresh hurt arrow from ahead (a gunner that keeps its lock while it hits) lands on the top of the ring, where the
+  // text would sit: then the text drops below the ring, which no arrow ever reaches.
+  const lane = hurtMarks(fight, snapshot, PLAYER_ID).some((mark) => Math.abs(mark.angle) <= AHEAD_ARROW_DEGREES) ? "below-ring" : "below-ram";
+  return <p className="lock-warning" data-lane={lane} aria-live="polite" hidden={lockers.length === 0}>{text}</p>;
 }
 
 /** How far either side of straight ahead an arrow can still reach the text's usual place under the Rammer warning. */
@@ -267,7 +270,7 @@ export function DriveHud({ snapshot, fight = NO_FIGHT }: { snapshot: CombatSnaps
       <CarPanel player={player} mines={minesOut(snapshot)} />
       <ScanPanel snapshot={snapshot} player={player} />
       <MissileWarning snapshot={snapshot} />
-      <LockWarning snapshot={snapshot} />
+      <LockWarning snapshot={snapshot} fight={fight} />
       <FightOverlay snapshot={snapshot} fight={fight} />
     </div>
   );
@@ -299,7 +302,7 @@ export function Hud({ snapshot, fight = NO_FIGHT, onRestart, muted, onToggleSoun
         <RamWarning snapshot={snapshot} />
       </div>
       <MissileWarning snapshot={snapshot} />
-      <LockWarning snapshot={snapshot} />
+      <LockWarning snapshot={snapshot} fight={fight} />
       <div className="hud-actions">
         {onPause && <PauseButton onPause={onPause} />}
         <SoundSwitch muted={muted} onToggle={onToggleSound} />

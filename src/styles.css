@@ -177,6 +177,8 @@ main:has(.drive) { height: 100vh; height: 100dvh; padding-block: 0; overflow: hi
 @keyframes missile-pulse { 50% { background: #e8553f; color: #fff; } }
 .lock-warning { position: absolute; left: 50%; top: calc(var(--edge-top) + 9.6rem); transform: translateX(-50%); margin: 0; padding: .3rem .8rem; white-space: nowrap; background: #ffb340; color: #1d2126; font-size: .95rem; font-weight: 800; letter-spacing: .04em; text-shadow: none; }
 .lock-warning[hidden] { display: none; }
+/* Under the bottom of the ring, as for the missile line: a hurt arrow from ahead never reaches it. */
+.lock-warning[data-lane="below-ring"] { top: calc(54% + min(33vmin, 17rem) + .4rem); }
 .radar-locking { animation: lock-pulse 1s ease-in-out infinite; }
 @keyframes lock-pulse { 50% { opacity: .35; } }
 .radar { display: block; width: 6.5rem; height: 6.5rem; opacity: .9; }
