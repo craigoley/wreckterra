@@ -82,6 +82,9 @@ const SHOCKWAVE_RADIUS = 10;
 const SHOCKWAVE_DAMAGE = 22;
 const REPAIR_AMOUNT = 35;
 const EVENT_CAP = 1024;
+/** How long a bot's turn to shoot lasts, and how much further away it counts as when the next turns are dealt. */
+const ATTACK_TURN_TICKS = 4 * TICK_RATE;
+const ATTACK_TURN_REST_M = 25;
 
 export interface CombatOptions {
   seed: number;
@@ -350,10 +353,10 @@ function createMatch(place: Place, options: CombatOptions, freeDrive: CombatOpti
   const botCount = freeDrive ? encounterBots : Math.max(0, Math.min(MAX_BOTS, Math.floor(options.bots ?? MAX_BOTS)));
   const layout = place.layout;
   const training = options.training === true;
-  // A training run is Easy with a grace that never ends, so the bots' fire gate (`tick >= botGraceTicks`) never opens.
+  // A training run is Easy with a grace that never ends, so the bots' fire gate (`tick >= botGraceTicks`) never opens. Nobody fires, so nobody takes turns either.
   const difficulty = training ? "easy" : options.difficulty ?? DEFAULT_MATCH_DIFFICULTY;
   // Bots hit softer than the player so four of them are a threat, not an instant loss; the level sets how much.
-  const rules = training ? { ...difficultyRules("easy"), botGraceTicks: Number.POSITIVE_INFINITY } : difficultyRules(difficulty);
+  const rules = training ? { ...difficultyRules("easy"), botGraceTicks: Number.POSITIVE_INFINITY, botAttackers: undefined } : difficultyRules(difficulty);
 
   let rng = createRng(seed);
   let cars: Car[] = [];
@@ -363,6 +366,8 @@ function createMatch(place: Place, options: CombatOptions, freeDrive: CombatOpti
   let nextMissileId = 1;
   let mines: Mine[] = [];
   let nextMineId = 1;
+  /** The bots whose turn it is to shoot at the player, when the level limits how many may. */
+  let attackers: string[] = [];
   let input: InputCommand;
   let tick = 0;
   let accumulator = 0;
@@ -402,6 +407,7 @@ function createMatch(place: Place, options: CombatOptions, freeDrive: CombatOpti
     missiles = [];
     mines = [];
     nextMineId = 1;
+    attackers = [];
     events = [];
     input = { v: CONTRACT_VERSION, tick: 0, playerId: PLAYER_ID, steer: 0, throttle: 0, brake: false, fire: false, missile: false, special: false, mine: false };
     // The seed decides which spawn each bot takes and which vehicle it drives.
@@ -489,11 +495,23 @@ function createMatch(place: Place, options: CombatOptions, freeDrive: CombatOpti
     }
   }
 
+  /** Deal the turns to shoot: the nearest bots go first, and those who just had a turn go to the back. Draws nothing from the generator. */
+  function takeTurns(): void {
+    const most = rules.botAttackers;
+    if (most === undefined) return;
+    const held = attackers.filter((id) => carById(id)?.alive);
+    if (tick % ATTACK_TURN_TICKS !== 1 && held.length === attackers.length && attackers.length > 0) return;
+    const player = cars[0]!;
+    const gap = (car: Car): number => Math.hypot(car.x - player.x, car.z - player.z) + (tick % ATTACK_TURN_TICKS === 1 && held.includes(car.playerId) ? ATTACK_TURN_REST_M : 0);
+    // A Rammer has no gun, so it takes no turn from those that do, and waits for none.
+    attackers = cars.filter((car) => car.bot && car.alive && car.role !== "rammer").sort((a, b) => gap(a) - gap(b)).slice(0, most).map((car) => car.playerId);
+  }
+
   function commandFor(car: Car, index: number): BotCommand {
     if (!car.bot) {
       return { steer: input.steer, throttle: input.throttle, brake: input.brake, fire: input.fire === true, missile: input.missile === true, special: input.special === true };
     }
-    return brains[index]!.think({ self: car, vehicles: cars, pickups, layout, tick, nav: place.nav });
+    return brains[index]!.think({ self: car, vehicles: cars, pickups, layout, tick, nav: place.nav, ...(rules.botAttackers === undefined || car.role === "rammer" || attackers.includes(car.playerId) ? {} : { waiting: true }) });
   }
 
   /** A city car slides: steering turns the nose, the velocity lags it, and buildings are solid. */
@@ -876,6 +894,7 @@ function createMatch(place: Place, options: CombatOptions, freeDrive: CombatOpti
   function step(): void {
     tick += 1;
     if (status !== "running") return;
+    takeTurns();
     const commands = cars.map((car, index) => (car.alive ? commandFor(car, index) : null));
     cars.forEach((car, index) => {
       const command = commands[index];

@@ -1,6 +1,6 @@
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject, type RefObject } from "react";
-import { BackSide, BufferGeometry, Color, DirectionalLight, Float32BufferAttribute, Group, IcosahedronGeometry, InstancedMesh, Mesh, MeshBasicMaterial, MeshLambertMaterial, MeshStandardMaterial, Object3D, PMREMGenerator, Scene, ShapeUtils, SphereGeometry, Vector2, type Material, type Texture } from "three";
+import { BackSide, BufferGeometry, Color, DirectionalLight, Float32BufferAttribute, Group, IcosahedronGeometry, InstancedMesh, Mesh, MeshBasicMaterial, MeshLambertMaterial, MeshStandardMaterial, Object3D, PMREMGenerator, Scene, ShapeUtils, SphereGeometry, Vector2, Vector3, type Material, type PerspectiveCamera, type Texture } from "three";
 import type { Building, CityData, Road, Vec2 } from "../maps/city-compiler";
 import { CITY_PAD_RADIUS, MAX_BOTS, MINE_MAX_LIVE, MINE_TRIGGER_RADIUS } from "../sim/combat";
 import type { CombatAuthority, CombatSnapshot } from "../sim/contracts";
@@ -8,7 +8,9 @@ import type { EventBus } from "../sim/world";
 import { CombatEffects, wantsCalm } from "./CombatEffects";
 import { createCarModel, WHEEL_RADIUS } from "./carModel";
 import { angleDelta, ChaseCamera, type CameraRebase, type ChaseTarget, type FrameShift } from "./ChaseCamera";
-import { createCityMaterials, createSkyGeometry, FACADE_PALETTES, facadeVariant, GROUND_FLOOR_M, HAZE, ROAD_TILE_M, SKY_TOP, TILE_HEIGHT_M, TILE_WIDTH_M, type CityMaterials } from "./cityMaterials";
+import { cityLook, type CityLook } from "./cityLook";
+import { createCityMaterials, createSkyGeometry, FACADE_PALETTES, facadeVariant, GROUND_FLOOR_M, ROAD_TILE_M, TILE_HEIGHT_M, TILE_WIDTH_M, type CityMaterials } from "./cityMaterials";
+import { barScale, hidesPlayer } from "./sightline";
 import { FRAME_WINDOW, nextQuality, QUALITY_LEVELS, renderPixelRatio, sustainedFrameTime, type QualityLevel } from "./quality";
 import type { Held } from "./TouchControls";
 
@@ -328,12 +330,11 @@ const placePole = (_: number, p: Vec2, d: Object3D, c: Color) => { d.position.se
 const placeLamp = (_: number, p: Vec2, d: Object3D, c: Color) => { d.position.set(p[0], 6.9, p[1]); c.set("#ffe7a8"); };
 
 /**
- * Leaves that open up between the camera and the player's car, so a tree top never fills the screen. They thin out in
- * a fine dot pattern, which needs no sorting and costs nothing extra on a phone. `reach` is how far away the car is.
+ * Trees and lamp posts open up between the camera and the player's car, so none of them ever fills the screen or
+ * hides the car. They thin out in a fine dot pattern, which needs no sorting and costs nothing extra on a phone.
+ * `reach` is how far away the car is.
  */
-export function createLeaves(): { material: MeshLambertMaterial; reach: { value: number } } {
-  const reach = { value: 0 };
-  const material = new MeshLambertMaterial({ flatShading: true });
+export function openUp<M extends Material>(material: M, reach: { value: number }): M {
   material.onBeforeCompile = (shader) => {
     shader.uniforms.reach = reach;
     shader.fragmentShader = shader.fragmentShader
@@ -343,7 +344,7 @@ export function createLeaves(): { material: MeshLambertMaterial; reach: { value:
   float dots = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
   if (smoothstep(reach * 0.5, reach * 0.9, vViewPosition.z) <= dots) discard;`);
   };
-  return { material, reach };
+  return material;
 }
 
 /** A tree top of three clumps in one geometry. */
@@ -369,11 +370,18 @@ const CityMeshes = memo(function CityMeshes({ city, materials, pose }: { city: C
   useEffect(() => () => geometry.dispose(), [geometry]);
   const canopy = useMemo(createCanopyGeometry, []);
   useEffect(() => () => canopy.dispose(), [canopy]);
-  const leaves = useMemo(createLeaves, []);
-  useEffect(() => () => leaves.material.dispose(), [leaves]);
+  const street = useMemo(() => {
+    const reach = { value: 0 };
+    return {
+      reach,
+      tree: openUp(new MeshLambertMaterial({ flatShading: true }), reach),
+      post: openUp(new MeshStandardMaterial({ roughness: 0.6, metalness: 0.5 }), reach),
+    };
+  }, []);
+  useEffect(() => () => { street.tree.dispose(); street.post.dispose(); }, [street]);
   useFrame(({ camera }) => {
     const car = pose.current;
-    if (car) leaves.reach.value = Math.hypot(camera.position.x - car.x, camera.position.y - 1, camera.position.z - car.z);
+    if (car) street.reach.value = Math.hypot(camera.position.x - car.x, camera.position.y - 1, camera.position.z - car.z);
   });
   const { bounds } = city;
   const size = Math.max(bounds.maxX - bounds.minX, bounds.maxZ - bounds.minZ) + 1600;
@@ -390,9 +398,9 @@ const CityMeshes = memo(function CityMeshes({ city, materials, pose }: { city: C
       {geometry.upper.map((g, i) => g && <mesh key={`u${i}`} geometry={g} material={materials.upper[i]} castShadow receiveShadow dispose={null} />)}
       {geometry.ground.map((g, i) => g && <mesh key={`g${i}`} geometry={g} material={materials.ground[i]} castShadow receiveShadow dispose={null} />)}
       {geometry.roof.map((g, i) => g && <mesh key={`r${i}`} geometry={g} material={materials.roof[i]} castShadow receiveShadow dispose={null} />)}
-      <Instanced points={city.trees} build={placeTrunk}><cylinderGeometry args={[0.22, 0.32, 2.2, 6]} /><meshLambertMaterial /></Instanced>
-      <Instanced points={city.trees} build={placeCanopy}><primitive object={canopy} attach="geometry" dispose={null} /><primitive object={leaves.material} attach="material" dispose={null} /></Instanced>
-      <Instanced points={city.lamps} build={placePole}><cylinderGeometry args={[0.07, 0.1, 6.8, 6]} /><meshStandardMaterial roughness={0.6} metalness={0.5} /></Instanced>
+      <Instanced points={city.trees} build={placeTrunk}><cylinderGeometry args={[0.22, 0.32, 2.2, 6]} /><primitive object={street.tree} attach="material" dispose={null} /></Instanced>
+      <Instanced points={city.trees} build={placeCanopy}><primitive object={canopy} attach="geometry" dispose={null} /><primitive object={street.tree} attach="material" dispose={null} /></Instanced>
+      <Instanced points={city.lamps} build={placePole}><cylinderGeometry args={[0.07, 0.1, 6.8, 6]} /><primitive object={street.post} attach="material" dispose={null} /></Instanced>
       <Instanced points={city.lamps} build={placeLamp}><boxGeometry args={[0.7, 0.18, 0.35]} /><meshStandardMaterial emissive="#ffd88a" emissiveIntensity={1.2} /></Instanced>
     </group>
   );
@@ -402,14 +410,14 @@ const CityMeshes = memo(function CityMeshes({ city, materials, pose }: { city: C
 
 
 /** Sky and street as bare colours, for the paint and metal of the cars to mirror. */
-function Reflections({ onReady }: { onReady: (texture: Texture | null) => void }) {
+function Reflections({ skyTop, onReady }: { skyTop: string; onReady: (texture: Texture | null) => void }) {
   const gl = useThree((s) => s.gl);
   useEffect(() => {
     const maker = new PMREMGenerator(gl);
     const room = new Scene();
     const dome = new SphereGeometry(10, 16, 12);
     const position = dome.getAttribute("position");
-    const [ground, horizon, top] = [new Color("#3a3a3d"), new Color("#ffe6c4").multiplyScalar(1.5), new Color(SKY_TOP)];
+    const [ground, horizon, top] = [new Color("#3a3a3d"), new Color("#ffe6c4").multiplyScalar(1.5), new Color(skyTop)];
     const colors: number[] = [];
     for (let i = 0; i < position.count; i += 1) {
       const y = position.getY(i) / 10;
@@ -425,7 +433,7 @@ function Reflections({ onReady }: { onReady: (texture: Texture | null) => void }
     maker.dispose();
     onReady(target.texture);
     return () => { onReady(null); target.dispose(); };
-  }, [gl, onReady]);
+  }, [gl, skyTop, onReady]);
   return null;
 }
 
@@ -480,18 +488,20 @@ export function fleetPaint(fleet: readonly FleetEntry[], colors: Record<string, 
 }
 
 const SEE_THROUGH = 0.22;
-/** A car this near the line from the camera to the player's car is in the way, in metres, and so is one this near the camera. */
-const IN_THE_WAY_M = 2.6;
+/** A rival's health bar, in metres. */
+const BAR_M = 2.5;
+/** How high it hangs over the street. */
+const BAR_UP_M = 3.9;
+const sight = new Vector3();
+const toBar = new Vector3();
 
-/** Whether a car stands between the camera and the player's car, and so hides it. */
-export function hidesPlayer(camera: { x: number; z: number }, me: { x: number; z: number }, car: { x: number; z: number }): boolean {
-  const dx = me.x - camera.x;
-  const dz = me.z - camera.z;
-  const length = Math.hypot(dx, dz);
-  if (length < 1e-6) return false;
-  const along = ((car.x - camera.x) * dx + (car.z - camera.z) * dz) / length;
-  const aside = Math.abs((car.x - camera.x) * dz - (car.z - camera.z) * dx) / length;
-  return aside < IN_THE_WAY_M && along > -IN_THE_WAY_M && along < length - 1.5;
+/** Turns the bar over the car at `car` to the camera and fits it to the view. False when there is nothing left to see. */
+export function faceBar(bar: Object3D, car: Vector3, camera: PerspectiveCamera): boolean {
+  bar.quaternion.copy(camera.quaternion);
+  const depth = toBar.set(car.x, BAR_UP_M, car.z).sub(camera.position).dot(sight.set(0, 0, -1).applyQuaternion(camera.quaternion));
+  const scale = barScale(BAR_M, depth, camera.fov, camera.aspect);
+  if (scale > 0) bar.scale.setScalar(scale);
+  return scale > 0;
 }
 
 /** How often (per second) a Minelayer's beacon goes on and off: it blinks about twice a second. */
@@ -587,8 +597,8 @@ function Fighter({ live, entry, color, sheen, contact }: { live: MutableRefObjec
     paint.emissive.setRGB(flare * 0.42, flare * 0.2, flare * 0.12);
     const g = bar.current;
     if (g) {
-      g.visible = car.alive && entry.bot;
-      g.quaternion.copy(camera.quaternion);
+      // A see-through car shows no bar either: it would hang in front of the player's car.
+      g.visible = car.alive && entry.bot && paint.opacity > 0.8 && faceBar(g, r.position, camera as PerspectiveCamera);
     }
     if (fill.current) {
       const share = Math.max(0.001, car.health / car.maxHealth);
@@ -601,8 +611,8 @@ function Fighter({ live, entry, color, sheen, contact }: { live: MutableRefObjec
       <mesh rotation-x={-Math.PI / 2} position={[0, MINE_DISC_Y - 0.02, 0]} material={contact} renderOrder={1} dispose={null}><planeGeometry args={[4.6, 4.6]} /></mesh>
       <primitive object={model.car} dispose={null} />
       <MineRack minelayer={entry.role === "minelayer"} live={live} id={entry.id} calm={calm} />
-      <group ref={bar} position={[0, 3.9, 0]}>
-        <mesh renderOrder={8}><planeGeometry args={[2.5, 0.3]} /><meshBasicMaterial color="#1a1210" transparent opacity={0.75} depthTest={false} fog={false} /></mesh>
+      <group ref={bar} position={[0, BAR_UP_M, 0]}>
+        <mesh renderOrder={8}><planeGeometry args={[BAR_M, 0.3]} /><meshBasicMaterial color="#1a1210" transparent opacity={0.75} depthTest={false} fog={false} /></mesh>
         <mesh ref={fill} position={[0, 0, 0.01]} renderOrder={9}><planeGeometry args={[2.4, 0.2]} /><meshBasicMaterial color="#ff5a3c" transparent depthTest={false} fog={false} toneMapped={false} /></mesh>
       </group>
     </group>
@@ -733,7 +743,7 @@ function LockReticle({ live }: { live: MutableRefObject<CombatSnapshot> }) {
 }
 
 /** The sun follows the car so one small, sharp shadow map covers what is on screen. */
-function Sun({ pose, shadowSize }: { pose: RefObject<ChaseTarget>; shadowSize: number }) {
+function Sun({ pose, shadowSize, look }: { pose: RefObject<ChaseTarget>; shadowSize: number; look: CityLook }) {
   const light = useRef<DirectionalLight>(null);
   const scene = useThree((s) => s.scene);
   useEffect(() => {
@@ -746,12 +756,12 @@ function Sun({ pose, shadowSize }: { pose: RefObject<ChaseTarget>; shadowSize: n
     const l = light.current;
     const p = pose.current;
     if (!l || !p) return;
-    l.position.set(p.x + 45, 80, p.z + 30);
+    l.position.set(p.x + look.sunOffset[0], look.sunOffset[1], p.z + look.sunOffset[2]);
     l.target.position.set(p.x, 0, p.z);
     l.target.updateMatrixWorld();
   }, -1);
   return (
-    <directionalLight key={shadowSize} ref={light} intensity={3.1} color="#ffe2b4" castShadow={shadowSize > 0}
+    <directionalLight key={shadowSize} ref={light} intensity={look.sunIntensity} color={look.sunColor} castShadow={shadowSize > 0}
       shadow-mapSize={[Math.max(1, shadowSize), Math.max(1, shadowSize)]} shadow-camera-left={-70} shadow-camera-right={70}
       shadow-camera-top={70} shadow-camera-bottom={-70} shadow-camera-near={1} shadow-camera-far={240} shadow-bias={-0.0004} shadow-normalBias={0.05} />
   );
@@ -824,7 +834,9 @@ export function CityScene({ city, match, shift, bus, colors, maxSpeed }: CitySce
   const rebase = useRef<CameraRebase | null>(null);
   const fleet = useMemo<FleetEntry[]>(() => match.snapshot().vehicles.map((v) => ({ id: v.playerId, kind: v.kind, bot: v.bot, ...(v.role ? { role: v.role } : {}) })), [match]);
   const paints = useMemo(() => fleetPaint(fleet, colors), [fleet, colors]);
-  const materials = useMemo(() => createCityMaterials(), []);
+  // The look is fixed for the scene's life, so a World Drive square keeps the sky and the materials.
+  const [look] = useState(() => cityLook(city.origin));
+  const materials = useMemo(() => createCityMaterials(look), [look]);
   useEffect(() => () => materials.dispose(), [materials]);
   return (
     <div className="city-stage" style={{ position: "absolute", inset: 0 }}>
@@ -837,11 +849,11 @@ export function CityScene({ city, match, shift, bus, colors, maxSpeed }: CitySce
               gl.domElement.addEventListener("webglcontextlost", (event) => { event.preventDefault(); setLost(true); });
               gl.domElement.addEventListener("webglcontextrestored", () => { setLost(false); setEpoch((n) => n + 1); });
             }}>
-            <color attach="background" args={[HAZE]} />
-            <fog attach="fog" args={[HAZE, 110, 620]} />
-            <hemisphereLight args={["#d2dcec", "#b5a48e", 2.2]} />
-            <Sun pose={pose} shadowSize={QUALITY_LEVELS[level]!.shadow} />
-            <Reflections onReady={setSheen} />
+            <color attach="background" args={[look.haze]} />
+            <fog attach="fog" args={[look.haze, look.fogNear, look.fogFar]} />
+            <hemisphereLight args={[look.hemiSky, look.hemiGround, look.hemiIntensity]} />
+            <Sun pose={pose} shadowSize={QUALITY_LEVELS[level]!.shadow} look={look} />
+            <Reflections skyTop={look.skyTop} onReady={setSheen} />
             <SkyDome materials={materials} />
             <CityMeshes city={city} materials={materials} pose={pose} />
             <Hub match={match} live={live} pose={pose} shift={shift} rebase={rebase} />

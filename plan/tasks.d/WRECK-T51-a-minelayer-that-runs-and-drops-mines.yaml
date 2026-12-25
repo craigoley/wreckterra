@@ -23,6 +23,12 @@
     - tests/unit/minelayer.test.tsx
     - tests/unit/rammer.test.tsx
     - tests/unit/world-drive.test.tsx
+  # refusal-amendment (WRECK-T51, run WRECK-T51-1798158886414, 2026-12-25T02:18:31.310Z): the harness replaced a comment-only stale proof (W1-T17680)
+  #   was: grep: WRECK-T51 in tests/unit/world-drive.test.tsx
+  #   now: grep: WRECK-T51 in tests/unit/minelayer.test.tsx (fails at the merge base, passes at e773e8df4154ff048ee4bca6f1571a7cbf0f5afe on run-WRECK-T51-1798158886414)
+  #   this task is held from dispatch until its record changes
+  #   the finished build is kept and opened once the proof is corrected; a changed title or claim voids it, and the task is built anew
+  expedite: "proof amended after a stale-proof refusal"
   status: queued
   attempts: 0
   rationale: |
@@ -116,7 +122,7 @@
     - claim: "The city scene draws the Minelayer's rack and beacon (JSX prop site)"
       proof: "grep: minelayer={ in src/game/CityScene.tsx"
     - claim: "The pinned replay trace is re-pinned on purpose, with a note naming this task"
-      proof: "grep: WRECK-T51 in tests/unit/world-drive.test.tsx"
+      proof: "grep: WRECK-T51 in tests/unit/minelayer.test.tsx"
     - claim: "The README names the minelayer among the enemies"
       proof: "grep: and a minelayer in README.md"
   falsifier: |

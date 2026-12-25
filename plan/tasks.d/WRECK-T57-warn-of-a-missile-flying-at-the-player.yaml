@@ -1,0 +1,104 @@
+- id: WRECK-T57
+  title: Warn the player when a bot's missile is flying at their car, with "Missile incoming!", a mark on the ring that points at it, a dot on the radar and a warning tone, so a missile can be dodged instead of only felt
+  repo: wreckterra
+  depends_on: []
+  priority: 1
+  type: implement
+  verify: auto
+  principles:
+    tdd: strict
+  budget_usd: 20
+  risk: high
+  band_meaning: span
+  origin: architect
+  files:
+    - src/game/incoming.ts
+    - src/game/Hud.tsx
+    - src/game/sound.ts
+    - src/styles.css
+    - tests/unit/incoming-missile.test.tsx
+  status: queued
+  attempts: 0
+  rationale: |
+    Research: the roadmap (https://github.com/craigoley/wreckterra/blob/HEAD/plan/roadmap.md) lists Decided goal 7, "Every hit tells you something": "A player always knows who hit them, from where, and what they just did, and a wreck feels bigger than a scratch. Players who asked for less motion or no sound still get all of it." This task is for Decided goal 7. The feel checklist the roadmap names for goal 2 (plan/feel-checklist.md, line 3) asks for the same thing: "missile locks are obvious".
+    What the player notices: today a bot's missile gives no warning. It hits for 30 damage (scaled by the level), and only then does the red mark on the ring show where it came from. After this task, as soon as a bot fires a missile at the player's car, the screen says "Missile incoming!", a red arrow on the ring around the car points at the missile and turns as it closes in, the radar shows the missile as a small red dot, and a short falling warning tone plays once. The player has about two seconds (a missile flies 38 m/s for at most 150 ticks at 60 ticks a second) to swerve, break line of sight or duck behind a building, which a missile cannot fly through. The warning goes away when the missile hits, blows up or burns out. The same warning shows in a World Drive encounter. With the sound off the text, arrow and dot still show. With reduced motion asked for, the text does not pulse.
+    Settled by lookup: is this already filed or decided? -> not filed. No shard in plan/tasks.d warns of an incoming missile. src/game/Hud.tsx on main has one warning, "Rammer charging!" (RamWarning, WRECK-T43), and nothing for missiles; HurtRing marks an attacker only after a hit lands (hurtMarks in src/game/fight.ts). src/game/sound.ts has 13 voices and none for an incoming missile; its `missile-launched` cue plays for every launch, the player's own included.
+    Settled by lookup: which goal comes first? -> goal 7. Goal 1 (World Drive) is reached: WRECK-T26 and T28 to T37 are merged. Goal 2's one device report is filed and merged (WRECK-T52, WRECK-T53; WRECK-T54 closed by PR #184). Goal 3 is merged (WRECK-T5, T20, T22, T30, T38). Goal 4 is "last". Goal 5 is live (WRECK-T39). Goal 6's last bot kind, WRECK-T51, is built and waits on a proof fix in open PR #199. Goal 7's December 2026 work (attacker marks, named wrecks, the numbers after a match, the engine sound, the calmer Easy level) is merged in PR #193, and this task does not redo any of it: it warns before a hit, where those mark a hit after it lands.
+    Settled by lookup: does the game already know a missile's target? -> yes. Each missile in `snapshot().missiles` has `id`, `ownerId`, `x`, `z`, `heading` and `targetId` (src/sim/combat.ts), and the `missile-launched` SimEvent carries `playerId` and `targetId` (src/sim/contracts.ts). A missile keeps the target it was launched at. So nothing in src/sim changes, and seeded matches replay exactly as before.
+    Settled by lookup: does the sound already see the snapshot? -> yes. src/App.tsx and src/game/WorldDrive.tsx both call `runtime.sound.playCues(cuesFor(events, PLAYER_ID, { before: previousLock, after: lock }, snapshot))`, so a new cue inside cuesFor reaches both without touching either file.
+    Settled by lookup: does a player who asked for less motion already get calm effects? -> yes, wantsCalm in src/game/CombatEffects.tsx drops flashes and camera jolt. This task's pulse is CSS only and is switched off under prefers-reduced-motion in src/styles.css.
+    Settled by lookup: does it clash with queued or open work? -> WRECK-T51 (built, held on PR #199) also edits src/game/Hud.tsx for the Minelayer's radar marker, so the dispatcher builds the two one after the other. Neither needs the other. Open PR #198 edits src/game/CityScene.tsx, CombatEffects.tsx, particles.ts and sightline.ts, none of which this task touches. WRECK-T58 edits src/App.tsx and src/progress, which this task does not touch.
+    Settled by lookup: is the tone or look copied from an existing game? -> no. The tone is a new voice built from this repository's own oscillator voices, and the text is plain English.
+    Docs: README.md does not describe the HUD or the sounds, so it needs no change.
+    Sizing (Rule 19): risk high, band_meaning span. The finder (incoming.ts), the HUD that shows it (Hud.tsx, styles.css) and the tone (sound.ts) must land together for the goal's "players who asked for no sound still get all of it": a tone with no text fails a muted player, and text with no tone makes the sound switch lie about what it adds.
+  design: |
+    INVARIANT sound-passive: sound still never changes the match (WRECK-T23).
+    INVARIANT cue-per-event: every combat event and a new lock still get their own cue under the cap, and the player's own missile still plays only the missile-launched cue (WRECK-T23).
+    INVARIANT sound-switch: the sound switch is still remembered and still silences every cue, the new tone included (WRECK-T23).
+    INVARIANT drive-lock-tone: World Drive still plays the lock tone once each time the car gains a lock (WRECK-T37).
+    INVARIANT ram-warning: the Rammer still shows on the radar and "Rammer charging!" still shows when it charges (WRECK-T43).
+    INVARIANT drive-hud: the World Drive HUD still follows a missile and the lock in an encounter (WRECK-T36).
+    INVARIANT hurt-marks: the ring still points at whoever hit the car and follows them until the mark fades (PR #193).
+    1. New src/game/incoming.ts exports
+       `export interface IncomingMissile { id: CombatSnapshot["missiles"][number]["id"]; ownerId: string; angle: number; metres: number }` and
+       `export function incomingMissiles(snapshot: CombatSnapshot, playerId: string): IncomingMissile[]`.
+       It returns every missile whose `targetId` is the player's car id and whose `ownerId` is not, nearest first. `angle` is in whole degrees clockwise from straight ahead of the player's car, by the same projection hurtMarks uses in src/game/fight.ts. `metres` is the straight-line distance. It returns an empty list when the player's car is missing or wrecked. It reads only.
+    2. src/game/Hud.tsx:
+       - A new `MissileWarning({ snapshot })` renders `<p className="missile-warning" aria-live="assertive" hidden={...}>` with the text "Missile incoming!" while `incomingMissiles(` returns at least one missile, and an empty hidden paragraph otherwise. Hud renders it beside RamWarning. DriveHud renders it too.
+       - The fight overlay draws one `incoming-mark` arrow per incoming missile on the same ring as HurtRing, turned to its `angle`. The HurtRing marks are unchanged.
+       - radarMarks adds one mark of a new kind "missile" per incoming missile, drawn as a small red dot. Other marks, the Rammer diamond and the pinning to the rim are unchanged.
+    3. src/game/sound.ts: VOICES gains `incoming`, a short falling two-note tone whose oscillator signature differs from every other voice. cuesFor adds one `incoming` cue for each `missile-launched` event whose `targetId` is `playerId` and whose `playerId` is not `playerId`, in addition to that event's `missile-launched` cue. The `incoming` cue ranks with `lock` at the front of the CUES_PER_FRAME cap. The player's own launch adds no `incoming` cue. Muting, readSoundMuted and saveSoundMuted are unchanged.
+    4. src/styles.css: `.missile-warning` uses the look of `.ram-warning` and sits just below it, so both can show at once, with a gentle pulse. `@media (prefers-reduced-motion: reduce)` turns the pulse off. `.incoming-mark` is a red arrow on the ring.
+    5. Nothing in src/sim, src/App.tsx or src/game/WorldDrive.tsx changes.
+    6. tests/unit/incoming-missile.test.tsx, with these exact titles (the acceptance proofs name them):
+       - "WRECK-T57: the finder returns only missiles flying at the player and puts the nearest first": this test calls incomingMissiles with snapshots built by hand, a bot missile aimed at the player is found, one aimed at another bot and the player's own are not, two incoming ones come nearest first, a missile straight behind the car has angle 180 and one off the right side has angle 90, and a wrecked or missing player car gives an empty list.
+       - "WRECK-T57: the match HUD warns of a missile flying at the player, points at it and clears when it is gone": a Hud given a snapshot with an incoming missile shows "Missile incoming!", one incoming-mark and one radar dot; the same Hud given the next snapshot without that missile hides the text, the arrow and the dot.
+       - "WRECK-T57: World Drive warns of a missile flying at the car": DriveHud given a snapshot with an incoming missile shows "Missile incoming!" and the radar dot.
+       - "WRECK-T57: a bot missile launched at the player plays one incoming tone and the player's own missile does not": cuesFor on a bot's `missile-launched` at PLAYER_ID gives `missile-launched` and `incoming`; on the player's own launch at "bot-1" it gives only `missile-launched`; with thirteen other events in the same frame the `incoming` cue is still among the CUES_PER_FRAME cues; the incoming voice's oscillator signature differs from every other voice.
+       - "WRECK-T57: with the sound off the warning still shows and no tone plays": with the sound switch off, a Hud with an incoming missile shows "Missile incoming!" and the match sound plays no cue for the launch.
+  acceptance:
+    - claim: "invariant:sound-passive — sound still never changes the match"
+      kind: guard
+      proof: "unit test: WRECK-T23: sound never changes the match"
+    - claim: "invariant:cue-per-event — every combat event and a new lock still get their own capped cue"
+      kind: guard
+      proof: "unit test: WRECK-T23: every combat event and a new lock get their own capped cue"
+    - claim: "invariant:sound-switch — the sound switch is still remembered and silences every cue"
+      kind: guard
+      proof: "unit test: WRECK-T23: the sound switch is remembered and silences every cue"
+    - claim: "invariant:drive-lock-tone — World Drive still plays the lock tone once each time the car gains a lock"
+      kind: guard
+      proof: "unit test: WRECK-T37: World Drive plays the lock tone once each time the car gains a lock"
+    - claim: "invariant:ram-warning — the Rammer still shows on the radar and still warns when it charges"
+      kind: guard
+      proof: "unit test: WRECK-T43: the rammer looks different, shows on the radar and warns when it charges"
+    - claim: "invariant:drive-hud — the World Drive HUD still follows a missile and the lock in an encounter"
+      kind: guard
+      proof: "unit test: WRECK-T36: the World Drive HUD follows a missile and the lock in an encounter"
+    - claim: "invariant:hurt-marks — the ring still points at whoever hit the car and follows them until the mark fades"
+      kind: guard
+      proof: "unit test: points at whoever hit the car, and follows them until the mark fades"
+    - claim: "The finder returns only missiles flying at the player, nearest first, each with its direction from the car"
+      proof: "unit test: WRECK-T57: the finder returns only missiles flying at the player and puts the nearest first"
+    - claim: "The match HUD shows Missile incoming!, an arrow and a radar dot while a missile flies at the player, and clears them after"
+      proof: "unit test: WRECK-T57: the match HUD warns of a missile flying at the player, points at it and clears when it is gone"
+    - claim: "The World Drive HUD shows the same warning"
+      proof: "unit test: WRECK-T57: World Drive warns of a missile flying at the car"
+    - claim: "A bot missile launched at the player plays one incoming tone, and the player's own launch plays none"
+      proof: "unit test: WRECK-T57: a bot missile launched at the player plays one incoming tone and the player's own missile does not"
+    - claim: "With the sound off the warning text still shows and no tone plays"
+      proof: "unit test: WRECK-T57: with the sound off the warning still shows and no tone plays"
+    - claim: "The finder is exported from its own module"
+      proof: "grep: export function incomingMissiles( in src/game/incoming.ts"
+    - claim: "The HUD calls the finder (the runtime call site)"
+      proof: "grep: incomingMissiles( in src/game/Hud.tsx"
+  falsifier: |
+    Each of these should fail a test:
+    - Warn for every missile in the air, not only those aimed at the player: the finder test finds the bot-at-bot missile.
+    - Warn for the player's own missile: the finder test and the tone test fail.
+    - Keep the warning after the missile is gone: the match HUD test still finds the text on the second snapshot.
+    - Render the warning in Hud but not DriveHud: the World Drive test fails.
+    - Rank the incoming cue last under the cap: the tone test with thirteen other events loses it.
+    - Hide the text when the sound is off: the sound-off test fails.
+  note: |
+    Filed by the architect (PLAN expand) for roadmap Decided goal 7. It changes nothing in src/sim, so seeded replays are unchanged. Left for later goal-7 tasks: naming the car that fired in the warning text, and a warning when a bot first locks on before it fires. Physical-device receipts stay with WRECK-T6.

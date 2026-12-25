@@ -3,6 +3,7 @@ import type { CombatSnapshot, CombatVehicleState, SpecialKind } from "../sim/con
 import { MINE_MAX_LIVE, PLAYER_ID } from "../sim/combat";
 import { TICK_RATE } from "../sim/contracts";
 import { minesOut } from "./TouchControls";
+import { accuracy, currentCall, hurtMarks, MEDALS, NO_FIGHT, type FightLog } from "./fight";
 import { TRAINING_STEPS, type TrainingDone } from "./training";
 
 const SPECIAL_NAMES: Record<SpecialKind, string> = { repair: "Repair kit", shockwave: "Shockwave", afterburner: "Afterburner" };
@@ -156,6 +157,44 @@ const SpeedStat = memo(function SpeedStat({ speed }: { speed: number }) {
 
 const isCritical = (player: CombatVehicleState) => player.health / player.maxHealth < 0.3 && player.alive;
 
+/** A red mark on a ring around the car for each attacker that has just hit it, turned towards that attacker. */
+function HurtRing({ snapshot, fight }: { snapshot: CombatSnapshot; fight: FightLog }) {
+  const marks = hurtMarks(fight, snapshot, PLAYER_ID);
+  if (marks.length === 0) return null;
+  return <svg className="hurt-ring" viewBox="-50 -50 100 100" aria-hidden="true">
+    {marks.map((mark) => <path key={mark.id} d="M-15 -43A45.5 45.5 0 0 1 15 -43L0 -49.5Z" transform={`rotate(${mark.angle})`} opacity={Math.min(1, mark.fresh * 1.6)} />)}
+  </svg>;
+}
+
+/** What the driver just did: a car wrecked, or the name of the medal it earned. */
+const Callout = memo(function Callout({ text, medal }: { text: string | null; medal: boolean }) {
+  return <p className="callout" role="status">{text && <span key={text} className={medal ? "callout-medal" : undefined}>{text}</span>}</p>;
+});
+
+function FightOverlay({ snapshot, fight }: { snapshot: CombatSnapshot; fight: FightLog }) {
+  const shown = currentCall(fight, snapshot.tick);
+  return <>
+    <HurtRing snapshot={snapshot} fight={fight} />
+    <Callout text={shown?.text ?? null} medal={shown?.medal ?? false} />
+  </>;
+}
+
+/** The numbers of a finished match, and the medals it earned. */
+export function FightSummary({ fight }: { fight: FightLog }) {
+  const aim = accuracy(fight);
+  const medals = [...new Set(fight.medals)].map((id) => ({ id, times: fight.medals.filter((other) => other === id).length }));
+  return <div className="results-fight">
+    <dl>
+      <div><dt>Wrecks</dt><dd>{fight.wrecks}</dd></div>
+      <div><dt>Accuracy</dt><dd>{aim === null ? "–" : `${aim}%`}</dd></div>
+      <div><dt>Damage</dt><dd>{Math.round(fight.damage)}</dd></div>
+    </dl>
+    {medals.length > 0 && <ul aria-label="Medals">
+      {medals.map(({ id, times }) => <li key={id} title={MEDALS[id].how}>{MEDALS[id].name}{times > 1 && ` ×${times}`}</li>)}
+    </ul>}
+  </div>;
+}
+
 /** The car's own state, in the top left corner: health over the weapons. */
 function CarPanel({ player, mines }: { player: CombatVehicleState; mines: number }) {
   return <div className="hud-car">
@@ -178,20 +217,22 @@ function ScanPanel({ snapshot, player }: { snapshot: CombatSnapshot; player: Com
 }
 
 /** The car's health, missiles, lock, special, speed and radar for a World Drive: no clock, Restart, sound switch, bot count or banner. */
-export function DriveHud({ snapshot }: { snapshot: CombatSnapshot }) {
+export function DriveHud({ snapshot, fight = NO_FIGHT }: { snapshot: CombatSnapshot; fight?: FightLog }) {
   const player = snapshot.vehicles.find((v) => v.playerId === PLAYER_ID);
   if (!player) return null;
   return (
     <div className={`hud${isCritical(player) ? " hud-critical" : ""}`}>
       <CarPanel player={player} mines={minesOut(snapshot)} />
       <ScanPanel snapshot={snapshot} player={player} />
+      <FightOverlay snapshot={snapshot} fight={fight} />
     </div>
   );
 }
 
 /** Health, ammo, special, lock and match state, laid over the edges of the arena, with the pause, sound and restart buttons. */
-export function Hud({ snapshot, onRestart, muted, onToggleSound, onPause, training }: {
+export function Hud({ snapshot, fight = NO_FIGHT, onRestart, muted, onToggleSound, onPause, training }: {
   snapshot: CombatSnapshot;
+  fight?: FightLog;
   /** The finished training steps; given only in a training run, which shows the checklist. */
   training?: TrainingDone;
   onRestart: () => void;
@@ -219,6 +260,7 @@ export function Hud({ snapshot, onRestart, muted, onToggleSound, onPause, traini
         <button type="button" className="restart" onClick={onRestart}>Restart</button>
       </div>
       <ScanPanel snapshot={snapshot} player={player} />
+      <FightOverlay snapshot={snapshot} fight={fight} />
       {training && <TrainingChecklist done={training} />}
       {match.status !== "running" && (
         <p className={`banner banner-${match.status}`} role="status">
