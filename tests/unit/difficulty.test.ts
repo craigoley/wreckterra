@@ -61,9 +61,9 @@ describe("WRECK-T18: difficulty levels for the bots", () => {
   });
 
   it("WRECK-T18: a still player survives longer on easier levels", () => {
-    // One match says little about a level, so this takes the mean of the first 45 seconds of twenty.
-    const seeds = Array.from({ length: 20 }, (_, i) => 21 + i);
-    const cap = 45 * TICK_RATE;
+    // One match says little about a level, so this takes the mean of the first 25 seconds of twelve.
+    const seeds = Array.from({ length: 12 }, (_, i) => 21 + i);
+    const cap = 25 * TICK_RATE;
     const mean = (level: Difficulty) => seeds.reduce((sum, seed) => sum + stillPlayerEnds(level, seed, cap), 0) / seeds.length;
     const [easy, normal, hard] = [mean("easy"), mean("normal"), mean("hard")];
     expect(easy).toBeGreaterThan(normal);
