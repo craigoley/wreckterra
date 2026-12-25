@@ -6,8 +6,10 @@ const IN_THE_WAY_M = 2.6;
 /** Level with the player's car, from this far before its middle, another car only covers it when they overlap: when it is off the line by less than a car's width. */
 const LEVEL_M = 1.5;
 const OVERLAP_M = 1.9;
-/** Flames and smoke tower over a car, so those this little past the middle of the player's car still cover it. */
-const PAST_M = 0.8;
+/** A wreck lies on the player's car up to this far past its middle: nose to nose, the two still run into each other. Its fire stands as a wall in front of the driver there. */
+const PAST_M = 3;
+/** What the player's own car gives off stays whole up to this far before its middle, and gives way once the car has driven ahead of it. */
+const OWN_M = 1.5;
 /** A cloud gives way over this width at the side, so it does not blink as the camera turns, and over this depth behind the car. */
 const EDGE_M = 1.2;
 const EDGE_DEEP_M = 0.4;
@@ -27,19 +29,19 @@ function onLine(camera: Spot, me: Spot, at: Spot): { along: number; aside: numbe
 
 /**
  * Whether a car stands between the camera and the player's car, or reaches over it from the camera's side, and so
- * hides it. A car past the middle of the player's car, such as a wreck against its nose, is covered by it instead.
+ * hides it. A rival past the middle of the player's car stays whole, so that it can be fought; a wreck that lies there does not.
  */
-export function hidesPlayer(camera: Spot, me: Spot, car: Spot): boolean {
+export function hidesPlayer(camera: Spot, me: Spot, car: Spot, wreck = false): boolean {
   const line = onLine(camera, me, car);
-  if (!line || line.along <= -IN_THE_WAY_M || line.along >= line.length) return false;
+  if (!line || line.along <= -IN_THE_WAY_M || line.along >= line.length + (wreck ? PAST_M : 0)) return false;
   return line.aside < (line.along < line.length - LEVEL_M ? IN_THE_WAY_M : OVERLAP_M);
 }
 
-/** How much a cloud of fire or smoke, or a piece of torn metal, hides the player's car: 0 not at all, 1 it is right in front or on it. */
-export function cloudInTheWay(camera: Spot, me: Spot, cloud: Spot & { size: number }): number {
+/** How much a cloud of fire or smoke, or a piece of torn metal, hides the player's car: 0 not at all, 1 it is right in front or on it. `own`: it came from that car. */
+export function cloudInTheWay(camera: Spot, me: Spot, cloud: Spot & { size: number }, own = false): number {
   const line = onLine(camera, me, cloud);
   if (!line || line.along < -cloud.size) return 0;
-  const inside = Math.min((IN_THE_WAY_M + cloud.size * 0.4 - line.aside) / EDGE_M, (line.length + PAST_M - line.along) / EDGE_DEEP_M);
+  const inside = Math.min((IN_THE_WAY_M + cloud.size * 0.4 - line.aside) / EDGE_M, (line.length + (own ? -OWN_M : PAST_M) - line.along) / EDGE_DEEP_M);
   return Math.max(0, Math.min(1, inside));
 }
 

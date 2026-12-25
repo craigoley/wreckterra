@@ -27,7 +27,7 @@ export interface Spawn {
   cool?: boolean;
   /** A smooth glow rather than a cloud. */
   soft?: boolean;
-  /** Comes from the player's own car or from a hit on it: news for the driver, so it stays whole in front of it. */
+  /** Comes from the player's own car or from a hit on it: news for the driver, so it stays whole on it. */
   own?: boolean;
 }
 
@@ -238,7 +238,7 @@ export function createParticles(count: number, kind: "smoke" | "fire"): Particle
         // A streak is thin however near it is.
         const line = p.stretch > 0 || p.dx !== 0 || p.dy !== 0 || p.dz !== 0;
         const near = upClose(kind, p.soft && !line, p.size, Math.max(red, green, blue), eye && !line ? Math.hypot(p.x - eye.x, p.y - eye.y, p.z - eye.z) : Infinity);
-        const clear = eye && me && !line && !p.own ? 1 - IN_THE_WAY_THIN * cloudInTheWay(eye, me, p) : 1;
+        const clear = eye && me && !line ? 1 - IN_THE_WAY_THIN * cloudInTheWay(eye, me, p, p.own) : 1;
         place.setXYZW(live, p.x, p.y, p.z, near.size);
         // Yellow is almost as bright as white, so fire up close is a deep orange.
         tint.setXYZW(live, red * near.dim, green * near.dim * (1 - 0.55 * near.big), blue * near.dim * (1 - 0.7 * near.big), p.a * fade * near.thin * clear);
