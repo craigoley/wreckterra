@@ -15,8 +15,13 @@ export interface FacadePalette {
   roof: string;
 }
 
+/** The paint down the middle of a two-way street: the American double yellow, or Japan's single white line. */
+export type CentreLine = "double-yellow" | "white";
+
 /** What the painter needs of a city's look. cityLook.ts's CityLook satisfies it, so this module imports nothing back from there. */
 export interface MaterialLook {
+  /** Centre line of two-way streets; today's double yellow when absent. */
+  centreLine?: CentreLine;
   skyTop: string;
   skyMid: string;
   skyLow: string;
@@ -293,7 +298,7 @@ function tintedWall(map: Texture): MeshLambertMaterial {
 /** Asphalt across the road (u: 0..1) with markings along it; v repeats every ROAD_TILE_M. */
 export const ROAD_TILE_M = 12;
 const ASPHALT = "#67686a";
-export function makeRoadTexture(lanes: number, oneway: boolean): Texture {
+export function makeRoadTexture(lanes: number, oneway: boolean, centreLine: CentreLine = "double-yellow"): Texture {
   const [canvas, ctx] = makeCanvas(256, 256);
   const rng = noise(lanes * 31 + (oneway ? 7 : 0));
   ctx.fillStyle = ASPHALT;
@@ -330,7 +335,10 @@ export function makeRoadTexture(lanes: number, oneway: boolean): Texture {
   for (let i = 1; i <= dividers; i += 1) {
     const x = Math.round((256 * i) / (dividers + 1));
     const centre = !oneway && i === Math.ceil(dividers / 2) && dividers % 2 === 1;
-    if (centre) {
+    if (centre && centreLine === "white") {
+      ctx.fillStyle = "#d9d9cf";
+      ctx.fillRect(x - 3, 0, 6, 256);
+    } else if (centre) {
       ctx.fillStyle = "#e0b43a";
       ctx.fillRect(x - 5, 0, 3, 256);
       ctx.fillRect(x + 2, 0, 3, 256);
@@ -405,7 +413,7 @@ export function createCityMaterials(look?: MaterialLook): CityMaterials {
     const key = roadKey(lanes, oneway);
     let material = roads.get(key);
     if (!material) {
-      material = new MeshLambertMaterial({ map: keep(makeRoadTexture(Math.max(1, lanes), oneway)), polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
+      material = new MeshLambertMaterial({ map: keep(makeRoadTexture(Math.max(1, lanes), oneway, look?.centreLine)), polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
       roads.set(key, material);
     }
     return material;
