@@ -1,9 +1,9 @@
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject, type RefObject } from "react";
-import { BackSide, BufferGeometry, Color, DirectionalLight, Float32BufferAttribute, Group, IcosahedronGeometry, InstancedMesh, Mesh, MeshBasicMaterial, MeshLambertMaterial, MeshStandardMaterial, Object3D, PMREMGenerator, Scene, ShapeUtils, SphereGeometry, Vector2, Vector3, type Material, type PerspectiveCamera, type Texture } from "three";
+import { BackSide, BufferGeometry, CanvasTexture, Color, DirectionalLight, Float32BufferAttribute, Group, IcosahedronGeometry, InstancedMesh, Mesh, MeshBasicMaterial, MeshLambertMaterial, MeshStandardMaterial, Object3D, PMREMGenerator, RepeatWrapping, Scene, ShapeUtils, SphereGeometry, SRGBColorSpace, Vector2, Vector3, type Material, type PerspectiveCamera, type Texture } from "three";
 import type { Building, CityData, Road, Vec2 } from "../maps/city-compiler";
-import { CITY_PAD_RADIUS, MAX_BOTS, MINE_MAX_LIVE, MINE_TRIGGER_RADIUS } from "../sim/combat";
-import type { CombatAuthority, CombatSnapshot } from "../sim/contracts";
+import { CITY_PAD_RADIUS, MAX_BOTS, MINE_MAX_LIVE, MINE_TRIGGER_RADIUS, RAMP_AIR_TICKS } from "../sim/combat";
+import type { CombatAuthority, CombatSnapshot, Ramp } from "../sim/contracts";
 import type { EventBus } from "../sim/world";
 import { CombatEffects, wantsCalm } from "./CombatEffects";
 import { createCarModel, WHEEL_RADIUS } from "./carModel";
@@ -542,6 +542,15 @@ function MineRack({ minelayer, live, id, calm }: { minelayer: boolean; live: Mut
   );
 }
 
+/** How high a launched car is, and how far its nose is pitched (negative is up), from the airtime it has left. */
+export const JUMP_PEAK_M = 1.4;
+export const JUMP_PITCH = 0.12;
+export function jumpLift(airborne: number): { lift: number; pitch: number } {
+  if (!(airborne > 0)) return { lift: 0, pitch: 0 };
+  const t = Math.max(0, Math.min(1, 1 - airborne / RAMP_AIR_TICKS));
+  return { lift: 4 * JUMP_PEAK_M * t * (1 - t), pitch: -JUMP_PITCH + 2 * JUMP_PITCH * t };
+}
+
 function Fighter({ live, entry, color, sheen, contact }: { live: MutableRefObject<CombatSnapshot>; entry: FleetEntry; color: string; sheen: Texture | null; contact: Material }) {
   const root = useRef<Group>(null);
   const bar = useRef<Group>(null);
@@ -575,12 +584,15 @@ function Fighter({ live, entry, color, sheen, contact }: { live: MutableRefObjec
     m.roll += ((jumped ? 0 : clamp(turn * car.speed * 0.0042, 0.11)) - m.roll) * settle;
     m.pitch += ((jumped ? 0 : clamp(-push * 0.0032, 0.07)) - m.pitch) * settle;
     m.steer += ((jumped ? 0 : clamp(turn * 0.28, 0.5)) - m.steer) * settle;
-    m.lift += ((car.airborne > 0 ? 0.9 : 0) - m.lift) * (1 - Math.exp(-14 * dt));
+    // A launched car follows its real airtime up and down an arc, with its nose up and then down. This is the car's
+    // state, so it shows whatever the player's motion setting.
+    const jump = jumpLift(car.alive ? car.airborne : 0);
+    m.lift = jump.lift;
     Object.assign(m, { x: car.x, z: car.z, heading: car.heading, speed: car.speed });
     r.position.set(car.x, 0, car.z);
     b.rotation.set(0, car.heading, 0);
     b.position.y = m.lift;
-    f.rotation.set(car.alive ? m.pitch : 0.07, 0, car.alive ? m.roll : 0.16);
+    f.rotation.set(car.alive ? m.pitch + jump.pitch : 0.07, 0, car.alive ? m.roll : 0.16);
     f.position.y = car.alive ? 0 : -0.16;
     m.spin = (m.spin + (car.speed * dt) / WHEEL_RADIUS) % (Math.PI * 2);
     model.setWheels(m.spin, m.steer, !car.alive);
@@ -723,6 +735,87 @@ function Pickups({ match, live }: { match: CombatAuthority; live: MutableRefObje
   );
 }
 
+/** Where a ramp is drawn and how it is turned: the heading the sim tests against, as the scene's y rotation. */
+export function rampPose(ramp: Ramp): { x: number; z: number; rotationY: number } {
+  return { x: ramp.x, z: ramp.z, rotationY: ramp.heading ?? 0 };
+}
+
+export const RAMP_HEIGHT_M = 0.7;
+
+/** A wedge sloped at both ends: `halfX` either side across, `halfZ` either end along, as high as `RAMP_HEIGHT_M` in the middle. */
+export function rampGeometry(halfX: number, halfZ: number): BufferGeometry {
+  const h = RAMP_HEIGHT_M;
+  const p = (x: number, y: number, z: number): V3 => [x, y, z];
+  const triangles: [V3, V3, V3, V2, V2, V2][] = [];
+  // Two sloped faces, up the near end and down the far end, then the two sides.
+  const slope = (z0: number, z1: number): void => {
+    const a = p(-halfX, 0, z0); const b = p(halfX, 0, z0); const c = p(halfX, h, 0); const d = p(-halfX, h, 0);
+    const v0: V2 = [0, z0 < 0 ? 0 : 1]; const v1: V2 = [1, z0 < 0 ? 0 : 1]; const v2: V2 = [1, 0.5]; const v3: V2 = [0, 0.5];
+    if (z0 < z1) { triangles.push([a, c, b, v0, v2, v1], [a, d, c, v0, v3, v2]); } else { triangles.push([a, b, c, v0, v1, v2], [a, c, d, v0, v2, v3]); }
+  };
+  slope(-halfZ, halfZ);
+  slope(halfZ, -halfZ);
+  for (const side of [-1, 1]) {
+    const x = side * halfX;
+    const tri: [V3, V3, V3, V2, V2, V2] = [p(x, 0, -halfZ), p(x, 0, halfZ), p(x, h, 0), [0, 0], [1, 0], [0.5, 0.5]];
+    triangles.push(side < 0 ? tri : [tri[0], tri[2], tri[1], tri[3], tri[5], tri[4]]);
+  }
+  const geometry = new BufferGeometry();
+  geometry.setAttribute("position", new Float32BufferAttribute(triangles.flatMap((t) => [...t[0], ...t[1], ...t[2]]), 3));
+  geometry.setAttribute("uv", new Float32BufferAttribute(triangles.flatMap((t) => [...t[3], ...t[4], ...t[5]]), 2));
+  geometry.computeVertexNormals();
+  return geometry;
+}
+
+/** Yellow and black chevrons, pointing along the ramp. */
+function chevronTexture(): CanvasTexture | null {
+  const canvas = document.createElement("canvas");
+  canvas.width = 64;
+  canvas.height = 64;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return null;
+  ctx.fillStyle = "#f2c200";
+  ctx.fillRect(0, 0, 64, 64);
+  ctx.strokeStyle = "#16130a";
+  ctx.lineWidth = 12;
+  for (let y = -16; y < 80; y += 32) {
+    ctx.beginPath();
+    ctx.moveTo(0, y + 16);
+    ctx.lineTo(32, y);
+    ctx.lineTo(64, y + 16);
+    ctx.stroke();
+  }
+  const texture = new CanvasTexture(canvas);
+  texture.colorSpace = SRGBColorSpace;
+  texture.wrapS = RepeatWrapping;
+  texture.wrapT = RepeatWrapping;
+  texture.repeat.set(1, 2);
+  return texture;
+}
+
+/** The match's jump ramps, in the heading the sim launches from. They share one geometry and one material. */
+function Ramps({ match }: { match: CombatAuthority }) {
+  const ramps = match.layout.ramps;
+  const shared = useMemo(() => {
+    const first = ramps[0];
+    if (!first) return null;
+    const texture = chevronTexture();
+    return { geometry: rampGeometry(first.halfX, first.halfZ), material: new MeshLambertMaterial({ color: texture ? "#ffffff" : "#f2c200", map: texture }), texture };
+  }, [ramps]);
+  useEffect(() => () => { shared?.geometry.dispose(); shared?.material.dispose(); shared?.texture?.dispose(); }, [shared]);
+  if (!shared) return null;
+  return (
+    <>
+      {ramps.map((ramp, i) => {
+        const pose = rampPose(ramp);
+        // Every ramp of a city match is the same size, so one geometry serves them all; another size is scaled to fit.
+        const first = ramps[0]!;
+        return <mesh key={i} geometry={shared.geometry} material={shared.material} position={[pose.x, 0.02, pose.z]} rotation-y={pose.rotationY} scale={[ramp.halfX / first.halfX, 1, ramp.halfZ / first.halfZ]} receiveShadow castShadow dispose={null} />;
+      })}
+    </>
+  );
+}
+
 /** The missile lock: a red ring that follows the locked car, so the lock is obvious in the street. */
 function LockReticle({ live }: { live: MutableRefObject<CombatSnapshot> }) {
   const ring = useRef<Mesh>(null);
@@ -859,6 +952,7 @@ export function CityScene({ city, match, shift, bus, colors, maxSpeed }: CitySce
             <Hub match={match} live={live} pose={pose} shift={shift} rebase={rebase} />
             {fleet.map((entry) => <Fighter key={entry.id} live={live} entry={entry} color={paints[entry.id]!} sheen={sheen} contact={materials.contact} />)}
             <Pickups match={match} live={live} />
+            <Ramps match={match} />
             <Missiles live={live} />
             <Mines live={live} paints={paints} />
             <LockReticle live={live} />
