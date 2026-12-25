@@ -149,7 +149,7 @@ it("WRECK-T58: a garbled or missing medal book reads as empty and leaves the sav
   expect(localStorage.getItem(MEDALS_KEY)).not.toBeNull();
 });
 
-it("WRECK-T58: nextGoal offers the next medal not yet earned once the player has earned one", () => {
+it("WRECK-T58: nextGoal offers the next medal not yet earned once the player has earned one", async () => {
   const won = rec("now");
   const all = wonEverywhere(6000);
   const full = profileOf(...all.slice(1), won);
@@ -169,6 +169,9 @@ it("WRECK-T58: nextGoal offers the next medal not yet earned once the player has
   // A place with no tour name and a record with no level still give nothing.
   const custom = rec("now", { passport: null });
   expect(nextGoal(profileOf(custom), custom, TOUR, new Set<Medal>(["double"]))).toBeNull();
+
+  // On the results the offer follows the device's book: a medal another tab earns is no longer offered.
+  await anotherTabEarnsTheOfferedMedal();
 });
 
 it("WRECK-T58: the results name a medal earned for the first time and not one earned before", async () => {
@@ -190,7 +193,7 @@ it("WRECK-T58: the results name a medal earned for the first time and not one ea
   expect(earnedMedals(readMedalBook())).toEqual(new Set(["untouched"]));
 });
 
-it("WRECK-T58: a medal another tab earns moves the offered medal on and keeps this match's notices", async () => {
+async function anotherTabEarnsTheOfferedMedal() {
   seed(...wonEverywhere(6000));
   await startMatch();
   const won = winUntouched();
@@ -210,7 +213,7 @@ it("WRECK-T58: a medal another tab earns moves the offered medal on and keeps th
   // This match's own first-time notice stays, and it is still one entry for the match.
   expect(results().getByText("New medal: Hardly a scratch")).toBeTruthy();
   expect(Object.keys(savedBook()!.byMatch)).toHaveLength(2);
-});
+}
 
 it("WRECK-T58: Go for <medal> on the results restarts the same match", async () => {
   seed(...wonEverywhere(6000));
