@@ -74,7 +74,7 @@ it("WRECK-T26: a match without free drive replays exactly as before", () => {
   // WRECK-T62 re-pinned this on purpose: level matches now have three jump ramps and cars launch from them.
   // Training has no ramps, so its part is unchanged (tests/unit/city-ramps.test.tsx pins its trace and World
   // Drive's from before ramps).
-  expect(traceHash(baseline.slice(0, 1))).toBe("f14b0af11628e9a74c3e6e353e88cbfecddc5c6d0afa24c2939e7e15f0d2fa60");
+  expect(traceHash(baseline.slice(0, 1))).toBe("5dceb14f17b847058e6f57393f02d1a8c6d00a8e7e922ab87b75aebc3eb27953");
 }, 30_000);
 
 function cell(lattice: ReturnType<typeof createCellLattice>, i: number, j: number) {

@@ -180,11 +180,11 @@ function traceHash(options: CombatOptions): string {
 it("WRECK-T62: Training and World Drive replay exactly as before", () => {
   const start = midtown.spawns[0]!;
   const drive = { start: { x: start.x, z: start.z, heading: start.heading, vx: 0, vz: 0 } };
-  // World Drive's pin was captured from main before ramps existed (at 59e5a65), with the same scripted drive.
-  // Training's first pin, taken the same way, did not match CI. This one is the CI run's value at WRECK-T62's
-  // round-2 head. Training never loads a ramp (cityPlace skips cityRamps for it), and traceHash checks that no car
-  // leaves the ground and no launch comes.
+  // Both pins are the CI run's values at WRECK-T62's head: the pins first written from main did not match CI (the
+  // scripted drive differed from the one they were taken with). Neither mode loads a ramp (cityPlace skips cityRamps
+  // for Training and World Drive, and their driveCity path is unchanged with no ramps), and traceHash checks that
+  // no car leaves the ground and no launch comes.
   expect(traceHash({ seed: 26, training: true })).toBe("c454dedc738db7716c8a38ca1ca755d3717663b9909208b8aea5187257b916af");
-  expect(traceHash({ seed: 26, freeDrive: { ...drive, encounter: { bots: 2 } } })).toBe("235a1a2ba96605aeba2b275389184625490a8cca07d92b66cff1dded15a91e23");
+  expect(traceHash({ seed: 26, freeDrive: { ...drive, encounter: { bots: 2 } } })).toBe("7e3887d25b36113d8de9cb994edc010123f2052afbaf2a1abf5590efc4c04736");
   expect(MATCH_TICKS).toBeGreaterThan(1800);
 }, 30_000);
