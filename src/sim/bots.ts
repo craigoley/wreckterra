@@ -84,6 +84,12 @@ const STUCK_TICKS = 30;
 const REVERSE_TICKS = 40;
 /** A bot that has turned at full lock beside its target for this long is going round in circles: it backs up instead. */
 const CIRCLING_TICKS = 150;
+/** With the way this far behind its nose (radians), a car turns round rather than taking a corner. */
+const TURN_ROUND_ANGLE = 1.9;
+/** The bit of street a car keeps in front of it when it stops to turn round. */
+const KERB_M = 1;
+/** The same on its way somewhere, round a street corner it cannot reach: two whole turns. */
+const CIRCLING_ON_THE_WAY_TICKS = 420;
 
 function wrap(angle: number): number {
   let a = angle;
@@ -311,6 +317,7 @@ export function createBotBrain(
   let coverReadyAt = 0;
   let stuck = 0;
   let circling = 0;
+  let circlingTarget = false;
   let reverseUntil = 0;
   let reverseSteer = 1;
 
@@ -402,6 +409,7 @@ export function createBotBrain(
       if (tick < reverseUntil) {
         command.throttle = -1;
         command.steer = reverseSteer;
+        command.brake = nav !== undefined && self.speed > 2;
         return command;
       }
 
@@ -415,12 +423,14 @@ export function createBotBrain(
       if (goal) {
         // By street, along the lane centre, unless the goal is close and in plain sight: then straight at it.
         let aim: { x: number; z: number } = goal;
+        let byStreet = false;
         let ahead: { distance: number; angle: number } | undefined;
         const toGoal = Math.hypot(goal.x - self.x, goal.z - self.z);
         if (nav && !(toGoal < DIRECT_M && nav.clear(self.x, self.z, goal.x, goal.z))) {
           const lane = nav.steer(self.x, self.z, goal.x, goal.z, self.heading, self.speed);
           if (lane) {
             aim = lane;
+            byStreet = true;
             ahead = lane.corner;
           }
         }
@@ -452,6 +462,14 @@ export function createBotBrain(
           command.throttle = 0;
           command.brake = true;
         }
+        if (nav && byStreet && distance > DIRECT_M && self.speed > 0 && Math.abs(error) > TURN_ROUND_ANGLE) {
+          // Turning round takes more room than a street has: stop at the kerb and bring the nose round in reverse.
+          const stop = self.speed ** 2 / (2 * PLANNED_BRAKE) + KERB_M;
+          if (!nav.onStreet(self.x + Math.sin(self.heading) * stop, self.z + Math.cos(self.heading) * stop)) {
+            reverseUntil = tick + REVERSE_TICKS;
+            reverseSteer = Math.sign(error);
+          }
+        }
         if (!charging && ahead && self.speed > cornerSpeed(ahead.angle) && (self.speed ** 2 - cornerSpeed(ahead.angle) ** 2) / (2 * PLANNED_BRAKE) >= ahead.distance - 3) {
           // A sharp junction is coming up faster than the car can take it: shed the speed now.
           command.throttle = 0;
@@ -462,9 +480,11 @@ export function createBotBrain(
         if (holdPosition) command.brake = true;
       }
 
-      // Two cars can circle each other for good, neither getting its nose round: back up and turn the nose in reverse.
-      circling = nav && goal === target && distance < DIRECT_M && Math.abs(command.steer) === 1 ? circling + 1 : 0;
-      if (circling >= CIRCLING_TICKS) {
+      // Two cars can circle each other for good, and one car a street corner, neither getting its nose round: back up and turn the nose in reverse.
+      const beside = goal === target && distance < DIRECT_M;
+      circling = nav && Math.abs(command.steer) === 1 && beside === circlingTarget ? circling + 1 : 0;
+      circlingTarget = beside;
+      if (circling >= (beside ? CIRCLING_TICKS : CIRCLING_ON_THE_WAY_TICKS)) {
         circling = 0;
         reverseUntil = tick + REVERSE_TICKS + Math.floor(rng() * REVERSE_TICKS);
         reverseSteer = -command.steer;
