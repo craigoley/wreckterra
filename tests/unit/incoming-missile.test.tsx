@@ -60,6 +60,14 @@ it("WRECK-T57: the match HUD warns of a missile flying at the player, points at 
   expect(marks(view.container)).toBe(1);
   expect(view.container.querySelector(".incoming-mark")!.getAttribute("transform")).toBe("rotate(90)");
   expect(dots(view.container)).toBe(1);
+  expect(warning.getAttribute("data-lane")).toBe("below-ram");
+
+  // A bot firing nearly head-on draws its arrow at the top of the ring, over where the text sits in a short window:
+  // the text must drop below the ring, which no arrow reaches.
+  view.rerender(hud(scene([atPlayer(3, -4, 45)])));
+  expect(marks(view.container)).toBe(1);
+  expect(Math.abs(Number(view.container.querySelector(".incoming-mark")!.getAttribute("transform")!.match(/-?\d+/)![0]))).toBeLessThan(10);
+  expect(screen.getByText("Missile incoming!").getAttribute("data-lane")).toBe("below-ring");
 
   // A missile aimed at another bot warns of nothing.
   view.rerender(hud(scene([missile(2, "bot-1", "bot-2", -30, 0)])));
@@ -159,6 +167,13 @@ it("WRECK-T57: with the sound off the warning still shows and no tone plays", ()
 
   render(hud(scenery, true));
   expect(screen.getByText("Missile incoming!")).toBeTruthy();
+  cleanup();
+  // Muted and head-on: the text still shows, clear of the arrow at the top of the ring.
+  render(hud(scene([atPlayer(2, -4, 45)]), true));
+  expect(screen.getByText("Missile incoming!").getAttribute("data-lane")).toBe("below-ring");
+  expect(screen.getByText("Missile incoming!").hasAttribute("hidden")).toBe(false);
+  cleanup();
+  render(hud(scenery, true));
   expect(screen.getByRole("switch", { name: "Sound" }).getAttribute("aria-checked")).toBe("false");
 
   // The same cue is heard once the sound is on.
