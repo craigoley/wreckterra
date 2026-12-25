@@ -176,7 +176,8 @@ describe("building detail for any place", () => {
       const pressed = fetchTileFeatures(request, { fetchImpl: osm, detail, waiting: new Promise<void>((resolve) => { press = resolve; }) });
       await vi.advanceTimersByTimeAsync(2 * DETAIL_GRACE_MS);
       press();
-      await vi.advanceTimersByTimeAsync(DETAIL_GRACE_MS + 1);
+      // The detail has had its second already, so Play waits no longer.
+      await vi.advanceTimersByTimeAsync(1);
       expect(await pressed).toMatchObject({ detailLate: true });
     } finally {
       vi.useRealTimers();

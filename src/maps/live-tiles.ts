@@ -21,7 +21,7 @@ import {
 export const TILEJSON_URL = "https://tiles.openfreemap.org/planet";
 export const TILE_TIMEOUT_MS = 8000;
 export const TILE_RETRIES = 1;
-/** A player who waits gets the place without its detail after this long. The next visit asks for the detail again. */
+/** From the first request on, a player waits at most this long for the detail. The next visit asks for it again. */
 export const DETAIL_GRACE_MS = 1000;
 
 export interface LiveTileOptions {
@@ -111,10 +111,11 @@ export async function fetchTileFeatures(request: TileRequest, options: LiveTileO
   const tiles = tilesCovering(request.center, request.halfSizeM);
   // Both sources load side by side, so the extra detail costs a place little waiting.
   const reading = (options.detail ?? ((r) => fetchBuildingDetail(r, { fetchImpl })))(request).catch(() => null);
+  const asked = Date.now();
   let timer: ReturnType<typeof setTimeout> | undefined;
   let done = false;
   const late = (options.waiting ?? Promise.resolve()).then(() => new Promise<"late">((resolve) => {
-    if (!done) timer = setTimeout(() => resolve("late"), DETAIL_GRACE_MS);
+    if (!done) timer = setTimeout(() => resolve("late"), Math.max(0, asked + DETAIL_GRACE_MS - Date.now()));
   }));
   const { template, version } = await readTileJson(options.tileJsonUrl ?? TILEJSON_URL, fetchImpl, timeoutMs, retries);
   const perTile = await Promise.all(tiles.map(async (tile) => {
