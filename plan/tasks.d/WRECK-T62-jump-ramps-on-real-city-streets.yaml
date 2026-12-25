@@ -1,0 +1,107 @@
+- id: WRECK-T62
+  title: Put three jump ramps on the real streets of every city match, so a player can launch their car over a chase, a mine or a Rammer, and see it fly and land
+  repo: wreckterra
+  depends_on: []
+  priority: 1
+  type: implement
+  verify: auto
+  principles:
+    tdd: strict
+  budget_usd: 20
+  risk: high
+  band_meaning: span
+  origin: architect
+  files:
+    - src/sim/city-ramps.ts
+    - src/sim/contracts.ts
+    - src/sim/combat.ts
+    - src/game/CityScene.tsx
+    - tests/unit/city-ramps.test.tsx
+    - tests/unit/world-drive.test.tsx
+    - README.md
+  status: queued
+  attempts: 0
+  rationale: |
+    Research: the roadmap (https://github.com/craigoley/wreckterra/blob/HEAD/plan/roadmap.md) lists Decided goal 2, "Every match feels good on a phone", with `plan/feel-checklist.md` as the bar, and says "A line that a real device misses is the next task." Line 2 of that checklist reads "Cars accelerate hard, turn tight, drift and recover; ramps and collisions feel physical, not floaty." This task is for Decided goal 2. The roadmap's "How far to go" also says "a better-looking or more enjoyable round is reason enough for a task".
+    What the player notices: today no match a player can start has a single ramp, so the car never leaves the ground. After this task every Easy, Normal and Hard city match has three short jump ramps, painted with yellow and black chevrons, lying along real streets of the play square, the first one a short drive from where the player starts. Driving over one at speed throws the car into the air for about two thirds of a second: it rises and falls in an arc with its nose up and then down, plays the launch sound that already exists, barely steers in the air and lands further down the street. A player on the run can jump to break a chase. A jumping car passes over a mine (the mine already ignores an airborne car), so a player can clear a Minelayer's mine. Bots that cross a ramp at speed fly too, so a pursuer can overshoot. Taken slowly or side-on, a ramp is just a bump. Nothing on the screen relies on sound, so a player with the sound off still sees it all.
+    Settled by lookup: is this already filed or decided? -> no. "ramp" in plan/ is only feel-checklist line 2, WRECK-T10 (the original arena's two ramps) and the retired WRECK-T3. No shard places ramps in a city. No open pull request does either: #211 (WRECK-T61) is the lock warning.
+    Settled by lookup: which goal comes first? -> goal 2. Goal 1 (World Drive) is reached: WRECK-T26 and T28 to T37 are merged. Goal 2's feel-checklist line 2 asks for ramps, and collisions got their thud, spark and shake in WRECK-T44, but the ramp half is missed on every device. src/App.tsx starts a match only with createCityMatch (line 221). cityPlace in src/sim/combat.ts sets `ramps: []` (line 250). driveCity never looks at a ramp. The only ramp check is in the arena's `drive` (lines 621 to 631), and the arena match is no longer started by the app. Goals 3, 5, 6, 8 and 9 are reached (WRECK-T5, T20, T22, T30, T38, T39, T43, T51, T56, T55, T58, T60 merged). Goal 7's last open piece is open PR #211. Goal 4 comes last.
+    Settled by lookup: does the game already know how to fly a car? -> yes. CombatVehicleState has `airborne` (ticks of airtime, src/sim/contracts.ts). `RAMP_MIN_SPEED = 6` and `RAMP_AIR_TICKS = 40` are in src/sim/combat.ts. The "launch" event exists and src/game/sound.ts already has a `launch` voice that cuesFor plays for every car, near or far. The mine trigger skips a car with `airborne > 0` (src/sim/combat.ts line 794). CityScene's Fighter lifts an airborne car by a flat 0.9 m (src/game/CityScene.tsx line 578). So the work is to place city ramps, launch from them in driveCity, draw them and give the jump an arc.
+    Settled by lookup: does a ramp invent geometry? -> no. A ramp is a game prop on a real carriageway, as a pickup pad is a game prop on a real junction (cityPads in src/sim/combat.ts). No street, building or footprint changes, and the roadmap's "the streets and the shapes of the buildings stay real" holds.
+    Settled by lookup: does it change the rules of a level? -> yes, on purpose, and only Easy, Normal and Hard city matches. The roadmap allows a change to Normal or Hard rules when it is the stated point of the task. Here it is. The pinned trace hashes in tests/unit/world-drive.test.tsx ("WRECK-T26: a match without free drive replays exactly as before") are re-pinned on purpose with a comment, as WRECK-T51 did for the Minelayer. Training and World Drive get no ramps, so their rules and replays do not change. Ramps are placed from the city data alone, with no draw from the match generator, so the same seed still replays the same match.
+    Settled by lookup: does it clash with open or queued work? -> no file is shared with open PR #211 (src/game/fight.ts, src/game/incoming.ts, src/game/Hud.tsx, src/styles.css). WRECK-T54 also names src/game/CityScene.tsx but is blocked, not dispatchable.
+    Settled by lookup: can a phone afford it? -> three meshes sharing one geometry and one material, drawn once. The five-minute-sim budget test (WRECK-T13) stays a guard below.
+    Settled by lookup: is it copied from an existing game? -> no. A wedge ramp is a generic object, and the chevron paint and the arc are this repository's own.
+    Docs: README.md line 5 lists what a city match has ("armed bots, a gunless rammer and a minelayer on its real OpenStreetMap streets"). The task adds "and jump ramps" there, because it makes that line incomplete.
+    Sizing (Rule 19): risk high, band_meaning span. The ramp record (contracts.ts), its placement (city-ramps.ts), the launch (combat.ts) and the drawing (CityScene.tsx) must land together. A ramp the sim launches from but the scene does not draw is an invisible trap. A drawn ramp the sim ignores is a lie. The scene must read the same `heading` the sim tests against.
+  design: |
+    INVARIANT arena-ramps: the original arena still has its two axis-aligned ramps and its layout (WRECK-T10).
+    INVARIANT airborne-over-mines: an armed mine still goes off under a car on the ground and not under a car in the air (WRECK-T40).
+    INVARIANT flat-training-and-drive: Training and World Drive still have no ramps and replay exactly as before.
+    INVARIANT bots-on-streets: bots still keep to the streets at least ninety percent of the time (WRECK-T13).
+    INVARIANT sim-speed: a five-minute city match still simulates in under two seconds (WRECK-T13).
+    INVARIANT city-rules: a city match still starts on road spawns and keeps the combat rules (WRECK-T12).
+    1. src/sim/contracts.ts: `Ramp` gets an optional `heading?: number`, the direction along the ramp in the sim's convention (x grows with sin, z with cos). With a heading, `halfX` is the half width across the ramp and `halfZ` the half length along it, in the ramp's own frame. Without one, the ramp is axis-aligned as today, so ARENA's two ramps and their check do not change.
+    2. src/sim/city-ramps.ts exports `CITY_RAMPS = 3`, `RAMP_CLEAR_M = 20` and `export function cityRamps(city: CityData, pads: readonly PickupPad[]): Ramp[]`. It reads only the city data, with no random draw. Candidates are graph edges inside `city.bounds`, at least 50 m long and at least 8 m wide, one per road segment (an edge and its reverse count once). A ramp sits on the centre line of its edge, at least 12 m from either end node and at least RAMP_CLEAR_M from every entry of `city.spawns` and every pad, and its whole footprint lies on the road (no building footprint touches it). Its heading runs along the edge, `halfZ` is 2.5 m and `halfX` is `min(3, width / 2 - 0.5)`, so a car can drive round it. The first ramp is the candidate nearest `city.spawns[0]` that is at least 30 m from it. Each next one is the candidate farthest from those already chosen, ties broken by edge index. A city with fewer candidates gets fewer ramps, down to none.
+    3. src/sim/combat.ts:
+       - cityPlace takes `training` and sets `ramps: freeDrive || training ? [] : cityRamps(city, pads)`.
+       - driveCity, after collisions: if `car.airborne > 0` it counts down by one. Otherwise, when the car's forward speed is at least RAMP_MIN_SPEED, its centre lies inside a ramp's box in that ramp's frame, and `Math.abs(Math.cos(car.heading - ramp.heading)) >= 0.5` (along the ramp, either way: both ends are sloped), it sets `car.airborne = RAMP_AIR_TICKS` and emits `launch` for the car, once per jump. While airborne, steering authority is a quarter of the ground value and off-road drag does not apply. Building contacts, car contacts and mines work as today.
+       - Export `RAMP_AIR_TICKS`. The arena's `drive` is unchanged.
+    4. src/game/CityScene.tsx:
+       - A `Ramps({ match })` component beside the pickup pads draws each entry of `match.layout.ramps` as a wedge sloped at both ends, 2*halfX wide, 2*halfZ long and 0.7 m high in the middle, rotated to its heading. All ramps share one geometry and one material with a yellow and black chevron canvas texture. An exported `rampPose(ramp)` gives the position and y rotation drawn, and the component uses it.
+       - An exported `jumpLift(airborne: number): { lift: number; pitch: number }` gives the car's height and nose pitch from its airtime: lift `4 * 1.4 * t * (1 - t)` with `t = 1 - airborne / RAMP_AIR_TICKS` (0 on the ground), pitch from -0.12 (nose up) at take-off to +0.12 at landing. Fighter uses it in place of the flat 0.9 m lift. The arc is the car's real state, so it also shows when the player asked for less motion.
+    5. README.md line 5 names "jump ramps" among what a city match has.
+    6. tests/unit/city-ramps.test.tsx, with these exact titles (the acceptance proofs name them):
+       - "WRECK-T62: city ramps lie along long real streets clear of spawns and pads": on the pinned Midtown city (public/maps/midtown/city.json via parseCity), cityRamps returns CITY_RAMPS ramps; each centre is on the road, inside the bounds, at least RAMP_CLEAR_M from every spawn and pad, and its heading matches its edge's direction (either way). Two calls return equal lists. A hand-built city whose streets are all under 50 m gets none.
+       - "WRECK-T62: a car driven up a city ramp at speed leaves the ground and lands further down the street": on a hand-built straight street (as `street()` in tests/unit/car-bumps.test.tsx) with a ramp ahead of the player, full throttle gives one `launch` event for the player, `airborne` above 0 for RAMP_AIR_TICKS ticks, then 0 with the car further along the street than where it took off.
+       - "WRECK-T62: a slow car or a car crossing a ramp side-on stays on the ground": below RAMP_MIN_SPEED, and at full speed across the ramp at 90 degrees, no `launch` event comes and `airborne` stays 0.
+       - "WRECK-T62: every level match has ramps and Training and World Drive have none": createCityMatch on Midtown has CITY_RAMPS ramps for easy, normal and hard, and none with `training: true` or with `freeDrive`.
+       - "WRECK-T62: the scene draws each ramp along its street and a launched car rises and falls in an arc": rampPose of a ramp gives its x, z and heading; jumpLift(0) is lift 0, jumpLift(RAMP_AIR_TICKS / 2) is the peak 1.4, and lift is lower at a quarter and three quarters of the airtime, with the nose up early and down late.
+       - "WRECK-T62: Training and World Drive replay exactly as before": with the trace captured from main before this change, a Training match and a World Drive encounter (seed 26) give the same snapshot and events.
+    7. tests/unit/world-drive.test.tsx: re-pin the level-match trace hashes in "WRECK-T26: a match without free drive replays exactly as before", with a comment that WRECK-T62's ramps changed the level matches on purpose. Training's trace is checked unchanged by the new test above.
+  acceptance:
+    - claim: "invariant:arena-ramps — the original arena still has its two axis-aligned ramps and its layout"
+      kind: guard
+      proof: "unit test: WRECK-T10: a match starts with the player and four armed bots in the arena"
+    - claim: "invariant:airborne-over-mines — an armed mine still goes off under a car on the ground and not under a car in the air"
+      kind: guard
+      proof: "unit test: WRECK-T40: a car that drives over an armed mine takes the blast and is slowed"
+    - claim: "invariant:flat-training-and-drive — Training and World Drive still have no ramps and replay exactly as before"
+      kind: guard
+      proof: "unit test: WRECK-T62: Training and World Drive replay exactly as before"
+    - claim: "invariant:bots-on-streets — bots still keep to the streets at least ninety percent of the time"
+      kind: guard
+      proof: "unit test: WRECK-T13: bots keep to the streets at least ninety percent of the time"
+    - claim: "invariant:sim-speed — a five-minute city match still simulates in under two seconds"
+      kind: guard
+      proof: "unit test: WRECK-T13: a five-minute city match simulates in under two seconds"
+    - claim: "invariant:city-rules — a city match still starts on road spawns and keeps the combat rules"
+      kind: guard
+      proof: "unit test: WRECK-T12: a city match starts on road spawns and keeps the combat rules"
+    - claim: "City ramps lie along long real streets of the play square, clear of spawns, pads and each other"
+      proof: "unit test: WRECK-T62: city ramps lie along long real streets clear of spawns and pads"
+    - claim: "A car driven up a city ramp at speed leaves the ground and lands further down the street"
+      proof: "unit test: WRECK-T62: a car driven up a city ramp at speed leaves the ground and lands further down the street"
+    - claim: "A slow car or a car crossing a ramp side-on does not launch"
+      proof: "unit test: WRECK-T62: a slow car or a car crossing a ramp side-on stays on the ground"
+    - claim: "Every Easy, Normal and Hard city match has ramps"
+      proof: "unit test: WRECK-T62: every level match has ramps and Training and World Drive have none"
+    - claim: "The scene draws each ramp along its street and a launched car rises and falls in an arc"
+      proof: "unit test: WRECK-T62: the scene draws each ramp along its street and a launched car rises and falls in an arc"
+    - claim: "The city match places its ramps with cityRamps (the runtime call site)"
+      proof: "grep: cityRamps( in src/sim/combat.ts"
+    - claim: "The city scene draws the match's ramps (the runtime call site)"
+      proof: "grep: rampPose( in src/game/CityScene.tsx"
+    - claim: "The README names the jump ramps of a city match"
+      proof: "grep: jump ramps in README.md"
+  falsifier: |
+    Each of these should fail a test:
+    - Leave cityPlace's ramps empty: the level-match test finds none.
+    - Give Training or World Drive ramps: the level-match test and the Training and World Drive replay guard fail.
+    - Test the ramp box axis-aligned and ignore its heading: the launch test or the side-on test fails on a street that is not on an axis.
+    - Drop the speed or the side-on check: the stays-on-the-ground test sees a launch.
+    - Place a ramp on a spawn or pad, or with a random draw: the placement test fails, and two calls may differ.
+    - Keep the flat 0.9 m lift: the arc test finds no peak at mid-air.
+    - Let a mine go off under a flying car: the WRECK-T40 guard fails.
+  note: |
+    Filed by the architect (PLAN expand) for roadmap Decided goal 2, feel-checklist line 2, the earliest decided goal with a line no match meets. It changes Easy, Normal and Hard city matches on purpose and re-pins their trace hashes. Training and World Drive stay flat. Left out on purpose: ramps in World Drive squares, a ramp mark on the radar (src/game/Hud.tsx is in open PR #211), and a landing thud. Any of these can be a later task if a play report asks for it. Physical-device receipts stay with WRECK-T6.
