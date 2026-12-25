@@ -1,0 +1,82 @@
+- id: WRECK-T67
+  title: When a bot hits the player's car, show for two seconds which car did it, with what and for how much ("Rivet's missile −24"), so a player knows who hit them while the fight is still on and not only after a wreck
+  repo: wreckterra
+  depends_on: []
+  priority: 1
+  type: implement
+  verify: auto
+  principles:
+    tdd: strict
+  budget_usd: 14
+  risk: high
+  band_meaning: span
+  origin: architect
+  files:
+    - src/game/fight.ts
+    - src/game/Hud.tsx
+    - src/styles.css
+    - tests/unit/hit-by.test.tsx
+  status: queued
+  attempts: 0
+  rationale: |
+    Research: the roadmap (https://github.com/craigoley/wreckterra/blob/HEAD/plan/roadmap.md) lists Decided goal 7, "Every hit tells you something": "A player always knows who hit them, from where, and what they just did, and a wreck feels bigger than a scratch. Players who asked for less motion or no sound still get all of it." This task is for Decided goal 7, the "who hit them" part while the player is still alive.
+    What the player notices: today, when a bot hits the player's car, the HUD shows only a red wedge on the ring that points at the attacker and a lower health number. Nothing names the car or the weapon until the player is wrecked (WRECK-T59), and nothing says how much the hit took. In a fight with a gunner, the Rammer and the Minelayer at once, a player cannot tell which car is hurting them most, so they do not know which one to turn on. A player who asked for less motion gets no camera shake on a hit (CombatEffects.tsx skips event shake when prefers-reduced-motion is set), and a player with sound off hears no hit cue, so for them a gun hit is only a number going down. After this task a short line under the car panel says, for about two seconds after each hit by another car, who did it, with what and the damage of that burst: "Rivet's guns −18", "The Rammer rammed you −22", "The Minelayer's mine −30", "Voltage's missile −24". Hits from the same car within those two seconds add up on the same line; a hit from another car replaces it. It works in city matches, Training and World Drive alike, and it is plain text with no animation, so a player with less motion or no sound gets all of it.
+    Settled by lookup: is this already filed or decided? -> no. No shard in plan/tasks.d names the car that hit the player during play (grep of plan/tasks.d for "hit by", "hit you" and "who hit"). WRECK-T59 names the car only after a wreck. WRECK-T61 names a bot that holds a lock, before it fires. WRECK-T65 names the player's own target and the damage the player dealt. The roadmap's "marks that point to an attacker" (the ring wedges) stay as they are; this task adds the name and damage beside them and does not redo them.
+    Settled by lookup: does the HUD name the attacker today? -> no. src/game/Hud.tsx (HEAD) renders the hurt ring as aria-hidden wedges with no text; the only names shown during a match are the lock warning, the Target panel (the player's target) and wreck or medal callouts.
+    Settled by lookup: does the game already know the attacker, weapon and damage? -> yes, without a sim change. The `hit` SimEvent carries playerId (source), targetId, weapon, damage and tick (src/sim/contracts.ts). src/game/fight.ts followFight already has the branch `event.kind === "hit" && event.targetId === playerId && event.playerId !== playerId` that records `hurts` and `lastHurtBy`, and `carName(` names the Rammer and the Minelayer by role (WRECK-T66). Hud and DriveHud already receive `fight` and `snapshot`.
+    Settled by lookup: which goal comes first? -> goal 7. Goal 1 is reached (WRECK-T26, T28 to T37 merged). Goal 2: every plan/feel-checklist.md line has its merged work (T44 bumps, T62 to T64 ramps, T57 and T61 locks), and no play report names a missed line. Goals 3, 5, 6, 8 and 9 are reached (T5, T20, T22, T38, T39, T43, T51, T55, T56, T58, T60 merged). Goal 7 has T57, T59, T61, T65 and T66 merged; who hit the player while alive is what is left. Goal 4 comes last, and the roadmap has no Proposed goal.
+    Settled by lookup: does it change rules, replays or saved data? -> no. It only reads events and the snapshot and draws text. src/sim and src/progress are untouched, so seeded replays and trace hashes do not move.
+    Settled by lookup: does it clash with open work? -> no. craigoley/wreckterra has no open pull request (github.com/craigoley/wreckterra/pulls, 2026-12-25).
+    Sizing (Rule 19): risk high, band_meaning span. The rule that remembers the last hit on the player (fight.ts) and the line that shows it (Hud.tsx, with its style) must land together, or the rule has no caller and the HUD has nothing to show.
+  design: |
+    INVARIANT hurt-marks: the ring still points at whoever hit the car and follows them until the mark fades.
+    INVARIANT wreck-line: the wreck line still names the car, the weapon and the health that car had left (WRECK-T59).
+    INVARIANT target-panel: the match HUD and World Drive still show the player's target with its name, health bar and last damage (WRECK-T65).
+    INVARIANT lock-warning: the match HUD still names a bot locked onto the player, rings it on the radar and clears when the lock is gone (WRECK-T61).
+    INVARIANT drive-hud: World Drive still shows health and missiles but no match clock (WRECK-T36).
+    1. src/game/fight.ts:
+       - FightLog gains an optional `hitBy?: { fromId: string; weapon: WeaponKind; damage: number; tick: number }`. In the existing branch for a `hit` on the player by another car, followFight sets it to that source, weapon, damage and tick; when the current hitBy has the same fromId and `event.tick - hitBy.tick < FIGHT.hitByTicks`, the damage adds onto it and the weapon and tick become the new hit's. A hit from another car replaces it. A self hit (the player's own mine) and every hit the player deals leave it alone. A `spawned` event for the player starts a fresh log, as today, which clears it. `hurts`, `lastHurtBy`, `wreckedBy` and every other field are updated exactly as today.
+       - New `FIGHT.hitByTicks` (about 2 s of ticks).
+       - New exported `hitByLine(log: FightLog, snapshot: CombatSnapshot, playerId: string): string | null`. It returns null with no hitBy, once `snapshot.tick - hitBy.tick >= FIGHT.hitByTicks`, or when the player's car is missing or wrecked (the wreck line takes over). It names the car with `carName(` from the snapshot (a car no longer in it gives null) and the rounded damage: gun "<Name>'s guns −<n>", missile "<Name>'s missile −<n>", special "<Name>'s shockwave −<n>", mine "<Name>'s mine −<n>", ram "<Name> rammed you −<n>". It reads only.
+    2. src/game/Hud.tsx: Hud and DriveHud both call `hitByLine(fight, snapshot, PLAYER_ID)` and, when it is not null, render `<p className="hud-hit-by" aria-label="Hit by">` with the line, directly under the car panel. No aria-live (a stream of gun hits must not flood a screen reader; the health meter already reports health). No animation or transition. Nothing else in the HUD moves or changes.
+    3. src/styles.css: a `.hud-hit-by` rule in the HUD's existing red, small and readable on a phone held sideways, with no transition or animation.
+    4. README.md: no change. It does not describe HUD panels line by line.
+    5. tests/unit/hit-by.test.tsx, with these exact titles (the acceptance proofs name them):
+       - "WRECK-T67: the fight log keeps the last car that hit the player, adding up its hits for two seconds": followFight over hand-built events gives hitBy for bot-1's gun hit of 6; a second bot-1 gun hit of 6 a few ticks later gives damage 12; a bot-2 missile hit then replaces it with bot-2, "missile" and its damage; a bot-1 hit after FIGHT.hitByTicks starts a new total; a hit by the player on a bot and a hit by the player's own mine on the player leave hitBy unchanged; a `spawned` for the player clears it.
+       - "WRECK-T67: the hit-by line names the attacking car with its weapon plus damage then clears after two seconds": hitByLine gives "Rivet's guns −12" for a rivet gunner, "The Rammer rammed you −22" for the Rammer's ram, "The Minelayer's mine −30" for a rivet-bodied Minelayer's mine, null FIGHT.hitByTicks later, null when the player is wrecked and null with no hit.
+       - "WRECK-T67: the match HUD and World Drive say who just hit the player": a Hud fed a fight log with a fresh bot hit shows the "Hit by" line with the name and damage; DriveHud does the same; with no fresh hit neither shows it.
+  acceptance:
+    - claim: "invariant:hurt-marks — the ring still points at whoever hit the car and follows them until the mark fades"
+      kind: guard
+      proof: "unit test: points at whoever hit the car, and follows them until the mark fades"
+    - claim: "invariant:wreck-line — the wreck line still names the car, the weapon and the health that car had left"
+      kind: guard
+      proof: "unit test: WRECK-T59: the wreck line names the car, the weapon and the health that car had left"
+    - claim: "invariant:target-panel — the match HUD and World Drive still show the player's target with its name, health bar and last damage"
+      kind: guard
+      proof: "unit test: WRECK-T65: the match HUD and World Drive show the target's name, health bar and last damage"
+    - claim: "invariant:lock-warning — the match HUD still names a bot locked onto the player, rings it on the radar and clears when the lock is gone"
+      kind: guard
+      proof: "unit test: WRECK-T61: the match HUD names the bot locked onto the player, rings it on the radar and clears when the lock is gone"
+    - claim: "invariant:drive-hud — World Drive still shows health and missiles but no match clock"
+      kind: guard
+      proof: "unit test: WRECK-T36: World Drive shows health and missiles but no match clock"
+    - claim: "The fight log keeps the last car that hit the player and adds up its hits for two seconds"
+      proof: "unit test: WRECK-T67: the fight log keeps the last car that hit the player, adding up its hits for two seconds"
+    - claim: "The hit-by line names the attacking car with its weapon plus damage then clears after two seconds or on a wreck"
+      proof: "unit test: WRECK-T67: the hit-by line names the attacking car with its weapon plus damage then clears after two seconds"
+    - claim: "The match HUD and World Drive say who just hit the player"
+      proof: "unit test: WRECK-T67: the match HUD and World Drive say who just hit the player"
+    - claim: "The HUD reads the hit-by line (the runtime call site)"
+      proof: "grep: hitByLine( in src/game/Hud.tsx"
+  falsifier: |
+    Each of these should fail a test:
+    - Keep the first attacker instead of the latest: the bot-2 replaces bot-1 check fails.
+    - Never add up a burst, or never restart it after two seconds: the 12-damage or the new-total check fails.
+    - Record the player's own mine or the player's hits on bots: the leave-unchanged checks fail.
+    - Name cars by kind and not by carName(: the Rammer and Minelayer words fail.
+    - Keep the line after a wreck or forever: the null-after-two-seconds or null-when-wrecked check fails.
+    - Render the line only in Hud and not DriveHud: the World Drive half of the HUD test fails.
+    - Never call hitByLine( from the HUD: the grep proof fails.
+  note: |
+    Filed by the architect (PLAN expand) for roadmap Decided goal 7, "who hit them", during play. It reads events and the snapshot and does not touch src/sim, so no trace hash moves. Left out on purpose: telling apart two gunners that drew the same body (same name and paint, WRECK-T66 note). This line uses the same names, so if a play report shows that mix-up, a later look-and-name task fixes it here too with no change to this line.
