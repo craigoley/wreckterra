@@ -77,6 +77,16 @@ it("a new branch is compared with the merge on main that it started from", () =>
   expect(skips("", "preview")).toBe(false);
 });
 
+it("a new branch that starts with an edit on GitHub's site is compared with the merge before it", () => {
+  commit("plan/a.yaml", "text", "edited on the web", "noreply@github.com");
+  expect(skips("", "preview")).toBe(true);
+});
+
+it("a branch restarted from main builds, because its preview may still show the dropped work", () => {
+  commit("plan/a.yaml", "text");
+  expect(skips("0123456789012345678901234567890123456789", "preview")).toBe(false);
+});
+
 it("a new branch builds when no merge on main is found", () => {
   rmSync(join(repo, ".git"), { recursive: true });
   git(["init", "-q"]);
