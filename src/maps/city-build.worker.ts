@@ -27,10 +27,16 @@ export async function handleCityBuild(
 }
 
 if (typeof window === "undefined" && typeof self !== "undefined" && typeof self.postMessage === "function") {
-  const ahead = new Map<number, () => void>();
-  self.addEventListener("message", ({ data }: MessageEvent<CityBuildMessage | CityHurryMessage>) => {
-    if ("hurry" in data) { ahead.get(data.id)?.(); return; }
-    const waiting = data.ahead ? new Promise<void>((resolve) => { ahead.set(data.id, resolve); }) : undefined;
+  const ahead = new Map<number, AbortController>();
+  self.addEventListener("message", ({ data, origin }: MessageEvent<CityBuildMessage | CityHurryMessage>) => {
+    // Only the page that made this worker can write to it, and its messages carry no origin.
+    if (origin !== "" && origin !== self.location.origin) return;
+    if ("hurry" in data) { ahead.get(data.id)?.abort(); return; }
+    let waiting: Promise<void> | undefined;
+    if (data.ahead) {
+      const { signal } = ahead.set(data.id, new AbortController()).get(data.id)!;
+      waiting = new Promise((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
+    }
     void handleCityBuild(data, (reply) => self.postMessage(reply), undefined, waiting).then(() => ahead.delete(data.id));
   });
 }
