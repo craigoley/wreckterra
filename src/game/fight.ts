@@ -29,6 +29,8 @@ export const FIGHT = {
   /** How long the car the driver last hit stays the target once nothing is locked, and how long its last damage shows. */
   targetTicks: 3 * TICK_RATE,
   damageTicks: TICK_RATE,
+  /** How long the screen names the car that just hit the player; hits by the same car inside it add up. */
+  hitByTicks: 2 * TICK_RATE,
 } as const;
 
 /** A hit on the player's car. The mark follows the attacker while it shows. */
@@ -51,6 +53,8 @@ export interface FightLog {
   wreckedBy: { id: string; weapon: WeaponKind } | null;
   /** The car the player hit last, when, and for how much: the target when nothing is locked. */
   lastTarget?: { id: string; tick: number; damage: number };
+  /** The last car that hit the player, with its weapon and the damage of its burst: hits by the same car within FIGHT.hitByTicks add up. */
+  hitBy?: { fromId: string; weapon: WeaponKind; damage: number; tick: number };
 }
 
 export const NO_FIGHT: FightLog = { shots: 0, shotsHit: 0, damage: 0, wrecks: 0, medals: [], hurts: [], callout: null, lastHit: {}, wreckTicks: [], lastHurtBy: {}, wreckedBy: null };
@@ -84,7 +88,10 @@ export function followFight(previous: FightLog, events: readonly SimEvent[], sna
     else if (event.kind === "shot" && event.playerId === playerId) log = { ...log, shots: log.shots + 1 };
     else if (event.kind === "hit" && event.targetId === playerId && event.playerId !== playerId) {
       const others = log.hurts.filter((hurt) => hurt.fromId !== event.playerId && event.tick - hurt.tick < FIGHT.hurtTicks);
-      log = { ...log, hurts: [...others, { fromId: event.playerId, tick: event.tick }] };
+      const before = log.hitBy;
+      const burst = before && before.fromId === event.playerId && event.tick - before.tick >= 0 && event.tick - before.tick < FIGHT.hitByTicks;
+      const hitBy = { fromId: event.playerId, weapon: event.weapon, damage: (burst ? before.damage : 0) + event.damage, tick: event.tick };
+      log = { ...log, hurts: [...others, { fromId: event.playerId, tick: event.tick }], hitBy };
     } else if (event.kind === "hit" && event.playerId === playerId && event.targetId !== playerId) {
       const metres = Math.hypot(event.x - player.x, event.z - player.z);
       log = {
@@ -131,6 +138,31 @@ export function wreckLine(log: FightLog, snapshot: CombatSnapshot, playerId: str
   };
   const left = car?.alive && car.maxHealth > 0 ? ` ${name} had ${Math.round((100 * car.health) / car.maxHealth)}% left.` : "";
   return `${what[by.weapon]}${left}`;
+}
+
+/**
+ * Who hit the player's car last, with what and for how much ("Rivet's guns −12"), for FIGHT.hitByTicks after the hit.
+ * Null with no hit, once it is old (or from an earlier match), when the car it names is gone, and with no player car or a wrecked one.
+ */
+export function hitByLine(log: FightLog, snapshot: CombatSnapshot, playerId: string): string | null {
+  const by = log.hitBy;
+  if (!by) return null;
+  const me = snapshot.vehicles.find((car) => car.playerId === playerId);
+  if (!me?.alive) return null;
+  const age = snapshot.tick - by.tick;
+  if (age < 0 || age >= FIGHT.hitByTicks) return null;
+  const car = snapshot.vehicles.find((other) => other.playerId === by.fromId);
+  if (!car) return null;
+  const name = carName(car);
+  const damage = Math.round(by.damage);
+  const what: Record<WeaponKind, string> = {
+    gun: `${name}'s guns`,
+    missile: `${name}'s missile`,
+    special: `${name}'s shockwave`,
+    mine: `${name}'s mine`,
+    ram: `${name} rammed you`,
+  };
+  return `${what[by.weapon]} −${damage}`;
 }
 
 /**

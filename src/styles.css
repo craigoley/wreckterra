@@ -147,7 +147,9 @@ main:has(.drive) { height: 100vh; height: 100dvh; padding-block: 0; overflow: hi
 
 .hud { position: absolute; inset: 0; z-index: 4; display: grid; grid-template: "car match actions" auto "car training scan" auto / minmax(0, 1fr) auto minmax(0, 1fr); align-content: start; align-items: start; gap: .4rem .75rem; padding: var(--edge-top) var(--edge-right) 0 var(--edge-left); pointer-events: none; text-shadow: 0 1px 3px rgba(0, 0, 0, .85); }
 .hud button, .world-drive-actions button { pointer-events: auto; }
-.hud-car { grid-area: car; width: min(17rem, 100%); }
+.hud-car { grid-area: car; position: relative; width: min(17rem, 100%); }
+/* Out of flow, so it hangs under the car panel without growing the grid rows and nudging the radar. */
+.hud-hit-by { position: absolute; top: 100%; left: 0; right: 0; box-sizing: border-box; margin: .35rem 0 0; padding: .25rem .6rem; background: rgba(12, 18, 15, .66); border-left: 4px solid #ff5a45; font-size: .9rem; font-weight: 700; color: #ff8d7d; transition: none; animation: none; }
 .hud-match { grid-area: match; text-align: center; }
 .hud-actions { grid-area: actions; justify-self: end; display: flex; gap: .4rem; }
 .hud-scan { grid-area: scan; justify-self: end; text-align: center; }
