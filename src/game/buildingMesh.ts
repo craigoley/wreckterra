@@ -120,6 +120,29 @@ const PARAPET_M = 0.8;
 /** Walls shorter than this are corners and piers: they get wall, not a squeezed window. */
 const NARROW_M = 1.5;
 
+/** Two walls that meet at less than this angle (its cosine) are one curved front, and windows run on around it. */
+const CURVE_COS = 0.85;
+
+/** Where each wall starts and ends along its front, in whole window bays per front; an equal start and end is bare wall. */
+function windowBays(ring: readonly Vec2[], narrowest: number): (readonly [number, number])[] {
+  const n = ring.length;
+  const walls = ring.map((a, i) => { const b = ring[(i + 1) % n]!; const dx = b[0] - a[0], dz = b[1] - a[1]; return { dx, dz, len: Math.hypot(dx, dz) }; });
+  const corner = (i: number): boolean => { const p = walls[(i + n - 1) % n]!, q = walls[i]!; return p.dx * q.dx + p.dz * q.dz < CURVE_COS * p.len * q.len; };
+  const first = Math.max(0, walls.findIndex((_, i) => corner(i)));
+  const bays: (readonly [number, number])[] = Array.from({ length: n }, () => [0, 0]);
+  for (let from = 0; from < n;) {
+    let to = from + 1;
+    while (to < n && !corner((first + to) % n)) to += 1;
+    const front = Array.from({ length: to - from }, (_, k) => (first + from + k) % n);
+    const total = front.reduce((sum, i) => sum + walls[i]!.len, 0);
+    const count = total < narrowest ? 0 : Math.max(1, Math.round(total / BAY_WIDTH_M));
+    let along = 0;
+    for (const i of front) { const start = along; along += walls[i]!.len; bays[i] = [(start / total) * count, (along / total) * count]; }
+    from = to;
+  }
+  return bays;
+}
+
 interface Body { ring: readonly Vec2[]; from: number; to: number; skin: Skin; id: number }
 
 function addBody({ ring, from, to, skin, id }: Body, style: BuildingStyle, out: BuildingBuilders): void {
@@ -146,7 +169,8 @@ function addBody({ ring, from, to, skin, id }: Body, style: BuildingStyle, out: 
   // Tall windows take two floors each, so those walls have an even number of them.
   const step = style.walls === "arched" ? 2 : 1;
   const floors = step * Math.max(1, Math.round((eave - base) / (FLOOR_HEIGHT_M * step)));
-  const wide = 4 * BAY_WIDTH_M;
+  // Whole bays and whole floors per front, so no window is cut by a corner or a cornice.
+  const bays = windowBays(ring, style.walls === "arched" ? BAY_WIDTH_M * 0.8 : NARROW_M);
 
   ring.forEach((a, i) => {
     const c = ring[(i + 1) % ring.length]!;
@@ -154,17 +178,15 @@ function addBody({ ring, from, to, skin, id }: Body, style: BuildingStyle, out: 
     const len = Math.hypot(dx, dz);
     if (len < 1e-6) return;
     const normal: V3 = [dz / len, 0, -dx / len];
-    // Whole bays and whole floors, so no window is cut by a corner or a cornice. Where the bays start differs per wall.
-    const bays = len < (style.walls === "arched" ? BAY_WIDTH_M * 0.8 : NARROW_M) ? 0 : Math.max(1, Math.round(len / BAY_WIDTH_M));
-    const u0 = (i % 4) / 4;
-    const u1 = u0 + (bays * BAY_WIDTH_M) / wide;
+    const [b0, b1] = bays[i]!;
+    // The picture is four bays wide; starting it elsewhere per building keeps neighbours from lighting the same windows.
+    const [u0, u1] = [((id % 4) + b0) / 4, ((id % 4) + b1) / 4];
     const wall = (builder: MeshBuilder, low: number, high: number, v0: number, v1: number): void => {
       if (high - low > 0.05) builder.quad([[a[0], low, a[1]], [c[0], low, c[1]], [c[0], high, c[1]], [a[0], high, a[1]]], [[u0, v0], [u1, v0], [u1, v1], [u0, v1]], normal);
     };
     if (atStreet && band === GROUND_FLOOR_M) {
-      // Four different shops share a picture eight bays wide; which one a wall starts with differs.
-      const s0 = ((i + id) % 4) / 4;
-      const s1 = s0 + bays / 8;
+      // Four different shops share a picture eight bays wide; which one a building starts with differs.
+      const [s0, s1] = [(id % 4) / 4 + b0 / 8, (id % 4) / 4 + b1 / 8];
       street.quad([[a[0], from, a[1]], [c[0], from, c[1]], [c[0], base, c[1]], [a[0], base, a[1]]], [[s0, 0], [s1, 0], [s1, 1], [s0, 1]], normal);
     } else if (atStreet) wall(street, from, base, 0, (base - from) / band);
     if (style.walls !== "plain") wall(walls, base, eave, 0, floors / 4);
@@ -181,7 +203,7 @@ function addBody({ ring, from, to, skin, id }: Body, style: BuildingStyle, out: 
         if (Math.max(hp, hq) - eave < 0.05) continue;
         walls.face([[p[0], eave, p[1]], [q[0], eave, q[1]], [q[0], hq, q[1]], [p[0], hp, p[1]]], normal, [PLAIN, PLAIN, PLAIN, PLAIN]);
       }
-    } else if (shape === "flat" && eave - from > 7 && len >= NARROW_M) {
+    } else if (shape === "flat" && eave - from > 7) {
       roof.paint(style.wall);
       roof.face([[a[0], eave, a[1]], [c[0], eave, c[1]], [c[0], eave + PARAPET_M, c[1]], [a[0], eave + PARAPET_M, a[1]]], normal);
     }

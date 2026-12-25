@@ -197,6 +197,18 @@ describe("roofs and pieces", () => {
     expect(Math.max(...heights(-8))).toBeCloseTo(12);
   });
 
+  it("runs windows around a curved front and never squeezes one into a corner pier", () => {
+    const round: Vec2[] = Array.from({ length: 40 }, (_, i) => [8 * Math.cos((i / 40) * 2 * Math.PI), 8 * Math.sin((i / 40) * 2 * Math.PI)]);
+    const across = (ring: Vec2[]): number => {
+      const city = { ...compileCity(snapshot([])), buildings: [{ id: 4, footprint: ring, height: 40, heightSource: "height" as const, look: { use: "apartments" as const, shape: "flat" as const } }] };
+      const uv = buildCityGeometry(city).upper[0]!.getAttribute("uv");
+      return Math.max(...Array.from({ length: uv.count }, (_, i) => uv.getX(i)));
+    };
+    // 50 m around at 3.2 m a window is 16 windows, four to a picture, though each wall is only 1.25 m long.
+    expect(across(round)).toBeCloseTo(4);
+    expect(across(box(0, 0, 1.2, 1.2))).toBe(0);
+  });
+
   it("draws all four built-in cities in at most eight building meshes with every face outward", () => {
     for (const { id } of PINNED_CITIES) {
       const city = parseCity(JSON.parse(readFileSync(resolve(__dirname, "../../public/maps", id, "city.json"), "utf8")));
