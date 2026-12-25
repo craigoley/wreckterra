@@ -67,10 +67,14 @@ it("WRECK-T26: a match without free drive replays exactly as before", () => {
   // WRECK-T51 re-pinned this on purpose: the Minelayer joined the level matches and changed their part of
   // the trace; training has no Minelayer, so training's part is unchanged.
   // All of them, Easy below too, were pinned again on purpose when a wall behind a rival stopped blocking the missile lock.
-  expect(traceHash(baseline.slice(1))).toBe("d9d7995b905e68dca59a170adebe886399e0d83ec1c20da2f31c37327d1c54f0");
+  // WRECK-T62 re-pinned it on purpose too: see the Easy pin below.
+  expect(traceHash(baseline.slice(1))).toBe("22ebccb2a56fe42be4b4975e08873fb05b1e70838c7daaab110ba5fb5aebdf0c");
   // Easy: pinned again on purpose when its bots began to take turns to shoot.
   // WRECK-T51 re-pinned this on purpose too: the Minelayer joined the Easy level match.
-  expect(traceHash(baseline.slice(0, 1))).toBe("824bb0e0e108a2d29cc1ce7b91e1126a18d7e12eeb59a945c5ec5181c6e01824");
+  // WRECK-T62 re-pinned this on purpose: level matches now have three jump ramps and cars launch from them.
+  // Training has no ramps, so its part is unchanged (tests/unit/city-ramps.test.tsx pins its trace and World
+  // Drive's from before ramps).
+  expect(traceHash(baseline.slice(0, 1))).toBe("5dceb14f17b847058e6f57393f02d1a8c6d00a8e7e922ab87b75aebc3eb27953");
 }, 30_000);
 
 function cell(lattice: ReturnType<typeof createCellLattice>, i: number, j: number) {

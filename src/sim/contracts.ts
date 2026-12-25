@@ -84,6 +84,12 @@ export interface Ramp {
   z: number;
   halfX: number;
   halfZ: number;
+  /**
+   * The direction along the ramp, in the sim's convention (x grows with sin, z with cos). With a heading, `halfX` is
+   * the half width across the ramp and `halfZ` the half length along it, in the ramp's own frame. Without one the
+   * ramp is axis-aligned, as the arena's are.
+   */
+  heading?: number;
 }
 
 export interface PickupPad {

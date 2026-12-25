@@ -27,6 +27,7 @@ import {
 import { CITY_ACCEL_SCALE, CITY_SPEED_SCALE, CAR_HIT_RADIUS, createIndexedGeometry, hitCircles, type IndexedGeometry } from "../maps/midtown";
 import type { Bounds, CityData } from "../maps/city-compiler";
 import { createRng, resolveBox } from "./world";
+import { cityRamps } from "./city-ramps";
 
 export const MATCH_SECONDS = 300;
 export const MATCH_TICKS = MATCH_SECONDS * TICK_RATE;
@@ -76,7 +77,7 @@ const BRAKE_DECELERATION = 26;
 const WALL_SPEED_KEPT = 0.35;
 const IMPACT_MIN_SPEED = 3;
 const RAMP_MIN_SPEED = 6;
-const RAMP_AIR_TICKS = 40;
+export const RAMP_AIR_TICKS = 40;
 const BOOST_TICKS = 90;
 const SHOCKWAVE_RADIUS = 10;
 const SHOCKWAVE_DAMAGE = 22;
@@ -153,6 +154,9 @@ const CITY_DRAG = 0.35;
 const CITY_OFFROAD_DRAG = 1.6;
 const CITY_OFFROAD_SPEED_KEPT = 0.6;
 const CITY_BRAKE_DECELERATION = 38;
+/** A car in the air keeps this share of its steering; a ramp launches only a car heading this nearly along it (the cosine). */
+const AIR_STEER_KEPT = 0.25;
+const RAMP_ALIGNED = 0.5;
 const GRIP_RATE = 7;
 const DRIFT_GRIP_RATE = 1.4;
 const HIT_OFFSET = 1.15;
@@ -236,7 +240,7 @@ function cityPads(city: CityData): PickupPad[] {
   });
 }
 
-function cityPlace(city: CityData, freeDrive: CombatOptions["freeDrive"], encounterBots: number, followers: number): Place {
+function cityPlace(city: CityData, freeDrive: CombatOptions["freeDrive"], encounterBots: number, followers: number, training: boolean): Place {
   const geometry = createIndexedGeometry(city);
   const { bounds } = city;
   const layout: CombatArenaLayout = {
@@ -250,6 +254,8 @@ function cityPlace(city: CityData, freeDrive: CombatOptions["freeDrive"], encoun
     ramps: [],
     pads: freeDrive ? [] : cityPads(city),
   };
+  // Jump ramps are a rule of the level matches. Training and World Drive stay flat, so their replays do not move.
+  if (!freeDrive && !training) layout.ramps = cityRamps(city, layout.pads, geometry);
   const margin = HIT_OFFSET + CAR_HIT_RADIUS;
   const inside = (x: number, z: number): boolean => x > bounds.minX && x < bounds.maxX && z > bounds.minZ && z < bounds.maxZ;
   const nav = !freeDrive || encounterBots > 0 || followers > 0 ? createStreetNav(city, geometry) : undefined;
@@ -350,7 +356,7 @@ export function createCityMatch(city: CityData, options: CombatOptions): CityMat
   const followers = (options.training ? [] : freeDrive?.followers ?? [])
     .filter((f) => f.x > bounds.minX && f.x < bounds.maxX && f.z > bounds.minZ && f.z < bounds.maxZ)
     .slice(0, room);
-  return createMatch(cityPlace(city, freeDrive, encounterBots, followers.length), options, freeDrive, encounterBots, followers);
+  return createMatch(cityPlace(city, freeDrive, encounterBots, followers.length, options.training === true), options, freeDrive, encounterBots, followers);
 }
 
 function createMatch(place: Place, options: CombatOptions, freeDrive: CombatOptions["freeDrive"], encounterBots = 0, followers: Follower[] = []): CityMatchAuthority {
@@ -536,9 +542,12 @@ function createMatch(place: Place, options: CombatOptions, freeDrive: CombatOpti
       const slowed = CITY_BRAKE_DECELERATION * dt;
       forward = Math.abs(forward) <= slowed ? 0 : forward - Math.sign(forward) * slowed;
     }
-    forward -= forward * (CITY_DRAG + (car.offRoad ? CITY_OFFROAD_DRAG : 0)) * dt;
-    forward = Math.max(-maxSpeed * 0.4, Math.min(maxSpeed * (car.offRoad ? CITY_OFFROAD_SPEED_KEPT : 1), forward));
-    const authority = Math.max(-1, Math.min(1, forward / (maxSpeed * 0.25)));
+    // A car in the air has no road under it: no off-road drag, and it barely steers.
+    const grounded = car.airborne === 0;
+    const scrub = grounded && car.offRoad;
+    forward -= forward * (CITY_DRAG + (scrub ? CITY_OFFROAD_DRAG : 0)) * dt;
+    forward = Math.max(-maxSpeed * 0.4, Math.min(maxSpeed * (scrub ? CITY_OFFROAD_SPEED_KEPT : 1), forward));
+    const authority = Math.max(-1, Math.min(1, forward / (maxSpeed * 0.25))) * (grounded ? 1 : AIR_STEER_KEPT);
     car.heading -= command.steer * spec.turnRate * authority * dt;
     lateral *= Math.exp(-(command.brake ? DRIFT_GRIP_RATE : GRIP_RATE) * dt);
     const nfx = Math.sin(car.heading);
@@ -584,6 +593,22 @@ function createMatch(place: Place, options: CombatOptions, freeDrive: CombatOpti
     if (car.boost > 0) car.boost -= 1;
     car.speed = car.vx * Math.sin(car.heading) + car.vz * Math.cos(car.heading);
     car.offRoad = !ground.geometry.onRoad(car.x, car.z);
+    if (car.airborne > 0) car.airborne -= 1;
+    else if (car.speed >= RAMP_MIN_SPEED) {
+      // A ramp is a sloped wedge along its street: either end launches a car that drives along it.
+      for (const ramp of layout.ramps) {
+        const heading = ramp.heading ?? 0;
+        const dx = car.x - ramp.x;
+        const dz = car.z - ramp.z;
+        const along = dx * Math.sin(heading) + dz * Math.cos(heading);
+        const across = dx * Math.cos(heading) - dz * Math.sin(heading);
+        if (Math.abs(along) <= ramp.halfZ && Math.abs(across) <= ramp.halfX && Math.abs(Math.cos(car.heading - heading)) >= RAMP_ALIGNED) {
+          car.airborne = RAMP_AIR_TICKS;
+          emit({ v: CONTRACT_VERSION, tick, kind: "launch", playerId: car.playerId });
+          break;
+        }
+      }
+    }
   }
 
   function drive(car: Car, command: BotCommand): void {
