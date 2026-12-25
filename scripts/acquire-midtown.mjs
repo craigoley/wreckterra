@@ -4,6 +4,8 @@
 //   node scripts/acquire-midtown.mjs                 download from Overpass, pin it, compile city.json
 //   node scripts/acquire-midtown.mjs --compile-only  recompile city.json from the pinned source
 //   node scripts/acquire-midtown.mjs --skip-invalid  drop (and record) ways with bad geometry
+//   node scripts/acquire-midtown.mjs --from-extract <cut.json>  pin a cut made by scripts/cut-city-extract.py instead
+//   node scripts/acquire-midtown.mjs --server <url>  ask an Overpass mirror instead of the main server
 //   node scripts/acquire-midtown.mjs --stand-in      write the synthetic stand-in snapshot (offline)
 //
 // --stand-in exists for machines that cannot reach Overpass. It writes a clearly labelled synthetic
@@ -16,6 +18,7 @@ import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { askOverpass, overpassServer, readExtract, selection, tidy } from "./osm-selection.mjs";
 import { compileCity, serializeCity } from "../src/maps/city-compiler.ts";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -26,17 +29,8 @@ const cityPath = resolve(dir, "city.json");
 // Central Park South to West 56th Street, Sixth Avenue to Fifth Avenue, with the park edge.
 const BBOX = { south: 40.7605, west: -73.9795, north: 40.7672, east: -73.9722 };
 const ORIGIN = { lat: 40.76435, lon: -73.973 };
-const URL = "https://overpass-api.de/api/interpreter";
-const QUERY = `[out:json][timeout:90];
-(
-  way["building"](${BBOX.south},${BBOX.west},${BBOX.north},${BBOX.east});
-  way["highway"](${BBOX.south},${BBOX.west},${BBOX.north},${BBOX.east});
-  way["leisure"="park"](${BBOX.south},${BBOX.west},${BBOX.north},${BBOX.east});
-  node["natural"="tree"](${BBOX.south},${BBOX.west},${BBOX.north},${BBOX.east});
-);
-out body;
->;
-out skel qt;`;
+const SERVER = overpassServer(process.argv.slice(2));
+const QUERY = selection([BBOX.south, BBOX.west, BBOX.north, BBOX.east].join(","));
 
 const sha256 = (elements) => createHash("sha256").update(JSON.stringify(elements)).digest("hex");
 
@@ -46,32 +40,24 @@ function writeSource(receipt, elements) {
   writeFileSync(sourcePath, `{\n  "wreckterra": ${JSON.stringify(receipt)},\n  "elements": [\n${lines}\n  ]\n}\n`);
 }
 
-async function acquire() {
-  // Overpass refuses requests without a User-Agent (406); send a generic one that names no person.
-  const response = await fetch(URL, {
-    method: "POST",
-    headers: { "User-Agent": "wreckterra-map-acquire/1.0", Accept: "application/json" },
-    body: new URLSearchParams({ data: QUERY }),
-  });
-  if (!response.ok) throw new Error(`Overpass answered ${response.status} ${response.statusText}`);
-  const body = await response.json();
-  const elements = (body.elements ?? [])
-    .filter((e) => e.type === "node" || e.type === "way")
-    .sort((a, b) => (a.type === b.type ? a.id - b.id : a.type === "node" ? -1 : 1));
-  if (!elements.some((e) => e.type === "way")) throw new Error("Overpass returned no ways; refusing to pin an empty snapshot");
-  const receipt = {
-    kind: "openstreetmap",
-    url: URL,
-    query: QUERY,
-    retrievedAt: new Date().toISOString().slice(0, 10),
-    sha256: sha256(elements),
-    bbox: BBOX,
-    origin: ORIGIN,
-    note: `Overpass osm3s timestamp: ${body.osm3s?.timestamp_osm_base ?? "unknown"}`,
-  };
+/** Pin elements with the receipt that says where they came from. */
+function pin(found, from) {
+  const elements = tidy(found);
+  if (!elements.some((e) => e.type === "way")) throw new Error("the source holds no ways; refusing to pin an empty snapshot");
+  const receipt = { kind: "openstreetmap", ...from, sha256: sha256(elements), bbox: BBOX, origin: ORIGIN };
   mkdirSync(dir, { recursive: true });
   writeSource(receipt, elements);
   console.log(`pinned ${elements.length} elements, sha256 ${receipt.sha256}`);
+}
+
+async function acquire() {
+  const { elements, note } = await askOverpass(SERVER, QUERY);
+  pin(elements, { url: SERVER, query: QUERY, retrievedAt: new Date().toISOString().slice(0, 10), note });
+}
+
+function fromExtract(path) {
+  const cut = readExtract(path, BBOX);
+  pin(cut.elements, { ...cut.receipt, query: QUERY });
 }
 
 /* ---------------------------------------------------------------- synthetic stand-in */
@@ -212,5 +198,6 @@ function compile(options) {
 
 const args = new Set(process.argv.slice(2));
 if (args.has("--stand-in")) standIn();
+else if (args.has("--from-extract")) fromExtract(process.argv[process.argv.indexOf("--from-extract") + 1]);
 else if (!args.has("--compile-only")) await acquire();
 compile({ invalid: args.has("--skip-invalid") ? "skip" : "throw" });

@@ -19,13 +19,13 @@ The game shows "OpenStreetMap contributors" on the page while the city is on scr
 
 The snapshot
 ------------
-source.osm.json is the 700 m square around the suggested centre of Shibuya, Tokyo, cut from the
-public OpenStreetMap extract https://download.bbbike.org/osm/bbbike/Tokyo/Tokyo.osm.pbf
-retrieved on 2026-12-21 (data timestamp 2026-12-19T00:00:00Z, file SHA-256
-cca4f1abd01cf94fe55c03180047a7ed0117d9fb9b43059bddd52de8163e4f63).
-It holds 9436 elements, SHA-256 of the elements array
-cdc2f4665cd516532e92428ed7bddf3c91353c446232e094c06819d1e870f1a2. city.json compiles to
-803 buildings, 308 roads and 16 spawns, with 1 rejected way.
+source.osm.json is the 700 m square around the suggested centre of Shibuya, Tokyo, cut from the public
+OpenStreetMap extract https://download.bbbike.org/osm/bbbike/Tokyo/Tokyo.osm.pbf retrieved on 2026-12-25
+(data timestamp 2026-12-19T00:00:00Z, file SHA-256
+cca4f1abd01cf94fe55c03180047a7ed0117d9fb9b43059bddd52de8163e4f63). It holds the buildings with their
+pieces and the landmarks drawn as relations, the streets, parks and trees: 9511 elements, SHA-256 of the
+elements array caf4a147e8a10b4678c98615669fac8eb324f90d18166f47e9a76fd1e0ac4475. city.json compiles to
+804 buildings, 308 roads and 16 spawns, with 1 rejected way.
 
 To refresh it, run on a networked machine:
 

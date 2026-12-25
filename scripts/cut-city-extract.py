@@ -4,10 +4,11 @@
     pip install osmium
     python3 scripts/cut-city-extract.py <extract.osm.pbf> <south,west,north,east> <extract URL> <retrieved YYYY-MM-DD> <out.json>
 
-It selects what the Overpass query in scripts/acquire-city.mjs selects: ways tagged building, highway or
-leisure=park that touch the square, every node of those ways, and natural=tree nodes inside it. A way touches
-the square when one of its nodes is inside or one of its segments crosses it, which is Overpass's own rule.
-Nodes pulled in only by a way carry no tags. Nothing is invented, moved or simplified. Feed the result to
+It selects what the Overpass query in scripts/osm-selection.mjs selects: ways tagged building, building:part,
+highway or leisure=park that touch the square, building multipolygons with a way that does, every member way
+and node of those, and natural=tree nodes inside it. A way touches the square when one of its nodes is inside
+or one of its segments crosses it, which is Overpass's own rule. Nodes and ways pulled in only as members
+carry no tags. Nothing is invented, moved or simplified. Feed the result to
 `node scripts/acquire-city.mjs <id> --from-extract <out.json>`.
 """
 import hashlib
@@ -18,7 +19,7 @@ import osmium
 
 
 def wanted(tags):
-    return "building" in tags or "highway" in tags or tags.get("leisure") == "park"
+    return "building" in tags or "building:part" in tags or "highway" in tags or tags.get("leisure") == "park"
 
 
 def crosses(a, b, box):
@@ -42,7 +43,14 @@ def cut(path, box):
     # A margin of about 5 km keeps the node table small; a way that touches the square and has a node
     # outside the margin is completed by the second pass.
     margin = 0.05
-    near, trees, ways = {}, {}, {}
+    near, trees, ways, members = {}, {}, {}, {}
+    # Relations stand after the ways in a file, so the shapes made of several ways are looked up first.
+    shapes = {
+        obj.id: ([(m.type, m.ref, m.role) for m in obj.members], dict(obj.tags))
+        for obj in osmium.FileProcessor(path, osmium.osm.RELATION)
+        if "building" in obj.tags and obj.tags.get("type") == "multipolygon"
+    }
+    parts_of_shapes = {ref for listed, _ in shapes.values() for kind, ref, _ in listed if kind == "w"}
     for obj in osmium.FileProcessor(path, osmium.osm.NODE | osmium.osm.WAY):
         if obj.is_node():
             lat, lon = round(obj.location.lat, 7), round(obj.location.lon, 7)
@@ -50,11 +58,19 @@ def cut(path, box):
                 near[obj.id] = (lat, lon)
                 if obj.tags.get("natural") == "tree" and south <= lat <= north and west <= lon <= east:
                     trees[obj.id] = dict(obj.tags)
-        elif wanted(obj.tags):
+        elif wanted(obj.tags) or obj.id in parts_of_shapes:
             refs = [n.ref for n in obj.nodes]
             points = [near.get(ref) for ref in refs]
-            if any(a and b and crosses(a, b, box) for a, b in zip(points, points[1:])):
+            touches = any(a and b and crosses(a, b, box) for a, b in zip(points, points[1:]))
+            if touches and wanted(obj.tags):
                 ways[obj.id] = (refs, dict(obj.tags))
+            if obj.id in parts_of_shapes:
+                members[obj.id] = (refs, touches)
+    shapes = {i: shape for i, shape in shapes.items() if any(k == "w" and ref in members and members[ref][1] for k, ref, _ in shape[0])}
+    for listed, _ in shapes.values():
+        for kind, ref, _ in listed:
+            if kind == "w" and ref in members and ref not in ways:
+                ways[ref] = (members[ref][0], {})
     missing = {ref for refs, _ in ways.values() for ref in refs} - near.keys()
     if missing:
         for obj in osmium.FileProcessor(path, osmium.osm.NODE).with_filter(osmium.filter.IdFilter(missing)):
@@ -68,7 +84,12 @@ def cut(path, box):
         {"type": "node", "id": i, "lat": near[i][0], "lon": near[i][1], **({"tags": trees[i]} if i in trees else {})}
         for i in sorted(used | trees.keys())
     ]
-    elements += [{"type": "way", "id": i, "nodes": refs, "tags": tags} for i, (refs, tags) in sorted(ways.items())]
+    elements += [{"type": "way", "id": i, "nodes": refs, **({"tags": tags} if tags else {})} for i, (refs, tags) in sorted(ways.items())]
+    kinds = {"n": "node", "w": "way", "r": "relation"}
+    elements += [
+        {"type": "relation", "id": i, "members": [{"type": kinds[k], "ref": ref, "role": role} for k, ref, role in listed], "tags": tags}
+        for i, (listed, tags) in sorted(shapes.items())
+    ]
     return elements
 
 

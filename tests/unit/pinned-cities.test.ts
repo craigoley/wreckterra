@@ -50,6 +50,23 @@ describe("pinned tour cities", () => {
     }
   });
 
+  it("holds the landmarks that the map draws as relations, solid and with their real heights", () => {
+    const landmarks: Record<string, [string, number][]> = {
+      midtown: [["The Plaza", 85], ["550 Madison Avenue", 197]],
+      "chicago-loop": [["The Art Institute of Chicago", 15], ["Chicago Cultural Center", 16]],
+      "sf-downtown": [["Flood Building", 49], ["Phelan Building", 42], ["San Francisco Marriott Marquis", 133]],
+      shibuya: [["MIYASHITA PARK", 9.6]],
+    };
+    for (const [id, wanted] of Object.entries(landmarks)) {
+      const named = new Map(snapshotOf(id).elements.map((e) => e as { type: string; id: number; tags?: Record<string, string> }).filter((e) => e.type === "relation").map((e) => [e.tags?.name, e.id]));
+      const city = parseCity(JSON.parse(readFileSync(file(id, "city.json"), "utf8")));
+      for (const [name, height] of wanted) expect(city.buildings.find((b) => b.id === named.get(name))?.height, name).toBe(height);
+    }
+    // Midtown's towers get their heights from the pieces they are mapped as.
+    const midtown = parseCity(JSON.parse(readFileSync(file("midtown", "city.json"), "utf8")));
+    expect(midtown.buildings.filter((b) => b.height > 200).length).toBeGreaterThan(8);
+  });
+
   it("finds a copy only for the place it was cut from", () => {
     for (const place of SUGGESTED_PLACES) expect(findPinnedCity(place)?.name).toBe(place.name);
     const shibuya = PINNED_CITIES.find((c) => c.id === "shibuya")!;

@@ -19,17 +19,22 @@ The game shows "OpenStreetMap contributors" on the page while the city is on scr
 
 CURRENT STATE OF THE SNAPSHOT: OPENSTREETMAP EXTRACT
 ----------------------------------------------------
-source.osm.json is a real OpenStreetMap extract, downloaded from the Overpass API on 2026-11-24 with the
-query in its header (buildings, highways, the park edge and trees, Central Park South to West 56th Street,
-Sixth Avenue to Fifth Avenue). It holds 5345 elements, SHA-256 of the elements array
-49819f688f6fca3e1dc4949f38aeb2030d0d9c1d9c356f89bf6c782becebec51. city.json compiles to 256 buildings,
-73 roads and 16 spawns, with 0 rejected ways. Copyright OpenStreetMap contributors, ODbL 1.0.
+source.osm.json is the area from Central Park South to West 56th Street and Sixth Avenue to Fifth
+Avenue, cut from the public OpenStreetMap extract
+https://download.bbbike.org/osm/bbbike/NewYork/NewYork.osm.pbf retrieved on 2026-12-25 (data timestamp
+2026-12-19T00:00:00Z, file SHA-256 2d8dc18478c318922a77ad9185508117b2759dfb4a6989a406bfb7fd80adf16c). It
+holds the buildings with their pieces and the landmarks drawn as relations, the streets, parks and
+trees: 7281 elements, SHA-256 of the elements array
+9cac0d042a3868575baef46c6e5b3099c3220a27d77fb91098c8746d264dd97c. city.json compiles to 288 buildings,
+74 roads and 16 spawns, with 0 rejected ways. Copyright OpenStreetMap contributors, ODbL 1.0.
 
 To refresh it, run on a networked machine:
 
     node scripts/acquire-midtown.mjs
 
 That downloads the Overpass extract for the bounding box in the script, pins its URL, retrieval date
-and SHA-256 into source.osm.json, and recompiles city.json. Use `--compile-only` to recompile from
-the pinned file and `--skip-invalid` to drop ways with bad geometry (they are listed in
-city.json under "rejected"). Production never calls Overpass, Nominatim or a tile server.
+and SHA-256 into source.osm.json, and recompiles city.json. When Overpass is busy, cut the area from
+a public extract with scripts/cut-city-extract.py and add `--from-extract <cut.json>`. Use
+`--compile-only` to recompile from the pinned file and `--skip-invalid` to drop ways with bad
+geometry (they are listed in city.json under "rejected"). Production never calls Overpass, Nominatim
+or a tile server.
