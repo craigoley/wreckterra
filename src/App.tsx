@@ -1,7 +1,7 @@
 import { lazy, memo, Suspense, useCallback, useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from "react";
 import cityFile from "../public/maps/midtown/city.json";
 import { Garage, RewardSummary } from "./game/Garage";
-import { currentCall, followFight, NO_FIGHT, type FightLog } from "./game/fight";
+import { currentCall, followFight, MEDALS, NO_FIGHT, type FightLog, type Medal } from "./game/fight";
 import { FightSummary, Hud, PausePanel } from "./game/Hud";
 import { NO_TRAINING_DONE, trainingComplete, trainingSteps, type TrainingDone } from "./game/training";
 import type { DrivingControls } from "./game/input";
@@ -19,6 +19,7 @@ import { createOffThreadCityBuild } from "./maps/off-thread-city";
 import { findPinnedCity, loadPinnedCity } from "./maps/pinned-cities";
 import { loadLiveCity, type LiveCityOutcome } from "./maps/tile-city";
 import { createProgressStore, saveOnInterruption, type ProgressStore } from "./progress/profile";
+import { earnedMedals, MEDAL_ORDER, MEDALS_KEY, readMedalBook, recordMedals, saveMedalBook } from "./progress/medals";
 import { nextGoal } from "./progress/next-goal";
 import { awardMatch, newMatchId, type Award } from "./progress/rewards";
 import { createCityMatch, MATCH_TICKS, PLAYER_ID } from "./sim/combat";
@@ -88,7 +89,44 @@ function useMatchReward(progress: ProgressStore, snapshot: CombatSnapshot | null
   return training ? null : award;
 }
 
-const VERDICT_LABEL = { beaten: "Beaten", "not-beaten": "Not beaten", tied: "Tied" } as const;
+/** What the medal book said about one rewarded match: the medals it earned for the first time, and all earned so far. */
+interface MedalNote { matchId: string; fresh: readonly Medal[]; earned: ReadonlySet<Medal> }
+
+/** Keep the medals of each rewarded match in the device's medal book, once per match id, however often the results redraw. */
+function useMedalBook(award: Award | null, fight: FightLog): MedalNote | null {
+  const [note, setNote] = useState<MedalNote | null>(null);
+  const matchId = award?.record.id;
+  useEffect(() => {
+    if (matchId === undefined) { setNote(null); return; }
+    // Read the book fresh each time: another tab may have added to it, and a match already recorded changes nothing.
+    const book = readMedalBook();
+    // Without this match's own entry, so running the effect twice for one match still calls its medals new.
+    const before = earnedMedals({ byMatch: Object.fromEntries(Object.entries(book.byMatch).filter(([id]) => id !== matchId)) });
+    const next = recordMedals(book, matchId, fight.medals);
+    if (next !== book) saveMedalBook(next);
+    const earned = earnedMedals(next);
+    setNote({ matchId, fresh: MEDAL_ORDER.filter((medal) => earned.has(medal) && !before.has(medal)), earned });
+    // Keyed on the match id alone: the fight log of a finished match no longer changes.
+  }, [matchId]);
+  // Another tab saving to the shared book moves the earned set, so the next medal offered is never one already won.
+  // The first-time notices of this match stay as they were; medals only ever join the set.
+  useEffect(() => {
+    if (matchId === undefined) return undefined;
+    const onStorage = (event: StorageEvent) => {
+      if (event.key !== null && event.key !== MEDALS_KEY) return;
+      const saved = earnedMedals(readMedalBook());
+      setNote((current) => {
+        if (!current || current.matchId !== matchId || MEDAL_ORDER.every((medal) => !saved.has(medal) || current.earned.has(medal))) return current;
+        return { ...current, earned: new Set([...current.earned, ...saved]) };
+      });
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, [matchId]);
+  return note?.matchId === matchId ? note : null;
+}
+
+const VERDICT_LABEL ={ beaten: "Beaten", "not-beaten": "Not beaten", tied: "Tied" } as const;
 
 function levelLabel(level: Difficulty): string {
   return DIFFICULTIES.find(({ id }) => id === level)?.label ?? level;
@@ -141,6 +179,7 @@ function CombatSurface({ city, place, vehicle, difficulty, training, challenge, 
   const graphicsRef = useRef<GraphicsState>("ok");
   const [failure, setFailure] = useState<string | null>(null);
   const award = useMatchReward(progress, snapshot, vehicle, place, training);
+  const medalNote = useMedalBook(award, fight);
   // The goal follows the saved profile, so a win saved from another tab moves it as it moves RewardSummary.
   const { profile } = useSyncExternalStore(progress.subscribe, progress.state, progress.state);
   const [trained, setTrained] = useState<TrainingDone>(NO_TRAINING_DONE);
@@ -248,7 +287,7 @@ function CombatSurface({ city, place, vehicle, difficulty, training, challenge, 
   const endedTick = won && !training ? result.endedTick : null;
   const myTicks = endedTick !== null && endedTick >= 1 && endedTick <= MATCH_TICKS ? endedTick : null;
   // One next thing to try. A training run, an accepted challenge's own comparison and a place with no tour name offer none.
-  const goal = result && award && !training && !challenge ? nextGoal(profile, award.record, SUGGESTED_PLACES.map((p) => p.name)) : null;
+  const goal = result && award && !training && !challenge ? nextGoal(profile, award.record, SUGGESTED_PLACES.map((p) => p.name), medalNote?.earned) : null;
   const goalPlace = goal?.kind === "city" ? SUGGESTED_PLACES.find((p) => p.name === goal.place) : undefined;
   const shareLink = () => {
     if (myTicks === null || !result) return;
@@ -273,6 +312,8 @@ function CombatSurface({ city, place, vehicle, difficulty, training, challenge, 
         {!training && <p className="results-level">Difficulty: {levelLabel(result.difficulty)}</p>}
         {challenge && !training && <p className="results-challenge">{`Challenge time ${formatRaceTime(challenge.ticks)}`}</p>}
         {myTicks !== null && <p className="results-challenge">{challenge ? `Your time ${formatRaceTime(myTicks)} · ${VERDICT_LABEL[compareTimes(myTicks, challenge.ticks)]}` : `Your time ${formatRaceTime(myTicks)}`}</p>}
+        {!training && medalNote?.fresh.map((medal) => <p key={medal} className="results-new-medal">{`New medal: ${MEDALS[medal].name}`}</p>)}
+        {goal?.kind === "medal" && <p className="results-next-medal">{`Next medal: ${MEDALS[goal.medal].name} — ${MEDALS[goal.medal].how}`}</p>}
         {goal?.kind === "best" && <p className="results-best">{`${goal.newBest ? "New best here" : "Your best here"}: ${formatRaceTime(goal.ticks)}`}</p>}
         {!training && <FightSummary fight={fight} />}
         {award && <RewardSummary store={progress} award={award} />}
@@ -284,6 +325,7 @@ function CombatSurface({ city, place, vehicle, difficulty, training, challenge, 
         </div>}
         <div className="results-actions">
           {goalPlace && <button type="button" onClick={() => onPlayPlace(goalPlace)}>{`Play ${goalPlace.name}`}</button>}
+          {goal?.kind === "medal" && <button type="button" onClick={() => restartRef.current()}>{`Go for ${MEDALS[goal.medal].name}`}</button>}
           {goal?.kind === "best" && <button type="button" onClick={() => restartRef.current()}>{`Beat ${formatRaceTime(goal.ticks)}`}</button>}
           <button type="button" onClick={() => restartRef.current()}>Restart</button>
           {retry && !training && <button type="button" onClick={() => onRetryDifficulty(retry.id)}>{won ? "Try" : "Retry on"} {retry.label}</button>}
