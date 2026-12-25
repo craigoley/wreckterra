@@ -3,7 +3,6 @@
  * lane markings, sidewalk slabs and grass. Everything is drawn into small canvases at start-up, so
  * the game ships no image files and every texture is original to this repository.
  */
-import type { CityLook } from "./cityLook";
 import { BackSide, CanvasTexture, Color, LinearMipmapLinearFilter, MeshBasicMaterial, MeshLambertMaterial, RepeatWrapping, SRGBColorSpace, SphereGeometry, type Texture } from "three";
 
 export interface FacadePalette {
@@ -14,6 +13,17 @@ export interface FacadePalette {
   storefront: string;
   awning: string;
   roof: string;
+}
+
+/** What the painter needs of a city's look. cityLook.ts's CityLook satisfies it, so this module imports nothing back from there. */
+export interface MaterialLook {
+  skyTop: string;
+  skyMid: string;
+  skyLow: string;
+  haze: string;
+  cloud: string;
+  litChance: number;
+  palettes: readonly FacadePalette[];
 }
 
 export const FACADE_PALETTES: readonly FacadePalette[] = [
@@ -283,7 +293,7 @@ export function roadKey(lanes: number, oneway: boolean): string {
   return `${Math.max(1, lanes)}-${oneway ? 1 : 0}`;
 }
 
-export function createCityMaterials(look?: CityLook): CityMaterials {
+export function createCityMaterials(look?: MaterialLook): CityMaterials {
   const textures: Texture[] = [];
   const keep = <T extends Texture>(t: T): T => { textures.push(t); return t; };
   const palettes = look?.palettes ?? FACADE_PALETTES;
@@ -317,7 +327,7 @@ export function createSkyGeometry(): SphereGeometry {
 }
 
 /** Late afternoon: deep blue overhead, warm haze at the horizon to match the fog, and banks of cloud. */
-function makeSkyTexture(look?: CityLook): Texture {
+function makeSkyTexture(look?: MaterialLook): Texture {
   const { skyTop, skyMid, skyLow, haze, cloud } = look ?? { skyTop: SKY_TOP, skyMid: "#6fa6dc", skyLow: "#b4cbdc", haze: HAZE, cloud: "255,246,232" };
   const [canvas, ctx] = makeCanvas(1024, 512);
   const rng = noise(404);
