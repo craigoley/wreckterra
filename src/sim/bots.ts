@@ -21,6 +21,8 @@ export interface BotNav {
    * look-ahead along the street path, and the next sharp corner on it (how far, how sharp) if any.
    */
   steer(x: number, z: number, gx: number, gz: number, heading: number, speed: number): { x: number; z: number; corner?: { distance: number; angle: number } } | null;
+  /** A car can get from one place to the other by street, without a building in the way. */
+  joined(ax: number, az: number, bx: number, bz: number): boolean;
   /** A street spot near (x, z) that a threat at (tx, tz) cannot see, or null when there is none. */
   coverSpot(x: number, z: number, tx: number, tz: number): { x: number; z: number } | null;
 }
@@ -94,6 +96,8 @@ const REACH_M = 11;
 const COVER_SEARCH_M = 140;
 /** Extra road distance charged for a first junction that lies behind the car. */
 const U_TURN_M = 60;
+/** Extra route length (metres) for a street that runs through a building: longer than any way round. */
+const BLOCKED_STREET_M = 5000;
 const INF = Number.POSITIVE_INFINITY;
 /** Look-ahead on the lane centre: this far, plus this much per m/s of speed. */
 const LANE_LOOKAHEAD_M = 7;
@@ -121,14 +125,17 @@ export function createStreetNav(city: CityData, geometry: CityGeometry): BotNav 
   const next = new Int32Array(count * count).fill(-1);
   for (let i = 0; i < count; i += 1) dist[i * count + i] = 0;
   const seen = new Set<string>();
-  const segments: { a: number; b: number }[] = [];
+  const segments: { a: number; b: number; blocked: boolean }[] = [];
   for (const e of city.graph.edges) {
     const key = e.from < e.to ? `${e.from}-${e.to}` : `${e.to}-${e.from}`;
     if (e.from === e.to || seen.has(key)) continue;
     seen.add(key);
-    segments.push({ a: e.from, b: e.to });
-    dist[e.from * count + e.to] = e.length;
-    dist[e.to * count + e.from] = e.length;
+    // Some mapped streets pass under or through a building, where no car gets through: a last resort only.
+    const blocked = !geometry.clear(nodes[e.from]!.x, nodes[e.from]!.z, nodes[e.to]!.x, nodes[e.to]!.z);
+    const cost = e.length + (blocked ? BLOCKED_STREET_M : 0);
+    segments.push({ a: e.from, b: e.to, blocked });
+    dist[e.from * count + e.to] = cost;
+    dist[e.to * count + e.from] = cost;
     next[e.from * count + e.to] = e.to;
     next[e.to * count + e.from] = e.from;
   }
@@ -178,19 +185,23 @@ export function createStreetNav(city: CityData, geometry: CityGeometry): BotNav 
   };
 
   /** The street path to a goal: the car's own spot on the nearest street, then junctions, then the goal's spot. */
-  const route = (x: number, z: number, gx: number, gz: number, heading?: number): { start: { x: number; z: number }; path: { x: number; z: number }[] } | null => {
+  const route = (x: number, z: number, gx: number, gz: number, heading?: number): { start: { x: number; z: number }; path: { x: number; z: number }[]; blocked: boolean } | null => {
     const from = snap(x, z);
     const to = snap(gx, gz);
     if (from.seg < 0 || to.seg < 0) return null;
     const start = { x: from.x, z: from.z };
-    if (from.seg === to.seg) return { start, path: [{ x: to.x, z: to.z }] };
+    /** The extra cost of the wall, if there is one, between a spot on street `seg` and a point on the same street. */
+    const wall = (seg: number, a: { x: number; z: number }, b: { x: number; z: number }): number =>
+      segments[seg]!.blocked && !geometry.clear(a.x, a.z, b.x, b.z) ? BLOCKED_STREET_M : 0;
+    if (from.seg === to.seg && wall(from.seg, from, to) === 0) return { start, path: [{ x: to.x, z: to.z }], blocked: false };
     let bestCost = INF;
     let bestS = -1;
     let bestE = -1;
     for (const s of [segments[from.seg]!.a, segments[from.seg]!.b]) {
       for (const e of [segments[to.seg]!.a, segments[to.seg]!.b]) {
         const behind = heading !== undefined && (nodes[s]!.x - x) * Math.sin(heading) + (nodes[s]!.z - z) * Math.cos(heading) < 0;
-        const cost = Math.hypot(nodes[s]!.x - from.x, nodes[s]!.z - from.z) + dist[s * count + e]! + Math.hypot(nodes[e]!.x - to.x, nodes[e]!.z - to.z) + (behind ? U_TURN_M : 0);
+        const cost = Math.hypot(nodes[s]!.x - from.x, nodes[s]!.z - from.z) + dist[s * count + e]! + Math.hypot(nodes[e]!.x - to.x, nodes[e]!.z - to.z) + (behind ? U_TURN_M : 0)
+          + wall(from.seg, from, nodes[s]!) + wall(to.seg, to, nodes[e]!);
         if (cost < bestCost) { bestCost = cost; bestS = s; bestE = e; }
       }
     }
@@ -201,7 +212,7 @@ export function createStreetNav(city: CityData, geometry: CityGeometry): BotNav 
       path.push({ x: nodes[at]!.x, z: nodes[at]!.z });
     }
     path.push({ x: to.x, z: to.z });
-    return { start, path };
+    return { start, path, blocked: bestCost >= BLOCKED_STREET_M };
   };
 
   const { bounds } = city;
@@ -253,6 +264,7 @@ export function createStreetNav(city: CityData, geometry: CityGeometry): BotNav 
       }
       return { x: aim.x, z: aim.z, corner };
     },
+    joined: (ax, az, bx, bz) => route(ax, az, bx, bz)?.blocked === false,
     coverSpot(x, z, tx, tz) {
       let best: { x: number; z: number } | null = null;
       let bestD = INF;
