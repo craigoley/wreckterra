@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import cityFile from "../../public/maps/midtown/city.json";
@@ -100,16 +101,28 @@ it("WRECK-T67: the match HUD and World Drive say who just hit the player", () =>
     (snapshot: CombatSnapshot) => <Hud snapshot={snapshot} fight={log} onRestart={vi.fn()} muted onToggleSound={vi.fn()} />,
     (snapshot: CombatSnapshot) => <DriveHud snapshot={snapshot} fight={log} />,
   ];
+  // The shipped stylesheet is applied, so the line's real cascade can be read.
+  const sheet = document.createElement("style");
+  sheet.textContent = readFileSync("src/styles.css", "utf8");
+  document.head.append(sheet);
   for (const draw of huds) {
     const view = render(draw(scene(101, bots)));
     const line = screen.getByLabelText("Hit by");
     expect(line.textContent).toBe("Rivet's guns −18");
     expect(line.getAttribute("aria-live")).toBeNull();
 
+    // It hangs under the car panel out of flow: an in-flow row would grow the HUD grid's auto rows and move the radar down.
+    const style = getComputedStyle(line);
+    expect(style.position).toBe("absolute");
+    expect(style.top).toBe("100%");
+    expect(getComputedStyle(line.parentElement!).position).toBe("relative");
+    expect(line.parentElement!.classList.contains("hud-car")).toBe(true);
+
     view.rerender(draw(scene(100 + FIGHT.hitByTicks, bots)));
     expect(screen.queryByLabelText("Hit by")).toBeNull();
     cleanup();
   }
+  sheet.remove();
 
   // With no hit at all, neither shows it.
   render(<Hud snapshot={scene(101, bots)} onRestart={vi.fn()} muted onToggleSound={vi.fn()} />);
