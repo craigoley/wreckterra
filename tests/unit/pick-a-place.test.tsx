@@ -1,0 +1,176 @@
+import { readFileSync } from "node:fs";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import App from "../../src/App";
+import type { LatLon } from "../../src/maps/city-cache";
+import type { LiveCityOutcome } from "../../src/maps/tile-city";
+import { barOnScreen } from "../../src/ui/page-zoom";
+import { NOMINATIM_ATTRIBUTION, type Place, type PlaceSearch, type PlaceSearchResult } from "../../src/ui/place-search";
+import { createMapLibreMap, type MapFactory, type MapOptions } from "../../src/ui/StartScreen";
+
+const PITTSBURGH: Place = { name: "Pittsburgh, Pennsylvania", lat: 40.4417, lon: -79.99 };
+const PITTSBURG: Place = { name: "Pittsburg, Kansas", lat: 37.41, lon: -94.7 };
+
+/** A stand-in for MapLibre's own classes: it records the camera and lets a test tap and move the map. */
+const gl = vi.hoisted(() => ({ handlers: new Map<string, (event?: unknown) => void>(), flyTo: vi.fn(), inView: true, zoom: 11 }));
+vi.mock("maplibre-gl/dist/maplibre-gl-worker.mjs?url", () => ({ default: "" }));
+vi.mock("maplibre-gl", () => ({
+  setWorkerUrl: () => undefined,
+  NavigationControl: class {},
+  Marker: class { setLngLat() { return this; } addTo() { return this; } remove() { return this; } },
+  Map: class {
+    on(name: string, run: (event?: unknown) => void) { gl.handlers.set(name, run); }
+    addControl() { return this; }
+    flyTo(camera: unknown) { gl.flyTo(camera); }
+    getZoom() { return gl.zoom; }
+    getBounds() { return { contains: () => gl.inView }; }
+    remove() { return undefined; }
+  },
+}));
+
+const scrolled = vi.fn();
+beforeEach(() => { Element.prototype.scrollIntoView = scrolled; });
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  Reflect.deleteProperty(Element.prototype, "scrollIntoView");
+  localStorage.clear();
+  scrolled.mockClear();
+  gl.flyTo.mockClear();
+});
+
+async function open(answer: () => Promise<PlaceSearchResult> = async () => ({ ok: true, places: [PITTSBURGH, PITTSBURG] })) {
+  const show = vi.fn();
+  let options: MapOptions;
+  const createMap: MapFactory = async (_host, given) => { options = given; return { show, destroy: () => undefined }; };
+  const search: PlaceSearch = { attribution: NOMINATIM_ATTRIBUTION, search: vi.fn(answer) };
+  const loadCity = vi.fn(() => new Promise<LiveCityOutcome>(() => undefined));
+  render(<App createMap={createMap} loadCity={loadCity} search={search} />);
+  await waitFor(() => expect(show).toHaveBeenCalled());
+  show.mockClear();
+  return { show, loadCity, tap: (point: LatLon) => act(() => options.onPick(point)), pinInView: (inView: boolean) => act(() => options.onPinInView!(inView)) };
+}
+
+const box = () => screen.getByLabelText<HTMLInputElement>("Search for a place");
+const selected = () => screen.getByText("Selected place:").textContent;
+function look(name: string) {
+  box().focus();
+  fireEvent.change(box(), { target: { value: name } });
+  fireEvent.submit(screen.getByRole("search"));
+}
+
+it("goes to the best match of a search at once, brings the map into view and puts the keyboard away", async () => {
+  const { show, loadCity } = await open();
+  look("Pittsburgh");
+  expect(document.activeElement).not.toBe(box());
+  await waitFor(() => expect(show).toHaveBeenLastCalledWith(PITTSBURGH, true));
+  expect(selected()).toContain(PITTSBURGH.name);
+  expect(scrolled.mock.contexts[0]).toBe(screen.getByRole("application").parentElement);
+
+  // The other matches stay one tap away, and the map follows.
+  expect(screen.getByRole("button", { name: PITTSBURGH.name }).getAttribute("aria-pressed")).toBe("true");
+  fireEvent.click(screen.getByRole("button", { name: PITTSBURG.name }));
+  expect(show).toHaveBeenLastCalledWith(PITTSBURG, true);
+  expect(selected()).toContain(PITTSBURG.name);
+  expect(loadCity.mock.calls.length).toBe(0);
+});
+
+it("keeps the place a player picked while the search was still running", async () => {
+  let answer: (result: PlaceSearchResult) => void = () => undefined;
+  const { tap } = await open(() => new Promise((resolve) => { answer = resolve; }));
+  look("Pittsburgh");
+  tap({ lat: 51.5, lon: -0.12 });
+  await act(async () => answer({ ok: true, places: [PITTSBURGH] }));
+  expect(selected()).toContain("51.5000, -0.1200");
+  expect(screen.getByRole("button", { name: PITTSBURGH.name }).getAttribute("aria-pressed")).toBe("false");
+});
+
+it("never shows one place on the map while another is selected: a favourite covers the map until the player shows it", async () => {
+  localStorage.setItem("wreckterra.favourite-places.v1", JSON.stringify([PITTSBURG]));
+  const { show } = await open();
+  fireEvent.click(screen.getByRole("button", { name: PITTSBURG.name }));
+  expect(screen.getByRole("application", { hidden: true }).hasAttribute("inert")).toBe(true);
+  expect(show).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Show on the map" }));
+  expect(show).toHaveBeenLastCalledWith(PITTSBURG, true);
+  expect(screen.queryByRole("button", { name: "Show on the map" })).toBeNull();
+  expect(screen.getByRole("application").hasAttribute("inert")).toBe(false);
+});
+
+it("offers the way back when the pin has left the map", async () => {
+  const { show, pinInView } = await open();
+  expect(screen.queryByRole("button", { name: "Back to the pin" })).toBeNull();
+  pinInView(false);
+  fireEvent.click(screen.getByRole("button", { name: "Back to the pin" }));
+  expect(show).toHaveBeenLastCalledWith(expect.objectContaining({ lat: 40.758 }), true);
+});
+
+it("drops a pin on a tap, none on a double tap, and comes neither too far nor too close to a place", async () => {
+  vi.useFakeTimers();
+  const onPick = vi.fn();
+  const onPinInView = vi.fn();
+  const map = await createMapLibreMap(document.createElement("div"), { center: PITTSBURGH, onPick, onPinInView, onProblem: () => undefined });
+  const tap = () => gl.handlers.get("click")!({ lngLat: { lat: 1, lng: 2 } });
+  tap();
+  vi.advanceTimersByTime(1000);
+  expect(onPick.mock.calls).toEqual([[{ lat: 1, lon: 2 }]]);
+
+  // The second tap of two starts the zoom, before or after its own click arrives.
+  tap();
+  gl.handlers.get("zoomstart")!();
+  tap();
+  vi.advanceTimersByTime(1000);
+  expect(onPick).toHaveBeenCalledTimes(1);
+
+  for (const [zoom, closer] of [[3, 13], [14, 14], [20, 15]] as const) {
+    gl.zoom = zoom;
+    map.show(PITTSBURG, true);
+    expect(gl.flyTo).toHaveBeenLastCalledWith({ center: [PITTSBURG.lon, PITTSBURG.lat], zoom: closer });
+  }
+  gl.inView = false;
+  gl.handlers.get("moveend")!();
+  expect(onPinInView).toHaveBeenLastCalledWith(false);
+  map.show(PITTSBURG, true);
+  expect(onPinInView).toHaveBeenLastCalledWith(true);
+});
+
+it("keeps Play on the screen while the keyboard is open or the page is enlarged", async () => {
+  const view = Object.assign(new EventTarget(), { scale: 1, pageLeft: 0, pageTop: 100, offsetLeft: 0, offsetTop: 0, width: 390, height: 660 });
+  vi.stubGlobal("visualViewport", view);
+  vi.stubGlobal("requestAnimationFrame", (run: FrameRequestCallback) => { run(0); return 0; });
+  await open();
+  const bar = () => screen.getByRole("button", { name: "Play" }).parentElement!;
+  expect(bar().getAttribute("style")).toBeNull();
+
+  act(() => box().focus());
+  view.height = 340;
+  act(() => { view.dispatchEvent(new Event("resize")); });
+  expect(bar().style.top).toBe("440px");
+  act(() => box().blur());
+  expect(bar().style.top).toBe("");
+
+  Object.assign(view, { scale: 2, pageLeft: 60, pageTop: 300, width: 195, height: 330 });
+  act(() => { view.dispatchEvent(new Event("scroll")); });
+  expect(bar().style).toMatchObject({ position: "absolute", left: "60px", top: "630px", width: "390px", transform: "scale(0.5) translateY(-100%)" });
+  // Every touch moves the enlarged page then, the map included, so the player can get out.
+  expect(document.documentElement.classList.contains("page-enlarged")).toBe(true);
+  cleanup();
+  expect(document.documentElement.classList.contains("page-enlarged")).toBe(false);
+  expect(barOnScreen(view)).toMatchObject({ width: 390, top: 630 });
+});
+
+it("never lets a pinch enlarge the page, and lets one shrink a page that is enlarged", async () => {
+  const view = Object.assign(new EventTarget(), { scale: 1, pageLeft: 0, pageTop: 0, width: 390, height: 660 });
+  vi.stubGlobal("visualViewport", view);
+  await open();
+  const pinch = () => !fireEvent(screen.getByRole("application"), new Event("gesturestart", { bubbles: true, cancelable: true }));
+  expect(pinch()).toBe(true);
+  view.scale = 2;
+  expect(pinch()).toBe(false);
+
+  const css = readFileSync("src/styles.css", "utf8");
+  expect(css).toMatch(/^html, body \{ touch-action: pan-x pan-y; \}$/m);
+  // An iPhone enlarges the page for a field with text under 16px.
+  for (const field of ["share-link", "backup textarea"]) expect(css.match(new RegExp(`^\\.${field} \\{[^}]*font(?:-size)?: 1rem`, "m")), field).not.toBeNull();
+});

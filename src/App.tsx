@@ -27,6 +27,7 @@ import { awardMatch, newMatchId, type Award } from "./progress/rewards";
 import { createCityMatch, MATCH_TICKS, PLAYER_ID } from "./sim/combat";
 import { CONTRACT_VERSION, type CombatAuthority, type CombatSnapshot } from "./sim/contracts";
 import { pushEvents, startLoop, type EventBus } from "./sim/world";
+import { refusePagePinch } from "./ui/page-zoom";
 import { createPlaceSearch, type Place, type PlaceSearch } from "./ui/place-search";
 import { DIFFICULTIES, stepDifficulty, type Difficulty } from "./sim/difficulty";
 import { challengeUrl, compareTimes, formatRaceTime, readChallenge, shareChallenge, type Challenge, type ShareOutcome } from "./ui/challenge";
@@ -420,6 +421,7 @@ export interface AppProps {
 }
 
 export default function App({ loadCity = loadLiveCityInBrowser, search, createMap }: AppProps) {
+  useEffect(() => refusePagePinch(document), []);
   const [selected, setSelected] = useState(0);
   const vehicle = VEHICLES[selected]!;
   // One controls adapter (keys, touch, gamepad) drives the city fight.
