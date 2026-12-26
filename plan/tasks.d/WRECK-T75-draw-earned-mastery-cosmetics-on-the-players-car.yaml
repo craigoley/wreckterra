@@ -1,0 +1,101 @@
+- id: WRECK-T75
+  title: Draw the mastery rewards a player has earned on their own car, a road-worn decal on each door at mastery 3 and gold trim at mastery 12, in every match and World Drive, so mastery shows on the car and not only as words in the Progress panel
+  repo: wreckterra
+  depends_on: []
+  priority: 1
+  type: implement
+  verify: auto
+  principles:
+    tdd: strict
+  budget_usd: 18
+  risk: high
+  band_meaning: span
+  origin: architect
+  files:
+    - src/progress/rewards.ts
+    - src/game/carModel.ts
+    - src/game/CityScene.tsx
+    - src/game/VehicleScene.tsx
+    - src/game/WorldDrive.tsx
+    - src/App.tsx
+    - tests/unit/mastery-cosmetics.test.tsx
+  status: queued
+  attempts: 0
+  rationale: |
+    Research: the roadmap (https://github.com/craigoley/wreckterra/blob/HEAD/plan/roadmap.md) lists Decided goal 3, "A reason to return": "Mastery, the city passport and favourite places make a second city worth playing after the first, and no progress is lost to a closed tab." This task is for Decided goal 3, the mastery part. Its "How far to go" adds that a better-looking or more enjoyable round is reason enough for a task.
+    What the player notices: today the Progress panel on the start screen tells a player who has driven one car to mastery 3 that it has a "Road-worn decal", and at mastery 12 "Gold trim" (src/progress/rewards.ts COSMETICS, shown by describeRow in src/game/Garage.tsx). But the car they drive looks exactly as it did on their first match, because no drawing code reads those rewards. After this task the player's own car wears what it has earned in every match, in Training and in World Drive. At mastery 3 it carries a cream roundel with a dark slash on each door. At mastery 12 its door armour, front bar and exhausts turn gold. A player who has put twelve matches into the Rivet sees a gold-trimmed Rivet in the chase camera, and a player trying a newly unlocked car sees a plain one. Bots never wear them, the Rival car that shares the player's body included. The player's own paint and blue stripe stay, so the player still knows their car by its colour.
+    Settled by lookup: is this already filed or decided? -> no. In plan/, "cosmetic" appears only in the operator value line copied into WRECK-T1, T10, T11 and T12 ("Use useful early access to modes and locations, cosmetics and balanced vehicle sidegrades") and in WRECK-T20's invariant that cosmetics are the same on every level. No task draws them. In src/, the names in COSMETICS reach only Garage.tsx's describeRow. createCarModel in src/game/carModel.ts takes kind, color, trim and rammer and nothing else, and CityScene.tsx's Fighter passes the trim "#35b6ff" for the player and "#e0442f" for a bot, whatever the player's mastery.
+    Settled by lookup: which goal comes first? -> goal 3, the earliest goal with work left that can be built without the owner. Goal 1 (World Drive) is reached: WRECK-T26 and T28 to T37 are merged. Goal 2: every line of plan/feel-checklist.md has merged work (T44 bumps, T52 and T53, T57 and T61 warnings, T62 to T64 ramps, T74 the Easy shockwave), and github.com/craigoley/wreckterra has no open issue or pull request (0 open, 2026-12-26). In goal 3, results, the passport, favourites, medals, best times and their backup are merged (WRECK-T5, T20, T22, T30, T38, T58, T60, T69), but mastery's rewards still show nothing on the car, which is this task. Goals 5 to 9 have their slices merged (T39; T43 and T51; T57 to T61 and T65 to T68; T56 and T70 to T73; T55, T58 and T60). Goal 4 needs an online service, which is in "Not now" until the owner approves one. The roadmap has no Proposed goal.
+    Settled by lookup: does it change a rule, a car's numbers or a replay? -> no. Cosmetics are drawn only. Nothing in src/sim reads them. rewards.ts keeps its INVARIANT sidegrades-only ("nothing here changes a vehicle's numbers or any weapon"), and the seeded matches replay exactly as before.
+    Settled by lookup: does a cosmetic make the car bigger, so that it hits street things or spans that it should not? -> it must not. carReach in src/game/carModel.ts and the street-things test ("falls when any car's bumper meets it, and not before") take the car's outline from createCarGeometry's bounding box. So every cosmetic part lies inside the plain car's bounding box, and this task's first test checks that.
+    Settled by lookup: does the player still know their car by its colour (WRECK-T68)? -> yes. fleetPaint keeps the body paint, and the blue accent stripe and roof lamp stay blue. Gold trim recolours only the steel parts (door armour, front bar and exhausts), and the decal is a small mark on the door.
+    Settled by lookup: when does a newly earned cosmetic appear? -> from the next match. A match's result is saved when it ends (useMatchReward in src/App.tsx), so the cosmetics are read when a match starts and again on Restart, which keeps the same match object (`current.restart()`), and never during a match.
+    Settled by lookup: should favourite places also go into the backup, the other goal-3 item left open by WRECK-T69's note? -> not here. WRECK-T22's INVARIANT private-favourites says favourites "live only in local storage ... and are never sent anywhere", so putting them into a backup file the player downloads changes a settled rule and is the owner's call. This task does not touch it.
+    Docs: README.md does not mention mastery or cosmetics (no match for either word), so it needs no change. The Garage text that names the cosmetics stays true and is not changed.
+    Sizing (Rule 19): risk high with band_meaning span. The rewards a profile has earned (src/progress), the car geometry and the scene that draws it (src/game/carModel.ts, CityScene.tsx, VehicleScene.tsx) and the two places that start a run (src/App.tsx, src/game/WorldDrive.tsx) must land together for one outcome: "WRECK-T75: a match and a World Drive start with the car's earned cosmetics". A geometry with no caller shows the player nothing, and a caller with no geometry has nothing to draw.
+  design: |
+    INVARIANT sidegrades-only: vehicle unlocks still preserve the sidegrade budgets and geographic access, and no cosmetic changes a car's numbers (WRECK-T5).
+    INVARIANT no-level-penalty: every level still earns the same points, unlocks and places (WRECK-T20).
+    INVARIANT car-outline: a car is still three merged shapes, whatever it is built from, and each build keeps its own outline.
+    INVARIANT car-pieces: a car is still drawn in three pieces: the body, the lamps and all four wheels.
+    INVARIANT match-replay: a match without training still replays exactly as before (WRECK-T24).
+    INVARIANT twin-paint: a second gunner of the same car still wears a darker paint than the first (WRECK-T68).
+    INVARIANT one-view-handoff: a city scene given a new World Drive square still keeps its canvas, materials and graphics level (WRECK-T33).
+    1. src/progress/rewards.ts: export `ROAD_WORN_DECAL = "Road-worn decal"` and `GOLD_TRIM = "Gold trim"`, and COSMETICS uses them, so its names, thresholds and order stay the same. Export `carCosmetics(profile: Profile, vehicle: VehicleKind): string[]`, the cosmetics of that vehicle's row in garageView(profile). Test-drive results already earn no mastery (vehicleMastery), so they earn no cosmetic.
+    2. src/game/carModel.ts:
+       - createCarGeometry(kind, color, accent, rammer = false, cosmetics: readonly string[] = []) and createCarModel's shape gains an optional `cosmetics?: readonly string[]`, passed through. With no cosmetics the geometry is exactly what it is today.
+       - With GOLD_TRIM: every part painted STEEL becomes `GOLD_TRIM_COLOUR` (export it, "#d4a72c"): the door armour plates, the front bar, the bumper spikes, the exhausts and, on the Rivet, its plough plate, bonnet plate and stacks. DARK, GLASS, the accent stripe, the roof lamp and RAM_YELLOW stay as they are.
+       - With ROAD_WORN_DECAL: on each side, one flat roundel about 0.5 m across, `DECAL_COLOUR` (export it, "#efe3c4"), with a dark "#2a2522" slash across it, lying on the outer face of the door armour plate and facing outward. It is part of the body geometry, so the car stays three draw calls.
+       - Every cosmetic part lies inside the plain car's bounding box, and a car with both cosmetics stays under 1500 body triangles.
+    3. src/game/CityScene.tsx: CitySceneProps gains an optional `playerCosmetics?: readonly string[]`. Fighter passes it to createCarModel only for the entry that is not a bot, and the model's useMemo keys on `playerCosmetics.join("|")`, so a re-render with equal cosmetics builds no new geometry. Every bot gets none.
+    4. src/game/VehicleScene.tsx: CityBattleProps gains an optional `cosmetics?: readonly string[]`, passed to CityScene as the JSX prop `playerCosmetics={cosmetics}` (the acceptance grep names that text). The start-screen SVG preview (VehicleScene) does not change.
+    5. src/App.tsx CombatSurface: hold `cosmetics` in state. Set it to `carCosmetics(progress.state().profile, vehicle.id)` where the match is created and again in restartRef's restart. Read it through progress.state() and do not add the profile to that effect's dependencies, so a saved result never restarts a running match. Pass it to Battle as `cosmetics`. App passes `cosmetics={carCosmetics(progress.state().profile, vehicle.id)}`, read once when World Drive opens, to WorldDrive.
+    6. src/game/WorldDrive.tsx: WorldDriveProps gains an optional `cosmetics?: readonly string[]`, passed to its CityBattle. A square handoff keeps the same cosmetics.
+    7. src/sim, src/game/Garage.tsx, src/ui/StartScreen.tsx and the saved profile's keys and format do not change.
+    8. New tests/unit/mastery-cosmetics.test.tsx, with these exact titles (the acceptance proofs name them):
+       - "WRECK-T75: earned cosmetics are drawn on the car inside its outline": for each of switchback, rivet and voltage (and rivet as a rammer), createCarGeometry with no cosmetics has no vertex of GOLD_TRIM_COLOUR or DECAL_COLOUR. With [GOLD_TRIM] it has GOLD_TRIM_COLOUR vertices and no STEEL vertices, and still has the accent colour. With [ROAD_WORN_DECAL] it has DECAL_COLOUR vertices on both sides (x below 0 and x above 0). With both, the body's bounding box equals the plain car's within 0.01 m, body triangles stay under 1500, the lamps geometry is unchanged, and createCarModel still gives three meshes.
+       - "WRECK-T75: a player's car wears the cosmetics its mastery has earned, and no bot does": carCosmetics gives [] with no results, [ROAD_WORN_DECAL] at mastery 3, both at mastery 12, and [] for results that were test drives. Rendering CityScene (with @react-three/fiber mocked as in tests/unit/look.test.tsx) for a seeded Midtown match where a bot drives the player's own car, with playerCosmetics both, gives the player's body GOLD_TRIM_COLOUR and DECAL_COLOUR vertices and every bot's body none, the Rival included.
+       - "WRECK-T75: a match and a World Drive start with the car's earned cosmetics": with CityBattle mocked to record its props (as tests/unit/world-drive.test.tsx does), App with a progress store holding four unlocked switchback wins (mastery 12) draws its match with cosmetics [ROAD_WORN_DECAL, GOLD_TRIM]. A store with no results draws it with []. Saving a new result while the match runs does not restart the match, and pressing Restart after the result that reached mastery 3 draws the restarted match with [ROAD_WORN_DECAL]. A World Drive opened with mastery 12 draws its first square and the next one with both.
+  acceptance:
+    - claim: "invariant:sidegrades-only — vehicle unlocks still preserve the sidegrade budgets and geographic access"
+      kind: guard
+      proof: "unit test: WRECK-T5: vehicle unlocks preserve sidegrade budgets and geographic access"
+    - claim: "invariant:no-level-penalty — every level still earns the same points, unlocks and places"
+      kind: guard
+      proof: "unit test: WRECK-T20: every level earns the same points, unlocks and places"
+    - claim: "invariant:car-outline — a car is still three merged shapes with its own outline"
+      kind: guard
+      proof: "unit test: a car is three merged shapes"
+    - claim: "invariant:car-pieces — a car is still drawn in three pieces"
+      kind: guard
+      proof: "unit test: a car is drawn in three pieces: the body, the lamps and all four wheels"
+    - claim: "invariant:match-replay — a match without training still replays exactly as before"
+      kind: guard
+      proof: "unit test: WRECK-T24: a match without training replays exactly as before"
+    - claim: "invariant:twin-paint — a second gunner of the same car still wears a darker paint than the first"
+      kind: guard
+      proof: "unit test: WRECK-T68: a second gunner of the same car wears a darker paint than the first"
+    - claim: "invariant:one-view-handoff — a city scene given a new square still keeps its canvas, materials and graphics level"
+      kind: guard
+      proof: "unit test: WRECK-T33: a city scene given a new square keeps its canvas, materials and graphics level"
+    - claim: "Earned cosmetics are drawn on the car's body, inside the plain car's outline and in the same three draw calls"
+      proof: "unit test: WRECK-T75: earned cosmetics are drawn on the car inside its outline"
+    - claim: "The player's car wears the cosmetics its mastery has earned, and no bot wears any"
+      proof: "unit test: WRECK-T75: a player's car wears the cosmetics its mastery has earned, and no bot does"
+    - claim: "A match, a restarted match and a World Drive start with the car's earned cosmetics"
+      proof: "unit test: WRECK-T75: a match and a World Drive start with the car's earned cosmetics"
+    - claim: "The app reads the earned cosmetics for the match it starts (the runtime call site)"
+      proof: "grep: carCosmetics( in src/App.tsx"
+    - claim: "The city battle hands the player's cosmetics to the city scene that builds the car (the runtime call site)"
+      proof: "grep: playerCosmetics={cosmetics} in src/game/VehicleScene.tsx"
+  falsifier: |
+    Each of these should fail a test:
+    - Leave the cosmetics as words only: the match test finds no cosmetics passed to CityBattle, and the scene test finds no gold on the player's car.
+    - Draw the cosmetics on every car of the player's kind: the scene test finds gold on the Rival's body.
+    - Paint the accent stripe gold too, or the body: the outline test finds no accent colour, or the WRECK-T68 paint guard fails.
+    - Make the decal stand proud of the door: the bounding-box check fails.
+    - Draw the decal as its own mesh: the three-pieces check fails.
+    - Add the profile to the match effect's dependencies: the match test sees a saved result restart the running match.
+    - Count test-drive results: carCosmetics gives a cosmetic for test drives.
+  note: |
+    Filed by the architect (PLAN expand) for roadmap Decided goal 3, the mastery part. It draws only and leaves src/sim alone, so no trace hash moves. Left out on purpose: the earned cosmetics on the start screen's flat car preview (src/game/VehicleScene.tsx VehicleScene, src/ui/StartScreen.tsx), new cosmetics or thresholds, and favourite places in the backup, which WRECK-T22's private-favourites invariant leaves to the owner. Any of these can be a later task if a play report asks for it. Physical-device frame-rate receipts stay with WRECK-T6.
