@@ -38,22 +38,37 @@
 
 .start { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.25rem; margin-top: 1.25rem; padding-bottom: 5.5rem; }
 .start h2, .start-loading h2, .start-refused h2 { font-family: 'Barlow Condensed', Impact, sans-serif; text-transform: uppercase; margin: 0 0 .5rem; }
-.picker-map { width: 100%; height: min(52vh, 420px); min-height: 260px; border: 2px solid #47604c; border-radius: 12px; overflow: hidden; touch-action: none; }
+/* A pinch zooms the map and never the page (see ui/page-zoom.ts). On a page that is enlarged anyway, every touch moves the page, so there is a way back. */
+html, body { touch-action: pan-x pan-y; }
+/* The search, the map and the selected place fit on one screen together, above the Play bar. */
+.picker-frame { position: relative; height: clamp(200px, 100vh - 22rem, 420px); height: clamp(200px, 100svh - 22rem, 420px); border: 2px solid #47604c; border-radius: 12px; overflow: hidden; scroll-margin: 7.5rem 0 8.5rem; }
+.picker-map { width: 100%; height: 100%; touch-action: none; }
+.page-enlarged .picker-frame * { touch-action: pan-x pan-y !important; }
+html.page-pinch, .page-pinch body, .page-pinch .picker-frame * { touch-action: auto !important; }
+.page-enlarged .picker-map { pointer-events: none; }
+.picker-frame .maplibregl-ctrl-group button { width: 44px; height: 44px; min-height: 0; padding: 0; }
+.picker-back { position: absolute; z-index: 3; top: .6rem; left: .6rem; min-height: 2.75rem; padding: .5rem .9rem; font-weight: 700; }
+.picker-unshown { position: absolute; inset: 0; z-index: 3; display: grid; place-content: center; justify-items: center; gap: .75rem; padding: 1rem; text-align: center; background: rgba(8, 13, 10, .86); }
+.picker-unshown p { margin: 0; max-width: 26rem; font-size: .9rem; line-height: 1.45; overflow-wrap: anywhere; }
+.picker-unshown button { min-height: 2.75rem; padding: .5rem 1.25rem; text-align: center; font-weight: 700; }
 .picker-note, .picked, .place-search-credit, .place-search-note { font-size: .8rem; color: #bcc7b8; margin: .5rem 0; }
 .picker-problem { padding: .75rem; border: 2px solid #e88b43; border-radius: 12px; font-size: .9rem; }
 .place-chips { display: flex; flex-wrap: wrap; gap: .5rem; margin: .5rem 0; }
 .place-chips button, .place-results button { min-height: 2.75rem; padding: .5rem .8rem; }
 .place-selection { display: flex; align-items: center; justify-content: space-between; gap: .5rem 1rem; flex-wrap: wrap; }
 .favourite-star { min-height: 2.75rem; padding: .5rem .8rem; }
-.favourite-star span { font-size: 1.2em; }
+.favourite-star span { display: inline; font-size: 1.2em; }
 .favourite-star[aria-pressed="true"] { color: #f8c27b; border-color: #e88b43; }
 .favourite-places h3 { margin: .75rem 0 0; font-size: .85rem; }
 .place-search label { display: block; font-size: .7rem; letter-spacing: .12em; text-transform: uppercase; color: #a9b99f; margin-bottom: .35rem; }
 .place-search-row { display: flex; gap: .5rem; }
 .place-search-row input { flex: 1; min-width: 0; min-height: 2.75rem; padding: .5rem .75rem; font: inherit; color: inherit; background: #131c16; border: 1px solid #3a4e3e; border-radius: 4px; }
-.place-search-row button { min-width: 6rem; }
-.place-results { list-style: none; margin: .5rem 0; padding: 0; display: grid; gap: .4rem; }
-.place-results button { width: 100%; }
+.place-search-row button { min-width: 6rem; min-height: 2.75rem; padding: .5rem .8rem; text-align: center; }
+/* One row that slides sideways, so other matches never push the map off the screen. */
+.place-results { list-style: none; margin: .5rem 0; padding: 0 0 .25rem; display: flex; gap: .5rem; overflow-x: auto; }
+.place-results li { flex: none; max-width: min(17rem, 80%); }
+.place-results button { width: 100%; height: 100%; font-size: .85rem; }
+.place-results button[aria-pressed="true"] { border-color: #e88b43; background: #3b2e1f; }
 .difficulty { margin: 1.25rem 0 0; padding: 0; border: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .5rem; }
 .difficulty legend { padding: 0; margin-bottom: .5rem; font-size: .7rem; letter-spacing: .12em; text-transform: uppercase; color: #a9b99f; }
 .difficulty-option { position: relative; display: block; min-height: 4rem; padding: .7rem .6rem; background: #19271e; border: 1px solid #3a4e3e; border-radius: 4px; cursor: pointer; }
@@ -82,7 +97,8 @@
 .results-share { display: grid; gap: .35rem; justify-items: center; }
 .results-share button { min-height: 2.75rem; padding: .5rem 1.25rem; font-size: 1rem; text-align: center; }
 .share-hint, .share-status { font-size: .8rem; font-weight: 600; color: #bcc7b8; }
-.share-link { width: min(90%, 28rem); min-height: 2.75rem; padding: .5rem; font-size: .8rem; }
+/* An iPhone enlarges the page for a field with text under 16px, and leaves it enlarged. */
+.share-link { width: min(90%, 28rem); min-height: 2.75rem; padding: .5rem; font-size: 1rem; }
 .challenge { max-width: 640px; margin: 1rem auto 0; padding: .75rem 1rem; border: 1px solid #e88b43; border-radius: 12px; background: #3b2e1f; }
 .challenge p { margin: 0 0 .5rem; font-weight: 600; overflow-wrap: anywhere; }
 .challenge-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
@@ -99,7 +115,7 @@
 .backup { margin-top: 1rem; }
 .backup summary { min-height: 2.75rem; display: flex; align-items: center; cursor: pointer; font-weight: 600; color: #e9ecdf; }
 .backup label { display: grid; gap: .35rem; margin: .75rem 0; }
-.backup textarea { width: 100%; font: .75rem ui-monospace, monospace; color: inherit; background: #101914; border: 1px solid #3a4e3e; border-radius: 4px; padding: .5rem; }
+.backup textarea { width: 100%; font: 1rem ui-monospace, monospace; color: inherit; background: #101914; border: 1px solid #3a4e3e; border-radius: 4px; padding: .5rem; }
 
 @media (max-width: 600px) and (orientation: portrait) {
   .action-fire { width: 5.25rem; height: 5.25rem; font-size: 1rem; }
@@ -251,6 +267,19 @@ main:has(.drive) { height: 100vh; height: 100dvh; padding-block: 0; overflow: hi
   .hud-car { width: 13rem; }
   .play-bar { padding-block: .3rem max(.3rem, env(safe-area-inset-bottom)); }
   .play-bar .play { min-height: 2.75rem; padding-block: .3rem; }
+  /* The map on one side and the rest on the other, so a thumb can scroll past the map. */
+  .place-picker { display: grid; grid-template: "map head" auto "map search" auto "map more" 1fr / minmax(0, 1.15fr) minmax(0, 1fr); column-gap: 1rem; }
+  .place-picker > h2 { grid-area: head; }
+  .place-picker > .place-search { grid-area: search; }
+  .place-picker > .picker { grid-area: map; }
+  .place-picker > .place-more { grid-area: more; }
+  .picker-frame { height: clamp(160px, 100vh - 8rem, 420px); height: clamp(160px, 100svh - 8rem, 420px); scroll-margin: .5rem 0 4rem; }
+  /* The name moves up between the two links, so the map and the search are there without scrolling. */
+  main:has(.start) { padding-top: max(.6rem, env(safe-area-inset-top)); }
+  main:has(.start) > .intro { height: 0; padding: 0; text-align: center; }
+  main:has(.start) > .intro :is(.eyebrow, .lede) { display: none; }
+  main:has(.start) > .intro h1 { font-size: 2rem; transform: translateY(-100%); pointer-events: none; }
+  .start { margin-top: .6rem; }
   .results { gap: .35rem; padding-block: .5rem; }
   .results .results-title { font-size: 2.6rem; }
   .results-fight { grid-auto-flow: column; align-items: center; gap: 1rem; }
@@ -285,3 +314,9 @@ main:has(.drive) { height: 100vh; height: 100dvh; padding-block: 0; overflow: hi
   .action kbd { display: block; margin-top: .15rem; font: 600 .72rem Barlow, sans-serif; letter-spacing: 0; text-transform: none; color: #c9d4c2; }
 }
 @media (prefers-reduced-motion: reduce) { .hud-critical .hud-health, .lock-on, .ram-warning, .missile-warning, .radar-locking, .results, .callout span { animation: none; } }
+/* Less of a title page on a phone held upright, so more of the map is there at once. */
+@media (max-width: 600px) and (orientation: portrait) {
+  .intro { padding-top: 24px; }
+  .lede { margin-top: 12px; font-size: 17px; }
+  .lede br { display: none; }
+}

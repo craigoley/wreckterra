@@ -14,6 +14,8 @@ import type { LatLon } from "../maps/city-cache";
 import type { CityData } from "../maps/city-compiler";
 import { LIVE_HALF_SIZE_M, OPENMAPTILES_ATTRIBUTION, liveCityPointProblem, type LiveCityFailureKind, type LiveCityOutcome } from "../maps/tile-city";
 import { DEFAULT_MENU_DIFFICULTY, DIFFICULTIES, isDifficulty, type Difficulty } from "../sim/difficulty";
+import { watchTaps } from "./map-taps";
+import { useBarOnScreen } from "./page-zoom";
 import type { Place, PlaceSearch } from "./place-search";
 
 /* ------------------------------------------------------------------ places */
@@ -149,6 +151,8 @@ export interface StartFlow {
   pinnedAvailable: boolean;
   pick(place: Place, fly: boolean): void;
   pickFavourite(place: Place): void;
+  /** The player asks to see the selected place on the map, a favourite included. */
+  showPicked(): void;
   toggleFavourite(place: Place): void;
   /** Request a live match from Play. */
   play(place: Place): void;
@@ -248,6 +252,11 @@ export function useStartFlow(deps: StartFlowDeps): StartFlow {
     },
     // Keep saved coordinates out of the network-backed map, including when it remounts after Cancel.
     pickFavourite: (place) => setPicked({ place, fly: false }),
+    showPicked: () => {
+      const next = { place: picked.place, fly: true };
+      setPicked(next);
+      setMapPicked(next);
+    },
     toggleFavourite: (place) => {
       const remaining = favourites.filter((favourite) => !samePlace(favourite, place));
       const next = remaining.length < favourites.length ? remaining : [place, ...remaining].slice(0, MAX_FAVOURITES);
@@ -320,12 +329,16 @@ export function useStartFlow(deps: StartFlowDeps): StartFlow {
 
 /* ------------------------------------------------------------------ the map */
 
+/** How close the map comes to a place it goes to: near enough to see the play area, far enough to see what is around it. */
+const NEAR_ZOOM = 13;
+const NEAREST_ZOOM = 15;
+
 export interface PickerMap {
   /** Move the pin and the preview square to a point; `fly` also pans the map there. */
   show(point: LatLon, fly: boolean): void;
   destroy(): void;
 }
-export interface MapOptions { center: LatLon; onPick(point: LatLon): void; onProblem(message: string): void }
+export interface MapOptions { center: LatLon; onPick(point: LatLon): void; onProblem(message: string): void; /** True while the player touches the map or a tap waits for its pin; false once the map is left alone. */ onBusy?(busy: boolean): void; /** The pin came into view, or left it. */ onPinInView?(inView: boolean): void }
 export type MapFactory = (element: HTMLElement, options: MapOptions) => Promise<PickerMap>;
 
 function webglAvailable(): boolean {
@@ -334,7 +347,7 @@ function webglAvailable(): boolean {
 
 /** The real map: MapLibre GL with OpenFreeMap's liberty style (no API key), loaded on demand. */
 export const createMapLibreMap: MapFactory = async (element, options) => {
-  const [{ Map: MapLibreMap, Marker, setWorkerUrl }, worker] = await Promise.all([
+  const [{ Map: MapLibreMap, Marker, NavigationControl, setWorkerUrl }, worker] = await Promise.all([
     import("maplibre-gl"),
     // MapLibre 6 looks for its worker beside its own module; once bundled, that file is not there, so hand it the
     // worker Vite emitted as an asset.
@@ -348,7 +361,13 @@ export const createMapLibreMap: MapFactory = async (element, options) => {
     center: [options.center.lon, options.center.lat],
     zoom: 11,
     attributionControl: { compact: true },
+    // North stays up and the view stays straight down: a pinch to zoom must not turn the map by accident.
+    dragRotate: false,
+    touchPitch: false,
   });
+  map.touchZoomRotate.disableRotation();
+  map.keyboard.disableRotation();
+  map.addControl(new NavigationControl({ showCompass: false }), "top-right");
   const marker = new Marker({ color: "#e88b43" });
   let ready = false;
   let latest: LatLon | null = null;
@@ -368,23 +387,46 @@ export const createMapLibreMap: MapFactory = async (element, options) => {
     ready = true;
     draw();
   });
-  map.on("click", (event: { lngLat: { lat: number; lng: number } }) => options.onPick(normalisePoint({ lat: event.lngLat.lat, lon: event.lngLat.lng })));
+  const taps = watchTaps(map, {
+    onTap: ({ lat, lng }) => options.onPick(normalisePoint({ lat, lon: lng })),
+    onBusy: (busy) => options.onBusy?.(busy),
+  });
+  const lookForPin = () => { if (latest) options.onPinInView?.(map.getBounds().contains([latest.lon, latest.lat])); };
+  map.on("moveend", lookForPin);
   map.on("error", () => { if (!ready) options.onProblem("The map style could not be loaded. You can still pick a suggested place or search by name."); });
   return {
     show(point, fly) {
+      taps.forget();
       latest = point;
       draw();
-      if (fly) map.flyTo({ center: [point.lon, point.lat], zoom: Math.max(map.getZoom(), 13) });
+      if (!fly) {
+        lookForPin();
+        return;
+      }
+      map.flyTo({ center: [point.lon, point.lat], zoom: Math.min(NEAREST_ZOOM, Math.max(map.getZoom(), NEAR_ZOOM)) });
+      options.onPinInView?.(true);
     },
-    destroy() { marker.remove(); map.remove(); },
+    destroy() { taps.stop(); marker.remove(); map.remove(); },
   };
 };
 
-function PlacePicker({ picked, onPick, createMap }: { picked: PickedPlace; onPick: (point: LatLon) => void; createMap: MapFactory | null }) {
+function PlacePicker({ picked, unshown, onShow, onBusy, onPick, createMap }: {
+  picked: PickedPlace;
+  /** The selected favourite, while the map still shows the place before it: a saved spot reaches the map only when the player asks. */
+  unshown: Place | null;
+  onShow: () => void;
+  onBusy: (busy: boolean) => void;
+  onPick: (point: LatLon) => void;
+  createMap: MapFactory | null;
+}) {
+  const frame = useRef<HTMLDivElement>(null);
+  const [pinInView, setPinInView] = useState(true);
   const host = useRef<HTMLDivElement>(null);
   const handle = useRef<PickerMap | null>(null);
   const onPickRef = useRef(onPick);
   onPickRef.current = onPick;
+  const onBusyRef = useRef(onBusy);
+  onBusyRef.current = onBusy;
   const latest = useRef(picked);
   latest.current = picked;
   const [problem, setProblem] = useState<string | null>(createMap ? null : "The world map needs WebGL, which this device does not offer. Pick a suggested place or search by name.");
@@ -392,25 +434,62 @@ function PlacePicker({ picked, onPick, createMap }: { picked: PickedPlace; onPic
   useEffect(() => {
     if (!createMap || !host.current) return undefined;
     let gone = false;
-    createMap(host.current, { center: latest.current.place, onPick: (point) => onPickRef.current(point), onProblem: setProblem })
+    const center = latest.current.place;
+    createMap(host.current, { center, onBusy: (busy) => onBusyRef.current(busy), onPick: (point) => onPickRef.current(point), onProblem: setProblem, onPinInView: setPinInView })
       .then((map) => {
         if (gone) { map.destroy(); return; }
         handle.current = map;
-        map.show(latest.current.place, false);
+        // The player may have picked another place while the map was still loading.
+        map.show(latest.current.place, latest.current.place !== center);
       }, (error: unknown) => { if (!gone) setProblem(`The world map could not start (${error instanceof Error ? error.message : String(error)}). Pick a suggested place or search by name.`); });
     return () => { gone = true; handle.current?.destroy(); handle.current = null; };
   }, [createMap]);
 
-  useEffect(() => { handle.current?.show(picked.place, picked.fly); }, [picked]);
+  const shown = useRef(picked);
+  useEffect(() => {
+    handle.current?.show(picked.place, picked.fly);
+    // A place picked from the search or a list may be far down the page: bring the map back, so the player sees where it is.
+    if (picked.fly && shown.current !== picked) {
+      const reduced = typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      frame.current?.scrollIntoView?.({ block: "nearest", behavior: reduced ? "auto" : "smooth" });
+    }
+    shown.current = picked;
+  }, [picked]);
 
   return <div className="picker">
     {problem ? <p role="alert" className="picker-problem">{problem}</p> : null}
-    <div ref={host} className="picker-map" role="application" aria-label="World map: tap to drop a pin" hidden={!createMap} />
+    <div ref={frame} className="picker-frame" hidden={!createMap}>
+      <div ref={host} className="picker-map" role="application" aria-label="World map: tap to drop a pin" inert={unshown !== null} />
+      {unshown ? <div className="picker-unshown">
+        <p>{unshown.name} is a favourite. The map service learns where it is only if you show it here. Play works either way.</p>
+        <button type="button" onClick={onShow}>Show on the map</button>
+      </div> : pinInView ? null : <button type="button" className="picker-back" onClick={onShow}>Back to the pin</button>}
+    </div>
     <p className="picker-note">Tap the map to drop a pin. The orange square is the {LIVE_HALF_SIZE_M * 2} m play area. {OPENMAPTILES_ATTRIBUTION}.</p>
   </div>;
 }
 
 /* ------------------------------------------------------------------ the screen */
+
+/**
+ * What the player does with the map while a search runs: how often they picked a place (the same one again included), and
+ * whether they are touching the map now. An answer waits for the touch to end: until then it may still become a pick,
+ * and a map that is being moved goes nowhere else.
+ */
+class Picks {
+  count = 0;
+  private busy: Promise<void> | null = null;
+  private calm: () => void = () => undefined;
+  touch(busy: boolean): void {
+    this.calm();
+    this.busy = busy ? new Promise((resolve) => { this.calm = resolve; }) : null;
+  }
+  /** Once the map is left alone: did the player pick nothing since `before`? */
+  async noneSince(before: number): Promise<boolean> {
+    while (this.busy) await this.busy;
+    return this.count === before;
+  }
+}
 
 type Mode = "touch" | "keyboard";
 
@@ -427,7 +506,15 @@ function ControlsCard({ mode }: { mode: Mode }) {
   </section>;
 }
 
-function PlaceSearchBox({ search, onPick }: { search: PlaceSearch; onPick: (place: Place) => void }) {
+function PlaceSearchBox({ search, picked, picks, onPick }: {
+  search: PlaceSearch;
+  picked: Place;
+  picks: Picks;
+  onPick: (place: Place) => void;
+}) {
+  const input = useRef<HTMLInputElement>(null);
+  const here = useRef(false);
+  useEffect(() => { here.current = true; return () => { here.current = false; }; }, []);
   const [query, setQuery] = useState("");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
@@ -438,25 +525,31 @@ function PlaceSearchBox({ search, onPick }: { search: PlaceSearch; onPick: (plac
     if (busy) return;
     setBusy(true);
     setMessage(null);
-    search.search(query).then((result) => {
+    // The answer belongs on the map, so the keyboard makes room for it.
+    if (query.trim()) input.current?.blur();
+    const before = picks.count;
+    search.search(query).catch((error: unknown) => ({ ok: false as const, reason: `The place search failed (${error instanceof Error ? error.message : String(error)}).` })).then(async (result) => {
+      // The results push the map down the page, so they too wait until no finger is on it.
+      const none = await picks.noneSince(before);
+      if (!here.current) return;
       setBusy(false);
-      if (result.ok) { setPlaces(result.places); setMessage(null); } else { setPlaces([]); setMessage(result.reason); }
-    }, (error: unknown) => {
-      setBusy(false);
-      setPlaces([]);
-      setMessage(`The place search failed (${error instanceof Error ? error.message : String(error)}).`);
+      setPlaces(result.ok ? result.places : []);
+      setMessage(result.ok ? null : result.reason);
+      // Go to the best match at once, unless the player picked something else while the search ran.
+      const best = result.ok ? result.places[0] : undefined;
+      if (best && none) onPick(best);
     });
   };
   return <div className="place-search">
     <form role="search" onSubmit={submit}>
       <label htmlFor="place-query">Search for a place</label>
       <div className="place-search-row">
-        <input id="place-query" type="search" value={query} placeholder="Paris, Lagos, Osaka…" autoComplete="off" onChange={(event) => setQuery(event.target.value)} />
+        <input ref={input} id="place-query" enterKeyHint="search" type="search" value={query} placeholder="Paris, Lagos, Osaka…" autoComplete="off" onChange={(event) => setQuery(event.target.value)} />
         <button type="submit" disabled={busy}>{busy ? "Searching…" : "Search"}</button>
       </div>
     </form>
     {message ? <p role="status" className="place-search-note">{message}</p> : null}
-    {places.length > 0 ? <ul className="place-results" aria-label="Search results">{places.map((place) => <li key={`${place.lat},${place.lon},${place.name}`}><button type="button" onClick={() => onPick(place)}>{place.name}</button></li>)}</ul> : null}
+    {places.length > 0 ? <ul className="place-results" aria-label="Search results">{places.map((place) => <li key={`${place.lat},${place.lon},${place.name}`}><button type="button" aria-pressed={place === picked} onClick={() => onPick(place)}>{place.name}</button></li>)}</ul> : null}
     <p className="place-search-credit">{search.attribution}</p>
   </div>;
 }
@@ -497,6 +590,8 @@ export function StartScreen({ flow, search, selected, onSelectVehicle, createMap
   const [mode] = useState(controlsMode);
   const [factory] = useState<MapFactory | null>(() => createMap ?? (webglAvailable() ? createMapLibreMap : null));
   const { phase, picked } = flow;
+  const bar = useBarOnScreen();
+  const [picks] = useState(() => new Picks());
   const panel = useRef<HTMLElement>(null);
   const panelHeading = useRef<HTMLHeadingElement>(null);
   const panelPhase = phase.name === "loading" || phase.name === "refused" ? phase.name : null;
@@ -530,11 +625,13 @@ export function StartScreen({ flow, search, selected, onSelectVehicle, createMap
     </section>;
   }
 
-  const choose = (place: Place) => flow.pick(place, true);
+  const choose = (place: Place) => { picks.count += 1; flow.pick(place, true); };
+  const { lat, lon } = flow.mapPicked.place;
+  const onMap = picked.place.lat === lat && picked.place.lon === lon;
   const isFavourite = flow.favourites.some((place) => samePlace(place, picked.place));
   const level = DIFFICULTIES.find(({ id }) => id === flow.difficulty)?.label;
   return <section className="start" aria-label="Start screen">
-    <div className="play-bar">
+    <div className="play-bar" style={bar}>
       <p className="play-choice">
         <span className="play-place">{picked.place.name}</span>
         <span className="visually-hidden"> · </span>
@@ -544,16 +641,17 @@ export function StartScreen({ flow, search, selected, onSelectVehicle, createMap
     </div>
     <section className="place-picker" aria-label="Choose a place" onFocusCapture={onSeekPlace} onPointerDownCapture={onSeekPlace}>
       <h2>Where to?</h2>
-      <PlacePicker picked={flow.mapPicked} createMap={factory} onPick={(point) => flow.pick({ ...point, name: describePoint(point) }, false)} />
-      <div className="place-selection">
+      <PlaceSearchBox search={search} picks={picks} picked={picked.place} onPick={choose} />
+      <PlacePicker picked={flow.mapPicked} unshown={onMap ? null : picked.place} onShow={flow.showPicked} onBusy={(busy) => picks.touch(busy)} createMap={factory} onPick={(point) => { picks.count += 1; flow.pick({ ...point, name: describePoint(point) }, false); }} />
+      <div className="place-more"><div className="place-selection">
         <p className="picked" aria-live="polite">Selected place: <strong>{picked.place.name}</strong></p>
         <button type="button" className="favourite-star" aria-label="Favourite selected place" aria-pressed={isFavourite}
           onClick={() => flow.toggleFavourite(picked.place)}><span aria-hidden="true">{isFavourite ? "★" : "☆"}</span> Favourite</button>
       </div>
       <div className="place-chips" role="group" aria-label="Suggested places">{SUGGESTED_PLACES.map((place) => <button key={place.name} type="button" onClick={() => choose(place)}>{place.name}</button>)}</div>
       {flow.recent.length > 0 ? <div className="place-chips" role="group" aria-label="Recent places">{flow.recent.map((place) => <button key={`${place.lat},${place.lon}`} type="button" onClick={() => choose(place)}>{place.name}</button>)}</div> : null}
-      <FavouritePlaces places={flow.favourites} onPick={flow.pickFavourite} />
-      <PlaceSearchBox search={search} onPick={choose} />
+      <FavouritePlaces places={flow.favourites} onPick={(place) => { picks.count += 1; flow.pickFavourite(place); }} />
+      </div>
     </section>
     <section className="garage" aria-label="Vehicle garage"><VehicleScene vehicle={vehicle} />
       <div className="vehicle-heading"><div><p className="eyebrow">Your ride</p><h2>{vehicle.name}</h2></div><p>{vehicle.role}</p></div>
