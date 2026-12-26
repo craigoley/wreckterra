@@ -15,6 +15,7 @@
     - tests/unit/bot-shockwave.test.ts
     - tests/unit/world-drive.test.tsx
     - tests/unit/city-ramps.test.tsx
+    - "tests/unit/combat-slice.test.ts"
   status: queued
   attempts: 0
   rationale: |
