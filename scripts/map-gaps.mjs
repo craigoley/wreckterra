@@ -13,6 +13,7 @@ import { runnerImport } from "vite";
 const load = async (path) => (await runnerImport(path, { configFile: false, logLevel: "error" })).module;
 const { readTheme } = await load("./src/maps/detail-tiles.ts");
 const { decodeScenery } = await load("./src/maps/scenery-tiles.ts");
+const { pointInRing, segmentsIntersect } = await load("./src/maps/city-compiler.ts");
 const { LIVE_HALF_SIZE_M, squareBox, tilePointToLonLat } = await load("./src/maps/tile-city.ts");
 
 /** Old and new, dense and empty, by a river, at the sea and on a plain, on five continents. */
@@ -26,6 +27,15 @@ const PLACES = {
 const FROM_MAP_TILES = /^(water\/(?!physical)|land_use\/park\/|land\/forest\/).*\(area\)$|^infrastructure\/(bridge\/bridge|pier\/pier) \(line\)$/;
 const SHAPES = ["?", "point", "line", "area"];
 
+/** Whether any of a shape lies in the square: a corner of it, a line that crosses it, or an area that holds it whole. */
+function touches({ west, east, south, north }, parts, shape) {
+  if (parts.flat().some(([x, y]) => x > west && x < east && y > south && y < north)) return true;
+  const corners = [[west, south], [east, south], [east, north], [west, north]];
+  if (parts.some((part) => part.slice(1).some((b, i) => corners.some((c, k) => segmentsIntersect(part[i], b, c, corners[(k + 1) % 4]))))) return true;
+  // Inside a hole counts twice, once for the area and once for the hole.
+  return shape === "area" && parts.filter((ring) => pointInRing([(west + east) / 2, (south + north) / 2], ring)).length % 2 === 1;
+}
+
 const kinds = new Map();
 let placesRead = 0;
 for (const [place, [lat, lon]] of Object.entries(PLACES)) {
@@ -34,12 +44,10 @@ for (const [place, [lat, lon]] of Object.entries(PLACES)) {
     const drawn = new Set(decodeScenery(bytes, tile).map((f) => f.id));
     return Object.entries(new VectorTile(new PbfReader(bytes)).layers).flatMap(([name, layer]) => Array.from({ length: layer.length }, (_, i) => {
       const feature = layer.feature(i);
-      const inside = feature.loadGeometry().flat().some((p) => {
-        const [x, y] = tilePointToLonLat(tile, p.x, p.y, layer.extent);
-        return x > box.west && x < box.east && y > box.south && y < box.north;
-      });
+      const shape = SHAPES[feature.type];
+      const parts = feature.loadGeometry().map((part) => part.map((p) => tilePointToLonLat(tile, p.x, p.y, layer.extent)));
       const { id, subtype, class: kind } = feature.properties;
-      return inside ? { id, kind: `${name}/${subtype}/${kind ?? "any"} (${SHAPES[feature.type]})`, drawn: drawn.has(String(id)) } : null;
+      return touches(box, parts, shape) ? { id, kind: `${name}/${subtype}/${kind ?? "any"} (${shape})`, drawn: drawn.has(String(id)) } : null;
     }).filter(Boolean));
   });
   if (!read) { console.error(`${place}: the maps could not be read`); process.exitCode = 1; continue; }
