@@ -15,9 +15,11 @@ export const FINISH_POINTS = 1;
 export const WIN_BONUS_POINTS = 2;
 /** Garage points that unlock each vehicle. */
 export const UNLOCK_POINTS: Readonly<Record<VehicleKind, number>> = { switchback: 0, rivet: 3, voltage: 9 };
+export const ROAD_WORN_DECAL = "Road-worn decal";
+export const GOLD_TRIM = "Gold trim";
 export const COSMETICS: readonly { mastery: number; name: string }[] = [
-  { mastery: 3, name: "Road-worn decal" },
-  { mastery: 12, name: "Gold trim" },
+  { mastery: 3, name: ROAD_WORN_DECAL },
+  { mastery: 12, name: GOLD_TRIM },
 ];
 /** How far a vehicle's armour times top speed may sit from the starter's, as a fraction. */
 export const SIDEGRADE_TOLERANCE = 0.15;
@@ -82,6 +84,11 @@ export function garageView(profile: Profile, specs: Readonly<Record<VehicleKind,
       cosmetics: COSMETICS.filter((c) => mastery >= c.mastery).map((c) => c.name),
     };
   });
+}
+
+/** The cosmetics a vehicle has earned, which the car wears in a match. A test drive earns no mastery, so none. */
+export function carCosmetics(profile: Profile, vehicle: VehicleKind): string[] {
+  return garageView(profile).find((row) => row.id === vehicle)?.cosmetics ?? [];
 }
 
 /** A stamp for each curated place won, and one for lasting a whole match clock. */
