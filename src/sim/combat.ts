@@ -80,7 +80,7 @@ const RAMP_MIN_SPEED = 6;
 export const RAMP_AIR_TICKS = 40;
 const BOOST_TICKS = 90;
 const SHOCKWAVE_RADIUS = 10;
-const SHOCKWAVE_DAMAGE = 22;
+export const SHOCKWAVE_DAMAGE = 22;
 const REPAIR_AMOUNT = 35;
 const EVENT_CAP = 1024;
 /** How long a bot's turn to shoot lasts, and how much further away it counts as when the next turns are dealt. */
@@ -800,7 +800,7 @@ function createMatch(place: Place, options: CombatOptions, freeDrive: CombatOpti
         other.x += nx * 2.5;
         other.z += nz * 2.5;
         place.settle(other);
-        damage(other, SHOCKWAVE_DAMAGE, car.playerId, "special", other.x, other.z);
+        damage(other, Math.round(SHOCKWAVE_DAMAGE * (car.bot ? rules.botDamageScale : 1)), car.playerId, "special", other.x, other.z);
       }
     }
   }

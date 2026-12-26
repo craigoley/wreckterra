@@ -262,8 +262,11 @@ describe("WRECK-T10: original arena combat match", () => {
     expect(idle.snapshot().vehicles).toEqual(frozen);
 
     // A fighting player can win: the last car running ends the match as a win.
-    const winner = createCombatMatch({ seed: 5, playerVehicle: "switchback" });
-    const winEvents = autopilot(winner, 300);
+    const winner = createCombatMatch({ seed: 5, playerVehicle: "rivet" });
+    const winEvents = autopilot(winner, 300, (command, s) => ({
+      ...command,
+      special: player(s).specialCooldown === 0 && s.vehicles.some((car) => car.bot && car.alive && Math.hypot(car.x - player(s).x, car.z - player(s).z) < 8),
+    }));
     const won = winner.snapshot();
     expect(won.match).toMatchObject({ status: "won", reason: "last-car-running", botsAlive: 0 });
     expect(won.match.endedTick).toBeLessThanOrEqual(MATCH_TICKS);
