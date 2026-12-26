@@ -134,7 +134,7 @@ describe("scenery from the map", () => {
 
   it("brings a beach down to the water without a wall, and keeps the wall at a quay", () => {
     // The map's sand ends 20 m short of the river, which begins at x = 50.
-    const sand: MappedScenery = { kind: "ground", id: "beach", surface: "sand", outlines: [box(100, 200, 30, 60).map(ll)] };
+    const sand: MappedScenery = { kind: "ground", id: "beach", surface: "sand", beach: true, outlines: [box(100, 200, 30, 60).map(ll)] };
     const { scenery } = build(tiles(town, [sand]));
     const dry = scenery!.ground!.find((g) => g.kind === "sand")!.polygons;
     expect(inPolygons([100, 200], dry)).toBe(true);
@@ -154,6 +154,13 @@ describe("scenery from the map", () => {
     const inland = build(tiles(town, [{ ...sand, outlines: [box(-250, 100, 10, 10).map(ll)] }])).scenery!;
     expect(inland.shore).toBeUndefined();
     expect(inland.banks).toEqual(build(tiles(town, [])).scenery!.banks);
+    // Nor does a sandpit beside the river turn the bank into a beach.
+    const { beach: _, ...pit } = sand;
+    const park = build(tiles(town, [pit])).scenery!;
+    expect(inPolygons([100, 200], park.ground!.find((g) => g.kind === "sand")!.polygons)).toBe(true);
+    expect(inPolygons([60, 200], park.ground!.find((g) => g.kind === "sand")!.polygons)).toBe(false);
+    expect(park.shore).toBeUndefined();
+    expect(park.banks).toEqual(inland.banks);
   });
 
   it("plants a mapped row of trees along its line, and not again beside its own trees", () => {
@@ -218,6 +225,8 @@ describe("scenery from the map", () => {
       "statue a", "fountain c", "lamp lamp", "light light", "ground car park", "bridge f", "tree g", "row row", "ground beach", "ground square", "ground lawn", "ground tennis", "ground football", "ground volleyball",
     ]);
     expect(found.flatMap((f) => (f.kind === "ground" ? [f.surface] : []))).toEqual(["parking", "sand", "paving", "grass", "court", "turf", "sand"]);
+    // Only a beach belongs to the water; a volleyball court has sand too.
+    expect(found.filter((f) => "beach" in f).map((f) => f.id)).toEqual(["beach"]);
     expect(found[0]).toMatchObject({ type: "statue", height: 6 });
     expect(found.find((f) => f.id === "f")).toMatchObject({ structure: "suspension", colour: expect.stringMatching(/^#/) });
   });

@@ -66,7 +66,7 @@ export function decodeScenery(bytes: Uint8Array, tile: TileCoord): MappedScenery
       if (feature.type !== 3 && p.class !== "artwork" && p.class !== "fountain") continue;
       const tags = tagsOf(p.source_tags);
       const surface = feature.type === 3 ? groundOf(name, p, tags) : null;
-      if (surface) { features.push({ kind: "ground", id, surface, outlines: outlines() }); continue; }
+      if (surface) { features.push({ kind: "ground", id, surface, outlines: outlines(), ...(p.class === "beach" ? { beach: true as const } : {}) }); continue; }
       if (name !== "infrastructure") continue;
       const height = mapNumber(p.height ?? tags.height);
       if (p.class === "artwork" && feature.type === 1) {
