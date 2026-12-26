@@ -102,6 +102,11 @@ export class MeshBuilder {
     if (r1 > 1e-6) this.face(Array.from({ length: corners }, (_, i) => at(r1, y1, i)), [0, 1, 0]);
   }
 
+  /** How many corners have been added so far. */
+  get size(): number {
+    return this.positions.length / 3;
+  }
+
   get empty(): boolean {
     return this.indices.length === 0;
   }
