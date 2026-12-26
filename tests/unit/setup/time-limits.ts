@@ -8,3 +8,9 @@ const CITY_TESTS = /\/tests\/unit\/city-(?:combat|compiler)\.test\.ts$/;
 export function testTimeLimit(path: string): number | undefined {
   return CITY_TESTS.test(path) ? undefined : 30_000;
 }
+
+/**
+ * How long a `findBy` or `waitFor` waits for the screen. Testing Library's own limit of 1 s fails a healthy test on
+ * that same busy machine. It stays under a test's limit, so a screen that never comes is named in the failure.
+ */
+export const SCREEN_WAIT_MS = 10_000;
