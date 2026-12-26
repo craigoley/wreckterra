@@ -1,0 +1,105 @@
+- id: WRECK-T73
+  title: Lay the real cable-car tracks along Powell and Mason Streets in Downtown San Francisco, steel rails with the cable slot between them set into the street, so a picture of a San Francisco street shows the cable-car line that makes it that city
+  repo: wreckterra
+  depends_on: []
+  priority: 1
+  type: implement
+  verify: auto
+  principles:
+    tdd: strict
+  budget_usd: 25
+  risk: high
+  band_meaning: span
+  origin: architect
+  files:
+    - scripts/osm-selection.mjs
+    - scripts/acquire-city.mjs
+    - scripts/cut-city-extract.py
+    - src/maps/city-compiler.ts
+    - src/maps/midtown.ts
+    - src/game/streetRails.ts
+    - src/game/CityScene.tsx
+    - public/maps/sf-downtown/railways.osm.json
+    - public/maps/sf-downtown/city.json
+    - public/maps/sf-downtown/NOTICE.txt
+    - tests/unit/street-rails.test.tsx
+  status: queued
+  attempts: 0
+  rationale: |
+    Research: the roadmap (https://github.com/craigoley/wreckterra/blob/HEAD/plan/roadmap.md) lists Decided goal 8, "Each city looks like itself": "Someone who sees a picture from two tour cities can tell which is which, by light, colour, streets and buildings ... The streets and the shapes of the buildings stay real, and a phone keeps its steady frame rate." This task is for Decided goal 8, the "streets" part, in the one tour city that has nothing of its own in its streets yet. OpenStreetMap maps the cable-car track as a tram railway in the street: way 706527723 (https://www.openstreetmap.org/way/706527723) carries railway=tram, cable_tram=cable, gauge=1067, electrified=no, operator San Francisco Municipal Railway, and belongs to the "Muni Powell/Mason Cable Car" route; the Powell/Hyde line's route relation is route=tram with tram=cable_car (https://www.openstreetmap.org/relation/1959009/history/14). An OSM Help answer says the same: the tracks are railway=tram and the routes tram=cable_car (https://help.openstreetmap.org/questions/17568/is-there-any-way-of-putting-on-a-cable-car).
+    What the player notices: today Downtown San Francisco differs from the other tour cities only by its pale haze and pastel walls (src/game/cityLook.ts), while The Loop has the 'L' overhead (WRECK-T72) and Shibuya its viaducts, white centre line and sideways signals (WRECK-T70, T71). After this task, a player driving up Powell Street from Union Square, or down Mason Street, drives over the cable-car line: two pairs of polished steel rails set flush into the asphalt, with the dark cable slot running between each pair. A chase along Powell Street, or a picture taken there, now names the city by itself. The rails are drawn, not solid, so the car drives over them as over the road. The Loop, Shibuya, Midtown, Training and places built from live map tiles look exactly as they do today.
+    Settled by lookup: is this already filed or decided? -> no. No shard in plan/tasks.d draws a tram, a streetcar or a cable car; WRECK-T72's note lists "Downtown San Francisco's cable-car rails along Powell Street, which run in the street and need road paint rather than a deck" as left out on purpose and a possible later goal-8 task. github.com/craigoley/wreckterra has no open pull request (all 187 closed; the latest, #251 and #252, land WRECK-T72), so no open work draws them either.
+    Settled by lookup: which goal comes first? -> goal 8, the earliest goal with work left that can be built without the owner. Goals 1, 3, 5, 6, 7 and 9 are reached (WRECK-T26, T28 to T37; T5, T20, T22, T30, T38, T69; T39; T43, T51; T57, T59, T61, T65 to T68; T55, T58, T60). Goal 2: every plan/feel-checklist.md line has merged work, and the repository's issues are only closed harness issues, with no play report naming a missed line. Goal 4 needs an online service, which is in "Not now" until the owner approves one. The roadmap has no Proposed goal.
+    Settled by lookup: does goal 8 still have work left? -> yes, in San Francisco's streets. Its cityLook has the same double yellow line and upright signals as The Loop and Midtown, and its city.json has no railway. WRECK-T72's note asked for a play report before this, but the goal's own test ("tell which is which ... by streets") is not met for San Francisco today, and nothing else in the plan meets it.
+    Settled by lookup: are the tracks inside the square and in the pinned data? -> inside, not pinned. The square is 700 m around 37.7879, -122.4075 (public/maps/sf-downtown/NOTICE.txt), so it spans about longitude -122.4115 to -122.4035 and latitude 37.7847 to 37.7911; Powell Street (about -122.408) and Mason Street (about -122.410) run through it, and city.json already has a road named Powell Street. scripts/osm-selection.mjs railSelection asks only for rail, subway, light_rail and monorail, scripts/cut-city-extract.py wanted_railway the same, and sf-downtown has no railways.osm.json, so the tram ways must be fetched.
+    Settled by lookup: can the pipeline WRECK-T72 built carry them? -> yes. scripts/acquire-city.mjs compile() already passes railways.osm.json to compileCity when the file exists and refuses it on a SHA-256 mismatch, and tests/unit/pinned-cities.test.ts already passes it when it exists. compileRailways in src/maps/city-compiler.ts skips any railway tag other than rail, subway, light_rail and monorail, so tram ways never become decks.
+    Settled by lookup: does it move a wall or a best time? -> no. source.osm.json and its SHA-256 do not change for any city, nothing in src/sim reads the rails, so seeded matches replay exactly as before.
+    Settled by lookup: do The Loop's and Shibuya's files change? -> no. Their railways.osm.json are not re-pinned, they hold no tram way, and the new key is written only when at least one street rail compiles, so their committed city.json keep every byte.
+    Settled by lookup: does it keep the phone's frame rate? -> yes. Every rail and slot of a city merges into one mesh with one material: one draw call, fewer than the two of WRECK-T72's railways.
+    Settled by lookup: is it original? -> yes. Flat strips built by this repository's own geometry code; nothing copied from a game.
+    Docs: sf-downtown/NOTICE.txt gains a "Railways" section naming railways.osm.json, its source, date and SHA-256, and the street-rail count in its compiled-counts sentence. README.md lists no map files or street details, so it needs no change.
+    Sizing (Rule 19): risk high with band_meaning span. The files touch the acquisition scripts and pinned data (scripts, public/maps), the compiler (src/maps) and the scene (src/game), for one cross-file outcome that no part meets alone: "WRECK-T73: the city scene draws San Francisco's street rails in one draw call on the road" renders the committed San Francisco city.json and passes only when the tram ways were pinned, compiled into city.json and drawn. A data-only task shows the player nothing, and a scene-only task has nothing to draw.
+  design: |
+    INVARIANT pinned-city-bytes: every pinned tour city is still a SHA-verified OpenStreetMap extract whose city.json is exactly the compiler's output (WRECK-T19).
+    INVARIANT compiler-deterministic: the city compiler still yields the same bytes for the same snapshot, equal to the committed Midtown city.json (WRECK-T11).
+    INVARIANT match-replay: a match without training still replays exactly as before (WRECK-T24).
+    INVARIANT training-replay: Training and World Drive still replay exactly as before (WRECK-T62).
+    INVARIANT few-draw-calls: the 3D city still merges into few draw calls (WRECK-T11).
+    INVARIANT one-view-handoff: a city scene given a new World Drive square still keeps its canvas, materials and graphics level (WRECK-T33).
+    INVARIANT elevated-railways-kept: The Loop and Shibuya still carry their real elevated railways from their SHA-pinned files (WRECK-T72).
+    1. scripts/osm-selection.mjs railSelection, scripts/cut-city-extract.py wanted_railway and the pin check in scripts/acquire-city.mjs accept railway=tram as well as rail, subway, light_rail and monorail. Nothing else in them changes.
+    2. Pin public/maps/sf-downtown/railways.osm.json with `--railways` (Overpass) or `--railways-from-extract` (a cut of the same bbbike San Francisco extract the source came from, with `--railways`), then recompile sf-downtown with `--compile-only`. Do not re-pin source.osm.json for any city, and do not re-pin railways.osm.json for chicago-loop or shibuya.
+    3. src/maps/city-compiler.ts:
+       - `export interface StreetRail { id: number; points: Vec2[]; gauge: number; cable: boolean }`, rounded like the rest of the file. CityData gains `streetRails?: StreetRail[]`.
+       - When options.railways is given, each way with railway=tram that is at street level (no bridge tag, no tunnel tag, layer absent or 0) becomes one StreetRail in way-id order: its points projected with the city's own origin, gauge the way's gauge tag in metres (1067 -> 1.067; 1.435 when the tag is absent or not a number), cable true when the way has a cable_tram tag. A way with a missing node is handled by `bad()` as compileRailways does. Any other way is skipped.
+       - The output carries the `streetRails` key only when at least one street rail compiled, so Midtown, The Loop, Shibuya and live places keep every byte they have today.
+    4. src/maps/midtown.ts parseCity: when `streetRails` is present each entry must have at least two finite points, a finite positive gauge and a boolean cable (else "street rail <i> is malformed"); when absent the parsed city has `streetRails: []`.
+    5. src/game/streetRails.ts (new): `createStreetRailGeometry(rails: readonly StreetRail[]): BufferGeometry | null`, one merged flat geometry: along each rail's points, two steel strips 0.09 m wide centred at ±gauge / 2 from its line, colour "#a7abae", and when cable is true a 0.04 m slot strip on its line, colour "#151617"; every vertex at ROAD_Y + 0.012 with an upward normal, so the rails lie on the road and its paint without a bump. null when there are no rails.
+    6. src/game/CityScene.tsx: CityMeshes draws, from `city.streetRails ?? []`, one Mesh named "street-rails" of that geometry with one MeshLambertMaterial({ vertexColors: true, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }) made once per scene and disposed with it, so a World Drive square handoff builds no new material. A city with no street rails adds nothing. Export ROAD_Y if the geometry needs it.
+    7. src/sim, src/game/cityLook.ts, src/game/railways.ts, src/maps/tile-city.ts and every Midtown, Chicago and Shibuya file do not change.
+    8. tests/unit/street-rails.test.tsx, with these exact titles (the acceptance proofs name them):
+       - "WRECK-T73: a tram line in the street becomes rails flush with the road": a hand-built snapshot with a street, compiled with railways passed as options: a railway=tram way with cable_tram=cable and gauge=1067 along the street gives exactly one StreetRail with gauge 1.067 and cable true; the same way with no gauge tag gives 1.435, with no cable_tram tag gives cable false; with bridge=yes, with tunnel=yes, with layer=-1, or tagged railway=subway, railway=platform or railway=abandoned it gives no street rail. A railway=subway way with bridge=viaduct still gives one elevated Railway and no street rail. A compile without options.railways, or with railways holding no tram way, has no `streetRails` key. Two compiles give the same bytes. A city file with a NaN street-rail point is refused.
+       - "WRECK-T73: Downtown San Francisco carries its real cable-car tracks along Powell Street": public/maps/sf-downtown/railways.osm.json's elements match its SHA-256, and NOTICE.txt names that SHA-256. parseCity of the committed sf-downtown city.json has at least two street rails with cable true, and at least one whose points lie within 8 m of, and run within 20 degrees of, the road named Powell Street. Midtown, The Loop and Shibuya city.json parse to `streetRails: []`. A seeded San Francisco match gives the same final snapshot with and without its street rails.
+       - "WRECK-T73: the city scene draws San Francisco's street rails in one draw call on the road": rendering the city scene for the committed San Francisco city.json adds exactly one Mesh named "street-rails", whose vertices all lie between ROAD_Y and ROAD_Y + 0.05; rendering Midtown or The Loop adds none.
+  acceptance:
+    - claim: "invariant:pinned-city-bytes — every pinned tour city is still a SHA-verified extract whose city.json is exactly the compiler's output"
+      kind: guard
+      proof: "unit test: WRECK-T19: every pinned tour city is a SHA-verified OpenStreetMap extract"
+    - claim: "invariant:compiler-deterministic — the city compiler still gives the same bytes as the committed Midtown city.json"
+      kind: guard
+      proof: "unit test: WRECK-T11: the city compiler is deterministic and yields buildings, roads and road spawns"
+    - claim: "invariant:match-replay — a match without training still replays exactly as before"
+      kind: guard
+      proof: "unit test: WRECK-T24: a match without training replays exactly as before"
+    - claim: "invariant:training-replay — Training and World Drive still replay exactly as before"
+      kind: guard
+      proof: "unit test: WRECK-T62: Training and World Drive replay exactly as before"
+    - claim: "invariant:few-draw-calls — the 3D city still merges into few draw calls"
+      kind: guard
+      proof: "unit test: WRECK-T11: the 3D city merges into few draw calls with outward walls and upward roofs"
+    - claim: "invariant:one-view-handoff — a city scene given a new square still keeps its canvas, materials and graphics level"
+      kind: guard
+      proof: "unit test: WRECK-T33: a city scene given a new square keeps its canvas, materials and graphics level"
+    - claim: "invariant:elevated-railways-kept — The Loop and Shibuya still carry their real elevated railways from their SHA-pinned files"
+      kind: guard
+      proof: "unit test: WRECK-T72: The Loop and Shibuya carry their real elevated railways"
+    - claim: "A tram line at street level on the map becomes rails flush with the road, with the cable slot when it is a cable line, and bridges, tunnels and other railways become none"
+      proof: "unit test: WRECK-T73: a tram line in the street becomes rails flush with the road"
+    - claim: "Downtown San Francisco carries its real cable-car tracks from a SHA-pinned file, along Powell Street"
+      proof: "unit test: WRECK-T73: Downtown San Francisco carries its real cable-car tracks along Powell Street"
+    - claim: "The city scene draws San Francisco's street rails in one draw call lying on the road"
+      proof: "unit test: WRECK-T73: the city scene draws San Francisco's street rails in one draw call on the road"
+    - claim: "The city scene draws the street rails (the runtime call site)"
+      proof: "grep: createStreetRailGeometry( in src/game/CityScene.tsx"
+    - claim: "The committed San Francisco city file carries its cable-car tracks"
+      proof: 'grep: "gauge": in public/maps/sf-downtown/city.json'
+  falsifier: |
+    Each of these should fail a test:
+    - Draw every tram way, or treat a bridge, a tunnel or a subway as street rail: the bridge, tunnel, layer=-1 and subway cases of the first test fail.
+    - Always write a `streetRails` key: Midtown's, The Loop's and Shibuya's committed bytes change and the WRECK-T11 and WRECK-T19 guards fail.
+    - Pin a railways.osm.json whose elements do not match its SHA-256, or leave its SHA-256 out of NOTICE.txt: the second test fails.
+    - Pin railways.osm.json but forget to recompile city.json: the second test finds no street rail, and the WRECK-T19 guard fails.
+    - Make the rails solid, or let src/sim read them: the same-final-snapshot check and the WRECK-T24 and WRECK-T62 guards fail.
+    - Raise the rails into a kerb-like bump, or draw one mesh per rail: the third test fails.
+  note: |
+    Filed by the architect (PLAN expand) for roadmap Decided goal 8, the street part for San Francisco after WRECK-T70, T71 and T72. It draws only and leaves src/sim alone, so no trace hash moves. Left out on purpose: cable cars running on the tracks, the Powell and Market turntable, San Francisco's hills (the match is flat, and a slope would change the rules of every match there), and street rails at places built from live map tiles. Any of these can be a later goal-8 task if a play report asks for it. Physical-device frame-rate receipts stay with WRECK-T6.
