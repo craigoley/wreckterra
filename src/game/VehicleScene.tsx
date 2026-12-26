@@ -149,6 +149,8 @@ export interface CityBattleProps {
   page: LifecycleState;
   onRendererFailed: () => void;
   onRetry: () => void;
+  /** The cosmetics the player's own car has earned; bots never wear them. */
+  cosmetics?: readonly string[];
   /** Told what the cars knocked over in a frame, so it can be heard. */
   onCrash?: (crashes: readonly Crash[]) => void;
 }
@@ -158,7 +160,7 @@ export interface CityBattleProps {
  * this only draws it, loading the 3D code on demand. When the view cannot be drawn it offers a retry,
  * which builds a fresh renderer over the same match.
  */
-export function CityBattle({ city, match, shift, bus, vehicle, page, onRendererFailed, onRetry, onCrash }: CityBattleProps) {
+export function CityBattle({ city, match, shift, bus, vehicle, page, onRendererFailed, onRetry, cosmetics, onCrash }: CityBattleProps) {
   const { renderer } = page;
   // Each retry asks the browser again and loads the 3D code afresh.
   const webgl = useMemo(webglAvailable, [renderer]);
@@ -167,7 +169,7 @@ export function CityBattle({ city, match, shift, bus, vehicle, page, onRendererF
   const maxSpeed = VEHICLE_SPECS[vehicle.id].maxSpeed * CITY_SPEED_SCALE;
   return <div className="city-battle" style={stageStyle}>
     {webgl && <SceneBoundary key={renderer} onFailed={onRendererFailed}><Suspense fallback={<p role="status" style={noteStyle}>Loading the 3D view…</p>}>
-      <CityScene key={vehicle.id} city={city} match={match} shift={shift} bus={bus} colors={COLORS} maxSpeed={maxSpeed} onCrash={onCrash} />
+      <CityScene key={vehicle.id} city={city} match={match} shift={shift} bus={bus} colors={COLORS} maxSpeed={maxSpeed} playerCosmetics={cosmetics} onCrash={onCrash} />
     </Suspense></SceneBoundary>}
     {page.graphics === "unavailable" && <div className="graphics-fallback" role="alertdialog" aria-labelledby="graphics-fallback-title" aria-describedby="graphics-fallback-text">
       <p id="graphics-fallback-title">The 3D view is not available</p>
