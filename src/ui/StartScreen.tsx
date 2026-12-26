@@ -14,6 +14,7 @@ import type { LatLon } from "../maps/city-cache";
 import type { CityData } from "../maps/city-compiler";
 import { LIVE_HALF_SIZE_M, OPENMAPTILES_ATTRIBUTION, liveCityPointProblem, type LiveCityFailureKind, type LiveCityOutcome } from "../maps/tile-city";
 import { DEFAULT_MENU_DIFFICULTY, DIFFICULTIES, isDifficulty, type Difficulty } from "../sim/difficulty";
+import { watchTaps } from "./map-taps";
 import { useBarOnScreen } from "./page-zoom";
 import type { Place, PlaceSearch } from "./place-search";
 
@@ -331,17 +332,13 @@ export function useStartFlow(deps: StartFlowDeps): StartFlow {
 /** How close the map comes to a place it goes to: near enough to see the play area, far enough to see what is around it. */
 const NEAR_ZOOM = 13;
 const NEAREST_ZOOM = 15;
-/** MapLibre takes two taps within 500 ms for a double tap, which zooms the map. A single tap waits that long before it drops a pin. */
-const DOUBLE_TAP_MS = 520;
-/** Two taps farther apart than this, in pixels, are two taps to MapLibre. */
-const DOUBLE_TAP_PX = 30;
 
 export interface PickerMap {
   /** Move the pin and the preview square to a point; `fly` also pans the map there. */
   show(point: LatLon, fly: boolean): void;
   destroy(): void;
 }
-export interface MapOptions { center: LatLon; onPick(point: LatLon): void; onProblem(message: string): void; /** True when the map was tapped; false a moment later, once its pin has dropped or the tap was half of a double tap. */ onTap?(open: boolean): void; /** The pin came into view, or left it. */ onPinInView?(inView: boolean): void }
+export interface MapOptions { center: LatLon; onPick(point: LatLon): void; onProblem(message: string): void; /** True while the player touches the map or a tap waits for its pin; false once the map is left alone. */ onBusy?(busy: boolean): void; /** The pin came into view, or left it. */ onPinInView?(inView: boolean): void }
 export type MapFactory = (element: HTMLElement, options: MapOptions) => Promise<PickerMap>;
 
 function webglAvailable(): boolean {
@@ -390,37 +387,16 @@ export const createMapLibreMap: MapFactory = async (element, options) => {
     ready = true;
     draw();
   });
-  // A pin waits until the tap is known not to be the first half of a double tap.
-  let waiting = 0;
-  let last: { x: number; y: number; at: number } | null = null;
-  const settle = () => {
-    if (!waiting) return;
-    clearTimeout(waiting);
-    waiting = 0;
-    options.onTap?.(false);
-  };
-  const again = ({ x, y }: { x: number; y: number }) => last !== null && performance.now() - last.at < DOUBLE_TAP_MS && Math.hypot(x - last.x, y - last.y) < DOUBLE_TAP_PX;
-  map.on("click", ({ lngLat, point }: { lngLat: { lat: number; lng: number }; point: { x: number; y: number } }) => {
-    const twice = again(point);
-    settle();
-    last = twice ? null : { x: point.x, y: point.y, at: performance.now() };
-    if (twice) return;
-    options.onTap?.(true);
-    waiting = window.setTimeout(() => {
-      options.onPick(normalisePoint({ lat: lngLat.lat, lon: lngLat.lng }));
-      settle();
-    }, DOUBLE_TAP_MS);
+  const taps = watchTaps(map, {
+    onTap: ({ lat, lng }) => options.onPick(normalisePoint({ lat, lon: lng })),
+    onBusy: (busy) => options.onBusy?.(busy),
   });
-  // MapLibre keeps the click of a second touch to itself, and a double tap at the closest zoom moves nothing. So the
-  // second touch itself tells; for a mouse, the double click does.
-  map.on("touchstart", ({ point }: { point: { x: number; y: number } }) => { if (again(point)) settle(); });
-  map.on("dblclick", settle);
   const lookForPin = () => { if (latest) options.onPinInView?.(map.getBounds().contains([latest.lon, latest.lat])); };
   map.on("moveend", lookForPin);
   map.on("error", () => { if (!ready) options.onProblem("The map style could not be loaded. You can still pick a suggested place or search by name."); });
   return {
     show(point, fly) {
-      settle();
+      taps.forget();
       latest = point;
       draw();
       if (!fly) {
@@ -430,16 +406,16 @@ export const createMapLibreMap: MapFactory = async (element, options) => {
       map.flyTo({ center: [point.lon, point.lat], zoom: Math.min(NEAREST_ZOOM, Math.max(map.getZoom(), NEAR_ZOOM)) });
       options.onPinInView?.(true);
     },
-    destroy() { settle(); marker.remove(); map.remove(); },
+    destroy() { taps.stop(); marker.remove(); map.remove(); },
   };
 };
 
-function PlacePicker({ picked, unshown, onShow, onTap, onPick, createMap }: {
+function PlacePicker({ picked, unshown, onShow, onBusy, onPick, createMap }: {
   picked: PickedPlace;
   /** The selected favourite, while the map still shows the place before it: a saved spot reaches the map only when the player asks. */
   unshown: Place | null;
   onShow: () => void;
-  onTap: (open: boolean) => void;
+  onBusy: (busy: boolean) => void;
   onPick: (point: LatLon) => void;
   createMap: MapFactory | null;
 }) {
@@ -449,8 +425,8 @@ function PlacePicker({ picked, unshown, onShow, onTap, onPick, createMap }: {
   const handle = useRef<PickerMap | null>(null);
   const onPickRef = useRef(onPick);
   onPickRef.current = onPick;
-  const onTapRef = useRef(onTap);
-  onTapRef.current = onTap;
+  const onBusyRef = useRef(onBusy);
+  onBusyRef.current = onBusy;
   const latest = useRef(picked);
   latest.current = picked;
   const [problem, setProblem] = useState<string | null>(createMap ? null : "The world map needs WebGL, which this device does not offer. Pick a suggested place or search by name.");
@@ -459,7 +435,7 @@ function PlacePicker({ picked, unshown, onShow, onTap, onPick, createMap }: {
     if (!createMap || !host.current) return undefined;
     let gone = false;
     const center = latest.current.place;
-    createMap(host.current, { center, onTap: (open) => onTapRef.current(open), onPick: (point) => onPickRef.current(point), onProblem: setProblem, onPinInView: setPinInView })
+    createMap(host.current, { center, onBusy: (busy) => onBusyRef.current(busy), onPick: (point) => onPickRef.current(point), onProblem: setProblem, onPinInView: setPinInView })
       .then((map) => {
         if (gone) { map.destroy(); return; }
         handle.current = map;
@@ -495,19 +471,22 @@ function PlacePicker({ picked, unshown, onShow, onTap, onPick, createMap }: {
 
 /* ------------------------------------------------------------------ the screen */
 
-/** What the player picked, for a search that answers late: how often (the same place again included), and whether a tap on the map is still open. */
+/**
+ * What the player does with the map while a search runs: how often they picked a place (the same one again included), and
+ * whether they are touching the map now. An answer waits for the touch to end: until then it may still become a pick,
+ * and a map that is being moved goes nowhere else.
+ */
 class Picks {
   count = 0;
-  private open: Promise<void> | null = null;
-  private close: () => void = () => undefined;
-  /** A tap on the map opens a pick; it closes once the pin has dropped, or the tap was half of a double tap. */
-  tap(open: boolean): void {
-    this.close();
-    this.open = open ? new Promise((resolve) => { this.close = resolve; }) : null;
+  private busy: Promise<void> | null = null;
+  private calm: () => void = () => undefined;
+  touch(busy: boolean): void {
+    this.calm();
+    this.busy = busy ? new Promise((resolve) => { this.calm = resolve; }) : null;
   }
-  /** Once no tap is open: did the player pick anything since `before`? */
+  /** Once the map is left alone: did the player pick nothing since `before`? */
   async noneSince(before: number): Promise<boolean> {
-    while (this.open) await this.open;
+    while (this.busy) await this.busy;
     return this.count === before;
   }
 }
@@ -549,19 +528,16 @@ function PlaceSearchBox({ search, picked, picks, onPick }: {
     // The answer belongs on the map, so the keyboard makes room for it.
     if (query.trim()) input.current?.blur();
     const before = picks.count;
-    search.search(query).then((result) => {
+    search.search(query).catch((error: unknown) => ({ ok: false as const, reason: `The place search failed (${error instanceof Error ? error.message : String(error)}).` })).then(async (result) => {
+      // The results push the map down the page, so they too wait until no finger is on it.
+      const none = await picks.noneSince(before);
+      if (!here.current) return;
       setBusy(false);
-      if (result.ok) {
-        setPlaces(result.places);
-        setMessage(null);
-        // Go to the best match at once, unless the player picked something else while the search ran.
-        const best = result.places[0];
-        if (best) void picks.noneSince(before).then((none) => { if (none && here.current) onPick(best); });
-      } else { setPlaces([]); setMessage(result.reason); }
-    }, (error: unknown) => {
-      setBusy(false);
-      setPlaces([]);
-      setMessage(`The place search failed (${error instanceof Error ? error.message : String(error)}).`);
+      setPlaces(result.ok ? result.places : []);
+      setMessage(result.ok ? null : result.reason);
+      // Go to the best match at once, unless the player picked something else while the search ran.
+      const best = result.ok ? result.places[0] : undefined;
+      if (best && none) onPick(best);
     });
   };
   return <div className="place-search">
@@ -666,7 +642,7 @@ export function StartScreen({ flow, search, selected, onSelectVehicle, createMap
     <section className="place-picker" aria-label="Choose a place" onFocusCapture={onSeekPlace} onPointerDownCapture={onSeekPlace}>
       <h2>Where to?</h2>
       <PlaceSearchBox search={search} picks={picks} picked={picked.place} onPick={choose} />
-      <PlacePicker picked={flow.mapPicked} unshown={onMap ? null : picked.place} onShow={flow.showPicked} onTap={(open) => picks.tap(open)} createMap={factory} onPick={(point) => { picks.count += 1; flow.pick({ ...point, name: describePoint(point) }, false); }} />
+      <PlacePicker picked={flow.mapPicked} unshown={onMap ? null : picked.place} onShow={flow.showPicked} onBusy={(busy) => picks.touch(busy)} createMap={factory} onPick={(point) => { picks.count += 1; flow.pick({ ...point, name: describePoint(point) }, false); }} />
       <div className="place-more"><div className="place-selection">
         <p className="picked" aria-live="polite">Selected place: <strong>{picked.place.name}</strong></p>
         <button type="button" className="favourite-star" aria-label="Favourite selected place" aria-pressed={isFavourite}

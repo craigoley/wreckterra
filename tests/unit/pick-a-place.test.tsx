@@ -52,7 +52,7 @@ async function open(answer: () => Promise<PlaceSearchResult> = async () => ({ ok
   render(<App createMap={createMap} loadCity={loadCity} search={search} />);
   await waitFor(() => expect(show).toHaveBeenCalled());
   show.mockClear();
-  return { show, loadCity, tap: (point: LatLon) => act(() => options.onPick(point)), touch: (open: boolean) => act(async () => options.onTap!(open)), pinInView: (inView: boolean) => act(() => options.onPinInView!(inView)) };
+  return { show, loadCity, tap: (point: LatLon) => act(() => options.onPick(point)), touch: (open: boolean) => act(async () => options.onBusy!(open)), pinInView: (inView: boolean) => act(() => options.onPinInView!(inView)) };
 }
 
 const box = () => screen.getByLabelText<HTMLInputElement>("Search for a place");
@@ -112,9 +112,12 @@ it("keeps the place a player picked while the search was still running", async (
   // The tap was half of a double tap, so it picked nothing.
   look("Pittsburg");
   await touch(true);
-  await act(async () => answer({ ok: true, places: [PITTSBURG] }));
+  await act(async () => answer({ ok: true, places: [PITTSBURG, PITTSBURGH] }));
   expect(selected()).toContain("48.8500, 2.3500");
+  // The new results would push the map away under the finger.
+  expect(screen.queryByRole("button", { name: PITTSBURGH.name })).toBeNull();
   await touch(false);
+  expect(screen.getByRole("button", { name: PITTSBURGH.name })).toBeTruthy();
   expect(selected()).toContain(PITTSBURG.name);
 
   look("Pittsburgh");
@@ -151,41 +154,83 @@ it("drops a pin on a tap, none on a double tap, and comes neither too far nor to
   vi.useFakeTimers();
   const onPick = vi.fn();
   const onPinInView = vi.fn();
-  const onTap = vi.fn();
-  const map = await createMapLibreMap(document.createElement("div"), { center: PITTSBURGH, onPick, onTap, onPinInView, onProblem: () => undefined });
+  const onBusy = vi.fn();
+  const map = await createMapLibreMap(document.createElement("div"), { center: PITTSBURGH, onPick, onBusy, onPinInView, onProblem: () => undefined });
   // Only a map that never turns can tell from its edges whether the pin is in view.
   expect(gl.options).toMatchObject({ dragRotate: false, touchPitch: false });
   expect(gl.still.mock.calls).toEqual([["touch"], ["keys"]]);
-  const tap = (x = 50) => gl.handlers.get("click")!({ lngLat: { lat: 1, lng: 2 }, point: { x, y: 50 } });
+  const click = (x = 50) => gl.handlers.get("click")!({ lngLat: { lat: 1, lng: 2 }, point: { x, y: 50 } });
+  const down = (x = 50, fingers = 1) => gl.handlers.get("touchstart")!({ point: { x, y: 50 }, originalEvent: { touches: { length: fingers } } });
+  const lift = (left = 0) => gl.handlers.get("touchend")!({ originalEvent: { touches: { length: left } } });
+  const wait = (ms: number) => vi.advanceTimersByTime(ms);
+  const tap = (x = 50) => { down(x); wait(60); lift(); click(x); };
   tap();
-  expect(onTap.mock.calls).toEqual([[true]]);
-  vi.advanceTimersByTime(1000);
+  expect(onBusy.mock.calls).toEqual([[true]]);
+  wait(1000);
   expect(onPick.mock.calls).toEqual([[{ lat: 1, lon: 2 }]]);
-  expect(onTap.mock.calls).toEqual([[true], [false]]);
+  expect(onBusy.mock.calls).toEqual([[true], [false]]);
 
   // MapLibre hands on no click for the second touch of a double tap, and at the closest zoom it moves nothing.
-  const touch = (x = 50) => gl.handlers.get("touchstart")!({ point: { x, y: 50 } });
-  touch();
+  onPick.mockClear();
   tap();
-  vi.advanceTimersByTime(450);
-  touch();
-  vi.advanceTimersByTime(1000);
-  // With a mouse there are two clicks and a double click.
+  wait(400);
+  down();
+  wait(700);
+  // Until the finger is gone the map still belongs to it, and a search that answers now has to wait.
+  expect(onBusy).toHaveBeenLastCalledWith(true);
+  lift();
+  expect(onBusy).toHaveBeenLastCalledWith(true);
+  wait(200);
+  expect(onBusy).toHaveBeenLastCalledWith(false);
+  // Three quick taps go on zooming.
+  wait(1000);
   tap();
-  vi.advanceTimersByTime(300);
+  wait(100);
+  down();
+  lift();
+  wait(100);
   tap();
-  gl.handlers.get("dblclick")!();
-  vi.advanceTimersByTime(1000);
-  expect(onPick).toHaveBeenCalledTimes(1);
-  expect(onTap).toHaveBeenLastCalledWith(false);
+  wait(1000);
+  // With a mouse there are two clicks.
+  click();
+  wait(300);
+  click();
+  wait(1000);
+  expect(onPick).not.toHaveBeenCalled();
+  // A menu button that is never seen to come up doesn't hold a search back.
+  gl.handlers.get("mousedown")!({ originalEvent: { button: 2, ctrlKey: false } });
+  expect(onBusy).toHaveBeenLastCalledWith(false);
+  gl.handlers.get("mousedown")!({ originalEvent: { button: 0, ctrlKey: false } });
+  expect(onBusy).toHaveBeenLastCalledWith(true);
+  window.dispatchEvent(new Event("mouseup"));
+  wait(200);
+  expect(onBusy).toHaveBeenLastCalledWith(false);
 
   // Two taps in different spots are two taps, and the last one counts.
   tap();
-  vi.advanceTimersByTime(300);
-  touch(200);
+  wait(300);
   tap(200);
-  vi.advanceTimersByTime(1000);
+  wait(1000);
+  expect(onPick).toHaveBeenCalledTimes(1);
+  // Two fingers around the spot of a tap are a pinch, whether they land together or one after the other.
+  tap();
+  wait(200);
+  down(50, 2);
+  wait(1000);
+  lift(1);
+  lift();
   expect(onPick).toHaveBeenCalledTimes(2);
+  wait(1000);
+  tap();
+  wait(200);
+  down(52);
+  down(50, 2);
+  wait(1000);
+  lift(1);
+  lift();
+  wait(1000);
+  expect(onPick).toHaveBeenCalledTimes(3);
+  expect(onBusy).toHaveBeenLastCalledWith(false);
 
   for (const [zoom, closer] of [[3, 13], [14, 14], [20, 15]] as const) {
     gl.zoom = zoom;
