@@ -48,7 +48,7 @@ export interface LiveTileOptions {
   waiting?: Promise<void>;
 }
 
-const LAYERS: readonly TileLayerName[] = ["building", "transportation", "park", "landcover", "water", "poi"];
+const LAYERS: readonly TileLayerName[] = ["building", "transportation", "park", "landcover", "water", "waterway", "poi"];
 
 async function fetchWithRetry(url: string, fetchImpl: typeof fetch, timeoutMs: number, retries: number): Promise<Response> {
   let lastError: unknown = new Error("no attempt was made");
@@ -98,12 +98,12 @@ export function decodeTile(bytes: Uint8Array, tile: TileCoord): TileFeature[] {
     for (let i = 0; i < layer.length; i += 1) {
       const feature: VectorTileFeature = layer.feature(i);
       const toLonLat = (ring: { x: number; y: number }[]): LonLat[] => ring.map((p) => tilePointToLonLat(tile, p.x, p.y, layer.extent));
-      if (feature.type === 2 && name === "transportation") {
+      if (feature.type === 2 && (name === "transportation" || name === "waterway")) {
         features.push({ layer: name, geometry: "LineString", parts: feature.loadGeometry().map(toLonLat), properties: feature.properties });
       } else if (name === "poi") {
         // Only monuments, which the buildings under them are not always tagged as.
         if (feature.type === 1 && feature.properties.class === "monument") features.push({ layer: name, geometry: "Point", parts: feature.loadGeometry().map(toLonLat), properties: feature.properties });
-      } else if (feature.type === 3 && (name !== "transportation" || feature.properties.class === "bridge")) {
+      } else if (feature.type === 3 && name !== "waterway" && (name !== "transportation" || feature.properties.class === "bridge")) {
         const polygons = classifyRings(feature.loadGeometry());
         features.push({
           layer: name,

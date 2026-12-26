@@ -20,7 +20,7 @@ import { joinAcrossTiles } from "./join-tiles";
 import { openArchways } from "./archways";
 import { joinStreets } from "./join-streets";
 import { mainStreets } from "./main-streets";
-import { buildScenery } from "./scenery-builder";
+import { buildScenery, type WaterLine } from "./scenery-builder";
 import {
   LIVE_HALF_SIZE_M, limitToPlaySquare, OPENMAPTILES_ATTRIBUTION, OPENMAPTILES_LICENCE, squareBox, TILE_ZOOM,
   type LiveCityFailureKind, type LonLat, type TileCityResult, type TileCityStats, type TileFeature, type TileLayerName, type TileSet,
@@ -168,6 +168,8 @@ function addDetail(
   }
 }
 
+/** The map's kinds of water that it draws as a line. A drain is a ditch in all but name. */
+const WATER_LINES: Record<string, WaterLine> = { canal: "canal", river: "river", stream: "stream", ditch: "ditch", drain: "ditch" };
 /** A railway, a path or a pier that crosses water, with the width its deck gets. */
 const CROSSING_WIDTHS: Record<string, number> = { path: 5, rail: 6, transit: 6, pier: 4 };
 
@@ -179,6 +181,8 @@ function addScenery(square: CityData, tiles: TileSet, center: LatLon, half: numb
     center,
     half,
     water: of("water").filter((f) => f.properties.brunnel !== "tunnel" && !f.properties.intermittent).flatMap((f) => f.parts.map((part, i) => [part, ...(f.islands?.[i] ?? [])])),
+    waterLines: of("waterway").filter((f) => f.properties.brunnel !== "tunnel" && !f.properties.intermittent)
+      .flatMap((f) => { const kind = WATER_LINES[String(f.properties.class)]; return kind ? f.parts.map((line) => ({ line, kind })) : []; }),
     crossings: ways.filter((f) => f.geometry === "LineString" && (f.properties.brunnel === "bridge" || f.properties.class === "pier"))
       .flatMap((f) => { const width = CROSSING_WIDTHS[String(f.properties.class)]; return width ? f.parts.map((line) => ({ line, width })) : []; }),
     bridgeAreas: ways.filter((f) => f.geometry === "Polygon").flatMap((f) => f.parts),
@@ -253,7 +257,7 @@ export function buildTileCity(tiles: TileSet, center: LatLon, options: { halfSiz
   const detailed = (tiles.detail?.features.length ?? 0) > 0;
   for (const feature of tiles.features) {
     if (detailed && feature.layer === "building") continue;
-    if (feature.layer === "water" || feature.layer === "poi") continue;
+    if (feature.layer === "water" || feature.layer === "waterway" || feature.layer === "poi") continue;
     stats.holesDropped += feature.holes ?? 0;
     const p = feature.properties;
     if (feature.layer === "building" && feature.geometry === "Polygon") {

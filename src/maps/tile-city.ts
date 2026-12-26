@@ -12,6 +12,7 @@
  * This file holds the shapes and the loading. `build-tile-city.ts` does the building, in a file of its own that the page
  * fetches only when a worker cannot do it, and `live-tiles.ts` owns the tile decoder and hands features in.
  */
+import { savesData } from "./data-saver";
 import type { Bounds, CityData, TrafficSignal } from "./city-compiler";
 import { cityCacheKey, readCachedCity, roundPoint, writeCachedCity, type CityStore, type LatLon } from "./city-cache";
 import type { MappedScenery } from "./scenery-builder";
@@ -30,7 +31,7 @@ const METRES_PER_DEGREE = 111_320;
 /** [longitude, latitude] in degrees. */
 export type LonLat = [number, number];
 
-export type TileLayerName = "building" | "transportation" | "park" | "landcover" | "water" | "poi";
+export type TileLayerName = "building" | "transportation" | "park" | "landcover" | "water" | "waterway" | "poi";
 export type TileProperties = Record<string, string | number | boolean>;
 
 /** One decoded vector-tile feature. Polygons keep their outer rings only; lines keep each part. */
@@ -168,11 +169,11 @@ export type LiveCityOutcome = LiveCitySuccess | (Omit<LiveCityFailure, "kind"> &
 const RETRY_DETAIL_MS = 24 * 60 * 60 * 1000;
 
 /**
- * A kept place stays as it is once it has all its detail. One from before there was scenery or street things, or whose detail came too
+ * A kept place stays as it is once it has all its detail. One from before there was scenery, street things or streams, or whose detail came too
  * late, is built again; one whose detail could not be had is asked for again after a day.
  */
 function isSettled({ source, scenery }: CityData, now: number): boolean {
-  if (!source.credits || source.unfinished || !scenery?.things) return false;
+  if (!source.credits || source.unfinished || !scenery?.things || !scenery.streams) return false;
   return Boolean(scenery.full && source.credits.length > 0) || now - Date.parse(source.retrievedAt) < RETRY_DETAIL_MS;
 }
 
@@ -199,7 +200,9 @@ export async function loadLiveCity(point: LatLon, deps: LiveCityDeps): Promise<L
   if (deps.cache) {
     try {
       const hit = await readCachedCity(deps.cache, pointKey);
-      if (hit && isSettled(hit.city, (deps.now ?? Date.now)())) return { ok: true, city: hit.city, from: "cache", stats: null, notes };
+      // A device that saves data doesn't read the sights again, and without them the kept place would be the better one.
+      const best = Boolean(hit?.city.scenery?.full) && savesData();
+      if (hit && (best || isSettled(hit.city, (deps.now ?? Date.now)()))) return { ok: true, city: hit.city, from: "cache", stats: null, notes };
       kept = hit?.city ?? null;
     } catch (error) {
       notes.push(`The device cache could not be read: ${error instanceof Error ? error.message : String(error)}`);

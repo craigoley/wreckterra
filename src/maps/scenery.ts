@@ -20,6 +20,8 @@ export interface Span { a: Vec2; b: Vec2; width: number; structure: BridgeStruct
 /** Water lies left of the line from a to b. `pool` marks the edge of a small basin, which has a lower wall. */
 export interface Bank { a: Vec2; b: Vec2; pool?: true }
 export interface Fountain { x: number; z: number; jet: number }
+/** Streams and ditches are too narrow to hold a car up: it splashes through. `rims` are the soft banks around them. */
+export interface Streams { water: Vec2[][][]; rims: Vec2[][][] }
 /** Lights at a junction or a crossing, on a pole at the kerb. `turn` is the way the street runs, in radians. */
 export interface TrafficLight { x: number; z: number; turn: number }
 export interface Statue { x: number; z: number; type: StatueKind; height: number; turn: number }
@@ -56,6 +58,8 @@ export interface Scenery {
    * The wet sand reaches a little under the dry sand and under the water.
    */
   shore?: { wet: Vec2[][][]; foam: Vec2[][][] };
+  /** Drawn and splashed through, but they stop no car. */
+  streams?: Streams;
   /** Squares, car parks, lawns, beaches and sports pitches: polygons with their holes, clear of each other and of water. */
   ground?: { kind: GroundKind; polygons: Vec2[][][] }[];
   lights?: TrafficLight[];

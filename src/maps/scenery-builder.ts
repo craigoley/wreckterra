@@ -8,10 +8,13 @@
  *
  * INVARIANT way-across: water stops cars, but never where a street, path or railway crosses it. Those strips are cut out
  * of the water, so the street graph stays drivable.
+ *
+ * INVARIANT line-water: where the map has only the line of a river or a canal, it is water of a usual width that stops
+ * cars like any other. A stream or a ditch is a ford: it is drawn, and a car drives through it.
  */
 import { differenceD, EndType, FillRule, inflatePathsD, intersectD, JoinType, simplifyPathsD, unionD, type PathsD } from "clipper2-ts";
 import { closestOnSegment, pointInRing, project, SIDEWALK_WIDTH_M, signedArea, type Building, type Road, type Vec2 } from "./city-compiler";
-import { GROUND_KINDS, statueHalf, type Bank, type BridgeStructure, type Fountain, type GroundKind, type Scenery, type Span, type Statue, type StatueKind, type TrafficLight } from "./scenery";
+import { GROUND_KINDS, statueHalf, type Bank, type BridgeStructure, type Fountain, type GroundKind, type Scenery, type Span, type Statue, type StatueKind, type Streams, type TrafficLight } from "./scenery";
 import { placeStreetThings, type MappedStreetThing } from "./street-things";
 import type { LonLat } from "./tile-city";
 
@@ -27,12 +30,16 @@ export type MappedScenery =
   | { kind: "fountain"; id: string; at?: LonLat; outlines?: LonLat[][] }
   | { kind: "bridge"; id: string; outlines: LonLat[][]; structure?: BridgeStructure; colour?: string };
 
+export type WaterLine = "canal" | "river" | "stream" | "ditch";
+
 export interface SceneryInput {
   center: { lat: number; lon: number };
   /** Half the side of the play square, metres. */
   half: number;
   /** Polygons of water from the map tiles, each with its islands. */
   water: LonLat[][][];
+  /** The middle lines of rivers, canals and streams that run above ground. Most of the wide ones are polygons too. */
+  waterLines: { line: LonLat[]; kind: WaterLine }[];
   /** Lines that cross water without being streets a car may use: foot and railway bridges, piers. */
   crossings: { line: LonLat[]; width: number }[];
   /** Outlines of bridges from the map tiles. */
@@ -48,6 +55,33 @@ const VIEW_M = 450;
 const MIN_WATER_M2 = 4;
 /** Water smaller than this is a basin or a garden pond. */
 const POOL_M2 = 2500;
+/** How wide water is that the map holds only as a line. Wider water is mapped with its banks. */
+const LINE_WIDTH_M: Record<WaterLine, number> = { river: 7, canal: 6, stream: 2.8, ditch: 1.4 };
+/** The soft bank along each side of a stream. */
+const RIM_M = 0.9;
+/** A line is followed in steps of this length. A stretch outside the mapped water shorter than MIN_RUN_M is a gap in the map, not a stream. */
+const LINE_STEP_M = 2;
+const MIN_RUN_M = 12;
+/** A line that keeps to within 30 degrees of the street it lies under runs along it, however short that is. Others cross it. */
+const ALONG_COS = Math.cos(Math.PI / 6);
+/** Streets nearer to each other than this are the carriageways of one boulevard, and a canal runs under both and what is between them. */
+const MEDIAN_M = 24;
+/** A canal that shows for less than that between two streets, and runs into no mapped water, is a puddle with a wall around it. */
+const PUDDLE_M2 = MEDIAN_M * LINE_WIDTH_M.canal;
+/** Measured from street to street between points of a line in steps, each up to a step in from the edge. */
+const GAP_M = MEDIAN_M + 2 * LINE_STEP_M;
+/** A canal that lies in the open for longer than this from one carriageway to the other does not cross the boulevard, but runs along in the middle of it. */
+const CROSSING_M = 120;
+/** Between two lanes that are no carriageways it does so sooner: from this many times the way straight across. */
+const SKEW = 3;
+/** Two of these side by side are the carriageways of one street, and so are two one-way streets of one kind. */
+const MAIN_STREETS = new Set(["motorway", "trunk", "primary", "secondary"]);
+/** A house of this size still stands dry in the middle of a canal. */
+const MIN_HOUSE_M2 = 0.25;
+/** Left-overs beside a street or a house that are narrower than twice this are not worth a bank. */
+const THIN_M: Record<"ford" | "deep", number> = { ford: 0.35, deep: 1 };
+/** What a street or a house leaves of a canal or a stream is not worth drawing below this. */
+const MIN_PIECE_M2: Record<"ford" | "deep", number> = { ford: 10, deep: 40 };
 const MIN_SPAN_M = 60;
 /** Lower than this, a gate on a bridge does not hold up its cables. */
 const MIN_TOWER_M = 12;
@@ -115,6 +149,26 @@ const inSteps = (ring: readonly Vec2[], step: number): Vec2[] => ring.flatMap((a
   return Array.from({ length: count }, (_, k): Vec2 => [a[0] + ((b[0] - a[0]) * k) / count, a[1] + ((b[1] - a[1]) * k) / count]);
 });
 
+/** An open line as points no farther apart than `step`. */
+const lineInSteps = (line: readonly Vec2[], step: number): Vec2[] => [line[0]!, ...line.slice(1).flatMap((b, i): Vec2[] => {
+  const a = line[i]!;
+  const count = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / step));
+  return Array.from({ length: count }, (_, k): Vec2 => [a[0] + ((b[0] - a[0]) * (k + 1)) / count, a[1] + ((b[1] - a[1]) * (k + 1)) / count]);
+})];
+
+const lengthOf = (line: readonly Vec2[]): number => line.reduce((sum, b, i) => (i === 0 ? 0 : sum + Math.hypot(b[0] - line[i - 1]![0], b[1] - line[i - 1]![1])), 0);
+
+/** Where `yes` holds without a break: from the first point to the one after the last. */
+function stretches(points: readonly Vec2[], yes: (p: Vec2, i: number) => boolean): [from: number, to: number][] {
+  const out: [number, number][] = [];
+  points.forEach((p, i) => {
+    if (!yes(p, i)) return;
+    const last = out[out.length - 1];
+    if (last && last[1] === i) last[1] = i + 1; else out.push([i, i + 1]);
+  });
+  return out;
+}
+
 /** The strips of land that lie straight between the edge of a beach and the water nearest to it. */
 function waysDown(beach: readonly Vec2[][], coast: readonly Vec2[][]): Vec2[][] {
   const edges = coast.flatMap((ring) => ring.map((a, i) => ({ a, b: ring[(i + 1) % ring.length]! })));
@@ -136,6 +190,9 @@ function waysDown(beach: readonly Vec2[][], coast: readonly Vec2[][]): Vec2[][] 
     });
   });
 }
+
+/** Shapes made wider all round, or narrower when `by` is less than 0. */
+const grow = (paths: PathsD, by: number): PathsD => inflatePathsD(paths, by, JoinType.Round, EndType.Polygon, 2, PRECISION, 0.25);
 
 /** The stretches of the water's edge that lie inside `area`. */
 function touching(water: readonly Vec2[][], area: readonly Vec2[][]): Vec2[][] {
@@ -168,8 +225,8 @@ const boxOf = (ring: readonly Vec2[]): [number, number, number, number] => {
 const meets = (a: readonly number[], b: readonly number[]): boolean => a[0]! <= b[2]! && a[2]! >= b[0]! && a[1]! <= b[3]! && a[3]! >= b[1]!;
 
 /** Polygons with their holes again, outer rings wound like a building footprint, so the inside is left of every edge. */
-function polygonsOf(paths: PathsD): Vec2[][][] {
-  const rings = simplifyPathsD(paths, 0.12).map((path) => path.map((p): Vec2 => [cm(p.x), cm(p.y)])).filter((ring) => ring.length >= 3 && Math.abs(signedArea(ring)) >= MIN_WATER_M2);
+function polygonsOf(paths: PathsD, minHole = MIN_WATER_M2): Vec2[][][] {
+  const rings = simplifyPathsD(paths, 0.12).map((path) => path.map((p): Vec2 => [cm(p.x), cm(p.y)])).filter((ring) => ring.length >= 3 && (signedArea(ring) >= MIN_WATER_M2 || -signedArea(ring) >= minHole));
   const outers = rings.filter((ring) => signedArea(ring) > 0).map((ring) => ({ rings: [ring], box: boxOf(ring), area: signedArea(ring) })).sort((a, b) => a.area - b.area);
   for (const hole of rings) {
     if (signedArea(hole) > 0) continue;
@@ -239,7 +296,7 @@ export function buildScenery(input: SceneryInput): { scenery: Scenery; trees: Ve
     if (pointInRing([x, z], b.footprint)) return true;
     return margin > 0 && b.footprint.some((a, k) => { const c = closestOnSegment([x, z], a, b.footprint[(k + 1) % b.footprint.length]!); return Math.hypot(c[0] - x, c[1] - z) < margin; });
   });
-  const segments = roads.flatMap((r) => r.points.slice(1).map((b, i) => ({ a: r.points[i]!, b, half: r.width / 2 })));
+  const segments = roads.flatMap((r) => r.points.slice(1).map((b, i) => ({ a: r.points[i]!, b, half: r.width / 2, highway: r.highway, oneway: r.oneway })));
   const streetsNear = nearBoxes(segments, ({ a, b, half: h }) => [Math.min(a[0], b[0]) - h, Math.min(a[1], b[1]) - h, Math.max(a[0], b[0]) + h, Math.max(a[1], b[1]) + h]);
   const onStreet = ([x, z]: Vec2, margin: number): boolean => streetsNear([x, z]).some((s) => {
     const reach = s.half + margin;
@@ -267,6 +324,69 @@ export function buildScenery(input: SceneryInput): { scenery: Scenery; trees: Ve
   }
 
   /* ---- water, and the ways across it */
+  /** Whether a line that comes from `a` and goes on to `b` lies at `p` on a street, pavement and all, that runs the same way. */
+  function alongStreet(p: Vec2, a: Vec2, b: Vec2): boolean {
+    const [dx, dz] = [b[0] - a[0], b[1] - a[1]];
+    return streetsNear(p).some((s) => {
+      const [ex, ez] = [s.b[0] - s.a[0], s.b[1] - s.a[1]];
+      if (Math.abs(dx * ex + dz * ez) < ALONG_COS * Math.hypot(dx, dz) * Math.hypot(ex, ez)) return false;
+      const c = closestOnSegment(p, s.a, s.b);
+      return Math.hypot(c[0] - p[0], c[1] - p[1]) < s.half + SIDEWALK_WIDTH_M;
+    });
+  }
+  /** The parts of a line in steps between two streets that are the carriageways of one boulevard. A side street that ends there makes no difference. */
+  function medians(run: readonly Vec2[]): [from: number, to: number][] {
+    const under = run.map((p) => streetsNear(p).filter((s) => { const c = closestOnSegment(p, s.a, s.b); return Math.hypot(c[0] - p[0], c[1] - p[1]) < s.half + SIDEWALK_WIDTH_M; }));
+    const out: [number, number][] = [];
+    under.forEach((here, i) => {
+      const left = here.filter((s) => !under[i + 1]?.includes(s));
+      if (left.length === 0) return;
+      let gone = 0;
+      for (let k = i + 1; k < run.length; k += 1) {
+        gone += Math.hypot(run[k]![0] - run[k - 1]![0], run[k]![1] - run[k - 1]![1]);
+        if (gone >= CROSSING_M) return;
+        const [dx, dz] = [run[k]![0] - run[i]![0], run[k]![1] - run[i]![1]];
+        const met = under[k]!.filter((s) => !under[k - 1]!.includes(s));
+        const boulevard = met.some((t) => left.some((s) => {
+          const [ex, ez] = [s.b[0] - s.a[0], s.b[1] - s.a[1]];
+          const [fx, fz] = [t.b[0] - t.a[0], t.b[1] - t.a[1]];
+          if (Math.abs(ex * fx + ez * fz) < ALONG_COS * Math.hypot(ex, ez) * Math.hypot(fx, fz)) return false;
+          const straight = Math.abs(dx * ez - dz * ex) / Math.hypot(ex, ez);
+          // Nearer than that it is the same street again.
+          return straight < GAP_M && straight > 2 * LINE_STEP_M && (straight * SKEW >= gone || (s.highway === t.highway && (MAIN_STREETS.has(s.highway) || (s.oneway && t.oneway))));
+        }));
+        if (boulevard || (met.length > 0 && gone < GAP_M)) out.push([i + 1, k]);
+      }
+    });
+    return out;
+  }
+  /** The strips of the water that the map holds only as a line: where it lies in the open and not in `mapped` water. */
+  function lineWater(mapped: readonly Vec2[][]): { deep: PathsD; ford: PathsD } {
+    const ways: Record<WaterLine, Vec2[][]> = { river: [], canal: [], stream: [], ditch: [] };
+    const boxed = mapped.map((ring) => ({ ring, box: boxOf(ring), way: signedArea(ring) > 0 ? 1 : -1 }));
+    const inMapped = ([x, z]: Vec2): boolean => boxed.reduce((sum, { ring, box: [x0, z0, x1, z1], way }) => (x >= x0 && x <= x1 && z >= z0 && z <= z1 && pointInRing([x, z], ring) ? sum + way : sum), 0) > 0;
+    for (const { line, kind } of input.waterLines) {
+      const way = local(line);
+      if (way.length < 2 || !meets(boxOf(way), [-view, -view, view, view])) continue;
+      const steps = lineInSteps(way, LINE_STEP_M);
+      for (const points of stretches(steps, (p) => inPlay(p, VIEW_M)).map(([from, to]) => steps.slice(from, to))) for (const [from, to] of stretches(points, (p) => !inMapped(p))) {
+        // Between two mapped waters, or at the end of one, a short stretch is only a gap in the map.
+        if ((from > 0 || to < points.length) && lengthOf(points.slice(from, to)) < MIN_RUN_M) continue;
+        // One step into the mapped water on each side, so no dry gap is left at its shore.
+        const run = points.slice(Math.max(0, from - 1), to + 1);
+        const hidden = new Set<number>();
+        const hide = ([i, k]: readonly [number, number]): void => { for (let at = i; at < k; at += 1) hidden.add(at); };
+        stretches(run, (p, i) => alongStreet(p, run[Math.max(0, i - 1)]!, run[Math.min(run.length - 1, i + 1)]!)).forEach(hide);
+        if (kind === "canal" || kind === "river") medians(run).forEach(hide);
+        for (const [i, k] of stretches(run, (_, at) => !hidden.has(at))) if (k - i > 1) ways[kind].push(run.slice(i, k));
+      }
+    }
+    const strip = (...kinds: WaterLine[]): PathsD => {
+      const all = kinds.flatMap((kind) => strips(ways[kind], LINE_WIDTH_M[kind] / 2));
+      return all.length > 0 ? unionD(all, FillRule.NonZero, PRECISION) : [];
+    };
+    return { deep: strip("river", "canal"), ford: strip("stream", "ditch") };
+  }
   let water: Vec2[][][] = [];
   let decks: Vec2[][][] = [];
   const bridges = new Map<string, { rings: Vec2[][]; structure?: BridgeStructure; colour?: string }>();
@@ -277,22 +397,53 @@ export function buildScenery(input: SceneryInput): { scenery: Scenery; trees: Ve
     bridges.set(f.id, bridge);
   }
   const pools = [...input.water.flatMap((polygon) => polygon.map((ring, i) => wound(local(ring), i === 0))), ...basins.map((b) => wound(b.ring, true))].filter((ring) => ring.length >= 3);
-  if (pools.length > 0) {
-    const whole = intersectD(unionD(toPaths(pools), FillRule.NonZero, PRECISION), frame, FillRule.NonZero, PRECISION);
+  const lines = lineWater(pools);
+  let streams: Streams = { water: [], rims: [] };
+  // Houses are cut out of the water of a line, and leave smaller holes there than the islands of mapped water.
+  const minHole = lines.deep.length + lines.ford.length > 0 ? MIN_HOUSE_M2 : MIN_WATER_M2;
+  if (pools.length + lines.deep.length + lines.ford.length > 0) {
+    const clip = (paths: PathsD): PathsD => intersectD(paths, frame, FillRule.NonZero, PRECISION);
+    const whole = clip(unionD(toPaths(pools), FillRule.NonZero, PRECISION));
     const byWidth = new Map<number, Vec2[][]>();
     const cross = (line: Vec2[], halfWidth: number): void => { byWidth.set(halfWidth, [...(byWidth.get(halfWidth) ?? []), line]); };
     for (const road of roads) cross(road.points, road.width / 2 + SIDEWALK_WIDTH_M + 0.4);
     for (const { line, width } of input.crossings) cross(local(line), width / 2);
     const outlines = [...input.bridgeAreas.map(local), ...[...bridges.values()].flatMap((b) => b.rings)].filter((ring) => ring.length >= 3).map((ring) => wound(ring, true));
     const across = unionD([...[...byWidth].flatMap(([halfWidth, lines]) => strips(lines, halfWidth)), ...toPaths(outlines)], FillRule.NonZero, PRECISION);
-    water = polygonsOf(differenceD(whole, across, FillRule.NonZero, PRECISION));
-    decks = polygonsOf(intersectD(whole, across, FillRule.NonZero, PRECISION));
+    const wide = differenceD(whole, across, FillRule.NonZero, PRECISION);
+    water = polygonsOf(wide);
+    if (lines.deep.length + lines.ford.length === 0) {
+      decks = polygonsOf(intersectD(whole, across, FillRule.NonZero, PRECISION));
+    } else {
+      const houses = toPaths(buildings.map((b) => wound(b.footprint, true)));
+      const less = (paths: PathsD, ...off: PathsD[]): PathsD => off.reduce((left, by) => (by.length > 0 ? differenceD(left, by, FillRule.NonZero, PRECISION) : left), paths);
+      const open = (paths: PathsD, kind: "ford" | "deep"): PathsD => grow(grow(paths, -THIN_M[kind]), THIN_M[kind]);
+      const pieces = (paths: PathsD, kind: "ford" | "deep"): PathsD => { const areas = ringsOf(paths).map(signedArea); return paths.filter((_, i) => areas[i]! < 0 || areas[i]! >= MIN_PIECE_M2[kind]); };
+      const deep = clip(less(lines.deep, houses));
+      // Shrunk and grown again its corners are rounded, so it is cut once more where it would lie on a street.
+      const added = pieces(less(open(less(deep, across), "deep"), across, houses), "deep");
+      if (added.length > 0) {
+        // Only the mapped water that a line runs into is joined to it. All other mapped water stays just as it is without the lines.
+        const joined = new Set(water.filter((polygon) => intersectD(toPaths(polygon), added, FillRule.NonZero, PRECISION).length > 0));
+        const shores = toPaths([...joined].flat());
+        const meetsStreets = (outer: Vec2[]): number => ringsOf(intersectD(grow(toPaths([outer]), RIM_M), across, FillRule.NonZero, PRECISION)).filter((ring) => signedArea(ring) > 0).length;
+        const fresh = polygonsOf(unionD([...shores, ...added], FillRule.NonZero, PRECISION), minHole)
+          .filter((polygon) => signedArea(polygon[0]!) >= PUDDLE_M2 || meetsStreets(polygon[0]!) < 2 || (shores.length > 0 && intersectD(toPaths(polygon), shores, FillRule.NonZero, PRECISION).length > 0));
+        water = [...water.filter((polygon) => !joined.has(polygon)), ...fresh];
+      }
+      const all = toPaths(water.flat());
+      const ford = clip(less(lines.ford, houses));
+      const narrow = pieces(less(open(less(ford, all, across), "ford"), all, across, houses), "ford");
+      // A street needs no bridge where nothing is left of the line on either side.
+      const wet = grow([...whole, ...all, ...narrow], RIM_M);
+      decks = polygonsOf(intersectD(unionD([...whole, ...deep, ...ford], FillRule.NonZero, PRECISION), across, FillRule.NonZero, PRECISION)).filter((deck) => intersectD(toPaths(deck), wet, FillRule.NonZero, PRECISION).length > 0);
+      streams = { water: polygonsOf(narrow, minHole), rims: polygonsOf(less(grow(narrow, RIM_M), all, across, houses), minHole) };
+    }
   }
 
   /* ---- beaches: the map's sand down to the water, and no wall between them */
   const surfaces = (kind: GroundKind, reach: number, beach?: boolean): Vec2[][] => things.flatMap((f) => (f.kind === "ground" && f.surface === kind && (beach === undefined || beach === Boolean(f.beach)) ? [...f.outlines.map((ring) => ({ ring: local(ring), outer: true })), ...(f.holes ?? []).map((ring) => ({ ring: local(ring), outer: false }))] : []))
     .filter(({ ring }) => ring.length >= 3 && meets(boxOf(ring), [-reach, -reach, reach, reach])).map(({ ring, outer }) => wound(ring, outer));
-  const grow = (paths: PathsD, by: number): PathsD => inflatePathsD(paths, by, JoinType.Round, EndType.Polygon, 2, PRECISION, 0.25);
   const seas = toPaths(water.filter((polygon) => signedArea(polygon[0]!) >= POOL_M2).flat());
   let beach = intersectD(unionD(toPaths(surfaces("sand", view, true)), FillRule.NonZero, PRECISION), frame, FillRule.NonZero, PRECISION);
   let shore: Scenery["shore"];
@@ -309,7 +460,11 @@ export function buildScenery(input: SceneryInput): { scenery: Scenery; trees: Ve
     if (wet.length > 0) {
       const open = differenceD(seas, wet, FillRule.NonZero, PRECISION);
       const foam = FOAM.flatMap(([from, width]) => intersectD(differenceD(grow(wet, from + width), from > 0 ? grow(wet, from) : wet, FillRule.NonZero, PRECISION), open, FillRule.NonZero, PRECISION));
-      water = [...polygonsOf(open), ...water.filter((polygon) => signedArea(polygon[0]!) < POOL_M2)];
+      // A hole too small for an island is a house that stands in the water of a line, or it is none.
+      const small = (ring: readonly Vec2[]): boolean => -signedArea(ring) < MIN_WATER_M2;
+      const dry = water.flatMap((polygon) => polygon.slice(1).filter(small));
+      const cut = polygonsOf(open, minHole).map(([outer, ...holes]) => [outer!, ...holes.filter((hole) => !small(hole) || dry.some((ring) => meets(boxOf(ring), boxOf(hole))))]);
+      water = [...cut, ...water.filter((polygon) => signedArea(polygon[0]!) < POOL_M2)];
       shore = { wet: polygonsOf(grow(wet, 2 * SLIVER_M)), foam: polygonsOf(foam) };
     }
   }
@@ -324,7 +479,8 @@ export function buildScenery(input: SceneryInput): { scenery: Scenery; trees: Ve
     const length = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
     return !onWetSand([(a[0] + b[0]) / 2 + ((b[1] - a[1]) / length) * WADE_M / 2, (a[1] + b[1]) / 2 - ((b[0] - a[0]) / length) * WADE_M / 2]);
   });
-  const inWater = (p: Vec2): boolean => water.some((polygon) => pointInRing(p, polygon[0]!) && !polygon.slice(1).some((hole) => pointInRing(p, hole)));
+  const inOne = (polygons: readonly Vec2[][][], p: Vec2): boolean => polygons.some((polygon) => pointInRing(p, polygon[0]!) && !polygon.slice(1).some((hole) => pointInRing(p, hole)));
+  const inWater = (p: Vec2): boolean => inOne(water, p) || inOne(streams.rims, p);
 
   /* ---- what stands above a bridge's deck */
   const spans: Span[] = [];
@@ -360,12 +516,13 @@ export function buildScenery(input: SceneryInput): { scenery: Scenery; trees: Ve
   const fountains = basins.map((b): Fountain => ({ x: cm(b.x), z: cm(b.z), jet: cm(Math.min(30, Math.max(1.6, b.r * 1.3))) }));
 
   const usual: Record<StatueKind, number> = { statue: 4.4, bust: 2.4, sculpture: 3.6, obelisk: 9 };
+  // A stream's width is only the usual one, so a statue on its bank, or in the middle of it, stays.
   const statues = things.flatMap((f): Statue[] => {
     if (f.kind !== "statue") return [];
     const p = local([f.at])[0]!;
     // A height on the map is often that of the figure alone; it is taken as the whole.
     const statue: Statue = { x: p[0], z: p[1], type: f.type, height: Math.min(40, Math.max(1.6, f.height ?? usual[f.type])), turn: 0 };
-    if (!inPlay(p) || built(p, statueHalf(statue)) || onStreet(p, statueHalf(statue) + 0.6) || inWater(p)) return [];
+    if (!inPlay(p) || built(p, statueHalf(statue)) || onStreet(p, statueHalf(statue) + 0.6) || inOne(water, p)) return [];
     return [statue];
   }).sort((a, b) => Math.hypot(a.x, a.z) - Math.hypot(b.x, b.z)).slice(0, MAX_STATUES);
   const toStreet = ([x, z]: Vec2): number => {
@@ -478,7 +635,7 @@ export function buildScenery(input: SceneryInput): { scenery: Scenery; trees: Ve
 
   /* ---- fences, walls, benches and bus stops */
   const street = things.filter((f): f is MappedStreetThing => f.kind === "barrier" || f.kind === "bench" || f.kind === "stop");
-  const shoresNear = nearBoxes([...water, ...(shore?.wet ?? [])].flatMap((polygon) => polygon.flatMap((ring) => ring.map((a, i) => ({ a, b: ring[(i + 1) % ring.length]! })))), ({ a, b }) => boxOf([a, b]));
+  const shoresNear = nearBoxes([...water, ...streams.rims, ...(shore?.wet ?? [])].flatMap((polygon) => polygon.flatMap((ring) => ring.map((a, i) => ({ a, b: ring[(i + 1) % ring.length]! })))), ({ a, b }) => boxOf([a, b]));
   const clear = (a: Vec2, b: Vec2, beside: number): boolean => {
     const middle: Vec2 = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
     const [x0, z0, x1, z1] = boxOf([a, b]);
@@ -523,5 +680,5 @@ export function buildScenery(input: SceneryInput): { scenery: Scenery; trees: Ve
     if (polygons.length > 0) ground.unshift({ kind, polygons });
   }
 
-  return { scenery: { water, decks, banks, spans, fountains, statues, ground, lights, things: small, ...(shore ? { shore } : {}), ...(mapped ? { full: true as const } : {}) }, trees, lamps, bridgeTowers };
+  return { scenery: { water, decks, banks, spans, fountains, statues, ground, lights, things: small, streams, ...(shore ? { shore } : {}), ...(mapped ? { full: true as const } : {}) }, trees, lamps, bridgeTowers };
 }
