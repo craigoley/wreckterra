@@ -23,7 +23,7 @@ out body;
 out skel qt;`;
 
 export const railSelection = (area) => `[out:json][timeout:90];
-way["railway"~"^(rail|subway|light_rail|monorail)$"](${area});
+way["railway"~"^(rail|subway|light_rail|monorail|tram)$"](${area});
 out body;
 >;
 out skel qt;`;

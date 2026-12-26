@@ -75,6 +75,8 @@ export interface Spawn { x: number; z: number; heading: number }
 /** Kerb position, road heading in radians and arm reach in metres. */
 export interface TrafficSignal { x: number; z: number; heading: number; reach: number }
 export interface Railway { id: number; points: Vec2[]; width: number; clearance: number; columns: Vec2[] }
+/** A tram line laid in the street: two steel rails `gauge` metres apart, with a cable slot between them when `cable` is set. */
+export interface StreetRail { id: number; points: Vec2[]; gauge: number; cable: boolean }
 export interface Bounds { minX: number; maxX: number; minZ: number; maxZ: number }
 export interface RejectedWay { id: number; reason: string }
 
@@ -98,6 +100,8 @@ export interface CityData {
   lamps: Vec2[];
   signals?: TrafficSignal[];
   railways?: Railway[];
+  /** Tram and cable-car rails flush with the street. Written only when the map has some. */
+  streetRails?: StreetRail[];
   graph: { nodes: GraphNode[]; edges: GraphEdge[] };
   spawns: Spawn[];
   /** Water, bridges, fountains and statues of a live place. The built-in cities have none. */
@@ -577,6 +581,33 @@ function compileRailways(elements: readonly unknown[], roads: Road[], origin: Ci
   return railways;
 }
 
+/** Standard gauge in metres, for a tram way that states none. */
+const STANDARD_GAUGE_M = 1.435;
+
+/** Tram ways at street level: no bridge, no tunnel, layer absent or 0. A gauge tag is in millimetres. */
+function compileStreetRails(elements: readonly unknown[], origin: CityData["origin"], options: CompileOptions, rejected: RejectedWay[]): StreetRail[] {
+  const nodes = readNodes(elements);
+  const rails: StreetRail[] = [];
+  for (const way of readWays(elements)) {
+    const { railway, bridge, tunnel, layer, gauge, cable_tram: cable } = way.tags ?? {};
+    if (railway !== "tram" || bridge !== undefined || tunnel !== undefined) continue;
+    if (layer !== undefined && Number(layer) !== 0) continue;
+    const path = way.nodes.map((id) => nodes.get(id));
+    if (path.length < 2 || path.some((node) => !node)) {
+      bad(options, rejected, way.id, "tram way has fewer than two points or a missing node");
+      continue;
+    }
+    const millimetres = gauge === undefined || gauge.trim() === "" ? NaN : Number(gauge);
+    rails.push({
+      id: way.id,
+      points: path.map((node) => project(node!.lat, node!.lon, origin)),
+      gauge: Number.isFinite(millimetres) && millimetres >= 1 ? Math.round(millimetres) / 1000 : STANDARD_GAUGE_M,
+      cable: cable !== undefined,
+    });
+  }
+  return rails;
+}
+
 export function compileCity(snapshot: OsmSnapshot, options: CompileOptions = {}): CityData {
   const receipt = snapshot?.wreckterra;
   if (!receipt || !Array.isArray(snapshot.elements)) throw new CityCompileError("snapshot has no receipt or elements");
@@ -756,6 +787,7 @@ export function compileCity(snapshot: OsmSnapshot, options: CompileOptions = {})
   };
 
   const standIn = receipt.kind === "synthetic-stand-in";
+  const streetRails = options.railways === undefined ? [] : compileStreetRails(options.railways, origin, options, rejected);
   return {
     version: CITY_VERSION,
     source: {
@@ -773,6 +805,7 @@ export function compileCity(snapshot: OsmSnapshot, options: CompileOptions = {})
     lamps,
     signals: compileSignals(ways, roads, nodes, origin),
     ...(options.railways === undefined ? {} : { railways: compileRailways(options.railways, roads, origin, options, rejected) }),
+    ...(streetRails.length === 0 ? {} : { streetRails }),
     graph: { nodes: graphNodes, edges },
     spawns,
     rejected,

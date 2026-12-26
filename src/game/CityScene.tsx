@@ -20,6 +20,7 @@ import { barScale, hidesPlayer } from "./sightline";
 import { FRAME_WINDOW, nextQuality, QUALITY_LEVELS, renderPixelRatio, sustainedFrameTime, type QualityLevel } from "./quality";
 import { createRailwayColumnGeometry, createRailwayDeckGeometry } from "./railways";
 import { createSignalHeadGeometry, createSignalPostGeometry, signalLit, SIGNAL_POST_HEIGHT, type SignalStyle } from "./trafficSignals";
+import { createStreetRailGeometry, ROAD_Y } from "./streetRails";
 import { createStreetThings } from "./streetThings";
 import type { Held } from "./TouchControls";
 
@@ -46,7 +47,7 @@ export interface CityGeometry {
   dispose(): void;
 }
 
-const ROAD_Y = 0.02;
+export { ROAD_Y };
 const CURB_M = 0.16;
 /** A mine lies this far above the road: clear of the top of a sidewalk slab, so a curbside mine is never hidden under one. */
 export const MINE_DISC_Y = CURB_M + 0.05;
@@ -327,6 +328,11 @@ const CityMeshes = memo(function CityMeshes({ city, materials, pose, signalStyle
     };
   }, []);
   useEffect(() => () => { street.tree.dispose(); street.post.dispose(); }, [street]);
+  // The rails of this square share one material for the scene's life, so a World Drive handoff builds no new one.
+  const [railMaterial] = useState(() => new MeshLambertMaterial({ vertexColors: true, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
+  useEffect(() => () => railMaterial.dispose(), [railMaterial]);
+  const rails = useMemo(() => createStreetRailGeometry(city.streetRails ?? []), [city.streetRails]);
+  useEffect(() => () => rails?.dispose(), [rails]);
   const signalMeshes = useMemo(() => ({
     post: createSignalPostGeometry(),
     red: createSignalHeadGeometry(signalStyle, "red"),
@@ -372,6 +378,7 @@ const CityMeshes = memo(function CityMeshes({ city, materials, pose, signalStyle
       {geometry.spray && <mesh geometry={geometry.spray} material={materials.spray} dispose={null} />}
       {geometry.roads.map((g) => <mesh key={`${g.lanes}-${g.oneway}`} geometry={g.geometry} material={materials.road(g.lanes, g.oneway)} receiveShadow dispose={null} />)}
       {geometry.junctions && <mesh geometry={geometry.junctions} material={materials.junction} receiveShadow dispose={null} />}
+      {rails && <mesh name="street-rails" geometry={rails} material={railMaterial} receiveShadow dispose={null} />}
       {geometry.crossings && <mesh geometry={geometry.crossings} material={materials.paint} receiveShadow dispose={null} />}
       {geometry.sidewalks && <mesh geometry={geometry.sidewalks} material={materials.sidewalk} receiveShadow castShadow dispose={null} />}
       {geometry.upper.map((g, i) => g && <mesh key={`u${i}`} geometry={g} material={materials.upper[i]} castShadow receiveShadow dispose={null} />)}
