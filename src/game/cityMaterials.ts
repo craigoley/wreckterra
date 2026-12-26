@@ -374,6 +374,20 @@ export function makeGrassTexture(): Texture {
   return finish(canvas);
 }
 
+/** Grains and faint ripples in greys, for ground that brings its own colour: sand, car parks, pitches. */
+function makeGrainTexture(): Texture {
+  const [canvas, ctx] = makeCanvas(128, 128);
+  const rng = noise(31);
+  ctx.fillStyle = "#f4f4f4";
+  ctx.fillRect(0, 0, 128, 128);
+  for (let i = 0; i < 40; i += 1) {
+    ctx.fillStyle = `rgba(0,0,0,${0.02 + rng() * 0.04})`;
+    ctx.fillRect(rng() * 128, rng() * 128, 20 + rng() * 40, 2 + rng() * 2);
+  }
+  speckle(ctx, 128, 128, rng, 900, 0.09);
+  return finish(canvas);
+}
+
 /** Ripples: soft light and dark streaks that repeat without a seam. */
 function makeWaterTexture(): Texture {
   const [canvas, ctx] = makeCanvas(256, 256);
@@ -436,6 +450,10 @@ export interface CityMaterials {
   contact: MeshBasicMaterial;
   grass: MeshLambertMaterial;
   water: MeshLambertMaterial;
+  /** Bridge decks and squares, painted ground, and foam on water: each drawn over what it lies on. */
+  deck: MeshLambertMaterial;
+  flat: MeshLambertMaterial;
+  foam: MeshLambertMaterial;
   /** The spray of fountains. */
   spray: MeshLambertMaterial;
   base: MeshLambertMaterial;
@@ -472,13 +490,16 @@ export function createCityMaterials(look?: MaterialLook): CityMaterials {
   const paint = new MeshLambertMaterial({ color: "#d6d5ca", polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 });
   const contact = new MeshBasicMaterial({ map: keep(makeContactTexture()), transparent: true, depthWrite: false, color: "#000000", fog: false });
   const sidewalk = new MeshLambertMaterial({ map: keep(makeSidewalkTexture()) });
-  const grass = new MeshLambertMaterial({ map: keep(makeGrassTexture()), polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
-  const water = reflectSky(new MeshLambertMaterial({ map: keep(makeWaterTexture()), polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }), look?.skyLow ?? "#b4cbdc");
+  const grass = new MeshLambertMaterial({ depthWrite: false, map: keep(makeGrassTexture()), polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
+  const deck = new MeshLambertMaterial({ depthWrite: false, map: sidewalk.map, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
+  const flat = new MeshLambertMaterial({ depthWrite: false, map: keep(makeGrainTexture()), vertexColors: true, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
+  const foam = new MeshLambertMaterial({ depthWrite: false, color: "#eef4f2", polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 });
+  const water = reflectSky(new MeshLambertMaterial({ depthWrite: false, map: keep(makeWaterTexture()), polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }), look?.skyLow ?? "#b4cbdc");
   const spray = new MeshLambertMaterial({ map: keep(makeSprayTexture()), transparent: true, depthWrite: false, side: DoubleSide, emissive: "#8fa3ad" });
   const base = new MeshLambertMaterial({ color: "#6d706b" });
   const sky = new MeshBasicMaterial({ map: keep(makeSkyTexture(look)), side: BackSide, fog: false, depthWrite: false });
-  const fixed = [...upper, ...ground, ...roof, junction, paint, contact, sidewalk, grass, water, spray, base, sky];
-  return { upper, ground, roof, road, junction, paint, contact, sidewalk, grass, water, spray, base, sky, dispose() { for (const t of textures) t.dispose(); for (const m of [...fixed, ...roads.values()]) m.dispose(); } };
+  const fixed = [...upper, ...ground, ...roof, junction, paint, contact, sidewalk, grass, deck, flat, foam, water, spray, base, sky];
+  return { upper, ground, roof, road, junction, paint, contact, sidewalk, grass, deck, flat, foam, water, spray, base, sky, dispose() { for (const t of textures) t.dispose(); for (const m of [...fixed, ...roads.values()]) m.dispose(); } };
 }
 
 /** The dome the sky is painted on. */

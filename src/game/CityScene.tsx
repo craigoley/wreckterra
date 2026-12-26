@@ -36,6 +36,9 @@ export interface CityGeometry {
   water: BufferGeometry | null;
   /** Bridge decks over the water, under the streets. */
   decks: BufferGeometry | null;
+  /** Sand, car parks and pitches, and the foam where the water meets a beach. */
+  flats: BufferGeometry | null;
+  foam: BufferGeometry | null;
   spray: BufferGeometry | null;
   dispose(): void;
 }
@@ -150,7 +153,8 @@ export function buildCityGeometry(city: CityData, look: CityLook = cityLook(city
   const region = regionStyle(city.origin);
   for (const b of city.buildings) addBuilding(b, look, region, buildings);
   // Banks, bridges and statues join the roofs: plain painted faces, so they cost no draw call of their own.
-  const { water, decks, spray } = addScenery(city, buildings.roof[0]!);
+  const parks = new MeshBuilder();
+  const { water, flats, foam, decks, spray } = addScenery(city, buildings.roof[0]!, parks);
   const { upper, ground, roof } = buildings;
   const roadBuilders = new Map<string, { lanes: number; oneway: boolean; builder: MeshBuilder }>();
   for (const road of city.roads) {
@@ -166,7 +170,6 @@ export function buildCityGeometry(city: CityData, look: CityLook = cityLook(city
   addCrossings(city.roads, crossings);
   const sidewalks = new MeshBuilder();
   for (const s of city.sidewalks) addSidewalk(s.a, s.b, s.width, sidewalks);
-  const parks = new MeshBuilder();
   for (const p of city.parks) parks.polygon(p.ring, 0.012, 8);
   const made = (b: MeshBuilder) => (b.empty ? null : b.toGeometry());
   const result: CityGeometry = {
@@ -179,10 +182,12 @@ export function buildCityGeometry(city: CityData, look: CityLook = cityLook(city
     sidewalks: made(sidewalks),
     parks: made(parks),
     water: made(water),
+    flats: made(flats),
+    foam: made(foam),
     decks: made(decks),
     spray: made(spray),
     dispose() {
-      for (const g of [...result.upper, ...result.ground, ...result.roof, ...result.roads.map((r) => r.geometry), result.junctions, result.crossings, result.sidewalks, result.parks, result.water, result.decks, result.spray]) g?.dispose();
+      for (const g of [...result.upper, ...result.ground, ...result.roof, ...result.roads.map((r) => r.geometry), result.junctions, result.crossings, result.sidewalks, result.parks, result.water, result.flats, result.foam, result.decks, result.spray]) g?.dispose();
     },
   };
   return result;
@@ -271,6 +276,12 @@ function createCanopyGeometry(): BufferGeometry {
 
 /* ---------------------------------------------------------------- the city */
 
+/**
+ * Flat ground lies millimetres apart, which a depth buffer cannot tell on triangles hundreds of metres long. So these
+ * layers do not write depth (cityMaterials.ts) and are drawn in this order, before everything that stands on them.
+ */
+const GROUND_LAYER = { base: -9, lawns: -8, paved: -7, water: -6, foam: -5 } as const;
+
 const CityMeshes = memo(function CityMeshes({ city, materials, pose, signalStyle }: {
   city: CityData; materials: CityMaterials; pose: RefObject<ChaseTarget>; signalStyle: SignalStyle;
 }) {
@@ -321,12 +332,14 @@ const CityMeshes = memo(function CityMeshes({ city, materials, pose, signalStyle
   const size = Math.max(bounds.maxX - bounds.minX, bounds.maxZ - bounds.minZ) + 1600;
   return (
     <group>
-      <mesh rotation-x={-Math.PI / 2} position={[(bounds.minX + bounds.maxX) / 2, -0.1, (bounds.minZ + bounds.maxZ) / 2]} material={materials.base} receiveShadow dispose={null}>
+      <mesh rotation-x={-Math.PI / 2} position={[(bounds.minX + bounds.maxX) / 2, -0.1, (bounds.minZ + bounds.maxZ) / 2]} material={materials.base} renderOrder={GROUND_LAYER.base} receiveShadow dispose={null}>
         <planeGeometry args={[size, size]} />
       </mesh>
-      {geometry.parks && <mesh geometry={geometry.parks} material={materials.grass} receiveShadow dispose={null} />}
-      {geometry.decks && <mesh geometry={geometry.decks} material={materials.sidewalk} receiveShadow dispose={null} />}
-      {geometry.water && <mesh geometry={geometry.water} material={materials.water} receiveShadow dispose={null} />}
+      {geometry.parks && <mesh geometry={geometry.parks} material={materials.grass} renderOrder={GROUND_LAYER.lawns} receiveShadow dispose={null} />}
+      {geometry.decks && <mesh geometry={geometry.decks} material={materials.deck} renderOrder={GROUND_LAYER.paved} receiveShadow dispose={null} />}
+      {geometry.flats && <mesh geometry={geometry.flats} material={materials.flat} renderOrder={GROUND_LAYER.paved} receiveShadow dispose={null} />}
+      {geometry.foam && <mesh geometry={geometry.foam} material={materials.foam} renderOrder={GROUND_LAYER.foam} dispose={null} />}
+      {geometry.water && <mesh geometry={geometry.water} material={materials.water} renderOrder={GROUND_LAYER.water} receiveShadow dispose={null} />}
       {geometry.spray && <mesh geometry={geometry.spray} material={materials.spray} dispose={null} />}
       {geometry.roads.map((g) => <mesh key={`${g.lanes}-${g.oneway}`} geometry={g.geometry} material={materials.road(g.lanes, g.oneway)} receiveShadow dispose={null} />)}
       {geometry.junctions && <mesh geometry={geometry.junctions} material={materials.junction} receiveShadow dispose={null} />}

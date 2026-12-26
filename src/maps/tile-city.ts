@@ -16,8 +16,6 @@ import type { Bounds, CityData, TrafficSignal } from "./city-compiler";
 import { cityCacheKey, readCachedCity, roundPoint, writeCachedCity, type CityStore, type LatLon } from "./city-cache";
 import type { MappedScenery } from "./scenery-builder";
 
-export { buildTileCity } from "./build-tile-city";
-
 export const TILE_ZOOM = 14;
 /** Half the side of the square the live city covers, in metres (the city is about 700 m across). */
 export const LIVE_HALF_SIZE_M = 350;
@@ -170,11 +168,11 @@ export type LiveCityOutcome = LiveCitySuccess | (Omit<LiveCityFailure, "kind"> &
 const RETRY_DETAIL_MS = 24 * 60 * 60 * 1000;
 
 /**
- * A kept place stays as it is once it has all its detail. One from before there was scenery, or whose detail came too
+ * A kept place stays as it is once it has all its detail. One from before there was scenery or open ground, or whose detail came too
  * late, is built again; one whose detail could not be had is asked for again after a day.
  */
 function isSettled({ source, scenery }: CityData, now: number): boolean {
-  if (!source.credits || source.unfinished || !scenery) return false;
+  if (!source.credits || source.unfinished || !scenery?.ground) return false;
   return Boolean(scenery.full && source.credits.length > 0) || now - Date.parse(source.retrievedAt) < RETRY_DETAIL_MS;
 }
 
@@ -222,7 +220,7 @@ export async function loadLiveCity(point: LatLon, deps: LiveCityDeps): Promise<L
     }
     const built = "built" in input ? input.built : (await import("./build-tile-city")).buildTileCity(input, center);
     if (!built.ok) return settle(fail(built.kind, built.reason));
-    // No tile carries crossing tags, so a live city has no traffic signals.
+    // A live place's traffic lights are in `scenery.lights`; `signals` are those of the built-in cities.
     const city: CityData = { ...built.city, signals: [] as TrafficSignal[] };
 
     if (deps.cache) {

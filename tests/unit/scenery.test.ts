@@ -1,12 +1,13 @@
 import { fromGeojsonVt } from "@maplibre/vt-pbf";
 import { describe, expect, it, vi } from "vitest";
+import { buildCityGeometry } from "../../src/game/CityScene";
 import { addScenery } from "../../src/game/sceneryMesh";
 import { addBuilding, createBuildingBuilders } from "../../src/game/buildingMesh";
 import { regionStyle } from "../../src/game/buildingStyle";
 import { DEFAULT_LOOK } from "../../src/game/cityLook";
 import { MeshBuilder } from "../../src/game/meshBuilder";
 import { openArchways } from "../../src/maps/archways";
-import { pointInRing, project, type Building, type CityData, type Vec2 } from "../../src/maps/city-compiler";
+import { closestOnSegment, pointInRing, project, type Building, type CityData, type Vec2 } from "../../src/maps/city-compiler";
 import { DETAIL_CATALOG_URL } from "../../src/maps/detail-tiles";
 import { fetchTileFeatures, TILEJSON_URL } from "../../src/maps/live-tiles";
 import { joinAcrossTiles } from "../../src/maps/join-tiles";
@@ -95,6 +96,110 @@ describe("scenery from the map", () => {
     expect(build(tiles(town, forest)).trees.length).toBeLessThanOrEqual(MAX_TREES);
   });
 
+  it("stands lamps and traffic lights at the kerb, and one light for each crossing", () => {
+    const { lamps, scenery } = build(tiles(town, [
+      { kind: "lamp", id: "l1", at: ll([-230, 60]) },
+      { kind: "lamp", id: "on the street", at: ll([-151, 100]) },
+      { kind: "lamp", id: "in the river", at: ll([10, 100]) },
+      { kind: "lamp", id: "in a house", at: ll([220, 60]) },
+      { kind: "light", id: "x1", at: ll([150, 60]) },
+      { kind: "light", id: "x2", at: ll([150, 63]) },
+      { kind: "light", id: "miles off", at: ll([2000, 63]) },
+    ]));
+    // The tertiary streets of the town are 10 m wide.
+    const half = 5;
+    expect(lamps).toHaveLength(2);
+    expect(lamps[0]![0]).toBeCloseTo(-150 - half - 0.7, 0);
+    expect(lamps[0]![1]).toBeCloseTo(100, 0);
+    expect(lamps[1]![0]).toBeCloseTo(-230, 0);
+    expect(scenery!.lights).toHaveLength(1);
+    expect(Math.abs(scenery!.lights![0]!.x - 150)).toBeCloseTo(half + 0.7, 0);
+    expect(Math.abs(Math.sin(scenery!.lights![0]!.turn))).toBeLessThan(0.05);
+    // A light is often mapped on the very point where two streets cross. It goes to the corner.
+    const crossing = build(tiles(town, [{ kind: "light", id: "x", at: ll([-150, 0]) }]));
+    expect(crossing.scenery!.lights).toHaveLength(1);
+    const [corner] = crossing.scenery!.lights!;
+    expect(createIndexedGeometry(crossing).roadDistance(corner!.x, corner!.z)).toBeGreaterThan(half);
+    expect(Math.hypot(corner!.x + 150, corner!.z)).toBeLessThan(16);
+  });
+
+  it("lays squares, car parks, lawns and pitches clear of each other and of the water, also across two tiles", () => {
+    const ground = (id: string, surface: "paving" | "parking" | "grass" | "court", ring: Vec2[]): MappedScenery => ({ kind: "ground", id, surface, outlines: [ring.map(ll)] });
+    const { scenery } = build(tiles(town, [
+      ground("lawn", "grass", box(-250, 100, 40, 40)), ground("square in it", "paving", box(-250, 100, 10, 10)), ground("court on that", "court", box(-250, 100, 4, 4)),
+      ground("halved", "parking", box(240, -80, 20, 10)), ground("halved", "parking", box(275, -80, 20, 10)),
+      ground("quay", "paving", box(-60, 200, 30, 20)),
+    ]));
+    const of = (kind: string) => scenery!.ground!.find((g) => g.kind === kind)?.polygons ?? [];
+    for (const [p, kind] of [[[-280, 100], "grass"], [[-242, 100], "paving"], [[-250, 100], "court"], [[230, -80], "parking"], [[280, -80], "parking"], [[-80, 200], "paving"]] as [Vec2, string][]) {
+      expect(["grass", "paving", "parking", "court"].filter((k) => inPolygons(p, of(k)))).toEqual([kind]);
+    }
+    expect(of("parking")).toHaveLength(1);
+    // A square mapped around a lawn leaves the lawn, and one without a lawn leaves bare ground.
+    const around: MappedScenery = { kind: "ground", id: "around", surface: "paving", outlines: [box(-250, 100, 30, 30).map(ll)], holes: [box(-250, 100, 10, 10).map(ll)] };
+    const kinds = (list: MappedScenery[], p: Vec2) => build(tiles(town, list)).scenery!.ground!.filter((g) => inPolygons(p, g.polygons)).map((g) => g.kind);
+    expect(kinds([around, ground("lawn", "grass", box(-250, 100, 10, 10))], [-250, 100])).toEqual(["grass"]);
+    expect(kinds([around, around], [-250, 100])).toEqual([]);
+    expect(kinds([around, around], [-230, 100])).toEqual(["paving"]);
+    expect(inPolygons([-40, 200], scenery!.water)).toBe(true);
+    expect(inPolygons([-40, 200], of("paving"))).toBe(false);
+  });
+
+  it("brings a beach down to the water without a wall, and keeps the wall at a quay", () => {
+    // The map's sand ends 20 m short of the river, which begins at x = 50.
+    const sand: MappedScenery = { kind: "ground", id: "beach", surface: "sand", beach: true, outlines: [box(100, 200, 30, 60).map(ll)] };
+    const { scenery } = build(tiles(town, [sand]));
+    const dry = scenery!.ground!.find((g) => g.kind === "sand")!.polygons;
+    expect(inPolygons([100, 200], dry)).toBe(true);
+    expect(inPolygons([60, 200], dry)).toBe(true);
+    // A car can drive a little way in, over wet sand; from there on it is water, with foam on its edge.
+    expect(inPolygons([47, 200], scenery!.shore!.wet)).toBe(true);
+    expect(createIndexedGeometry(build(tiles(town, [sand]))).wayClear(100, 200, 46, 200)).toBe(true);
+    expect(createIndexedGeometry(build(tiles(town, [sand]))).wayClear(100, 200, 40, 200)).toBe(false);
+    expect(inPolygons([47, 200], scenery!.water)).toBe(false);
+    expect(inPolygons([44.5, 200], scenery!.shore!.foam)).toBe(true);
+    expect(inPolygons([44, 200], scenery!.water)).toBe(true);
+    const walled = (x: number, z: number): boolean => scenery!.banks.some(({ a, b }) => Math.hypot(...closestOnSegment([x, z], a, b).map((v, i) => v - [x, z][i]!) as [number, number]) < 1);
+    expect(walled(45, 200)).toBe(false);
+    expect(walled(50, 60)).toBe(true);
+    expect(walled(-50, 200)).toBe(true);
+    // The bank right beside the beach keeps its wall, paved or not, and gets no sand. A beach that touches the water, or nearly does, is the same.
+    const quay: MappedScenery = { kind: "ground", id: "quay", surface: "paving", outlines: [box(90, 290, 40, 30).map(ll)] };
+    for (const things of [[sand], [sand, quay], [{ ...sand, outlines: [box(90, 200, 40, 60).map(ll)] }, quay], [{ ...sand, outlines: [box(90.75, 200, 39.25, 60).map(ll)] }]]) {
+      const { banks, ground, shore, water } = build(tiles(town, things)).scenery!;
+      const wall = (z: number): boolean => banks.some(({ a, b }) => Math.abs(a[0] - 50) < 1 && Math.abs(b[0] - 50) < 1 && Math.min(a[1], b[1]) <= z && Math.max(a[1], b[1]) >= z);
+      expect([wall(200), wall(255), wall(265), wall(135)]).toEqual([false, false, true, true]);
+      for (const x of [55, 65]) expect(inPolygons([x, 265], ground!.find((g) => g.kind === "sand")!.polygons)).toBe(false);
+      expect(inPolygons([48, 265], shore!.wet)).toBe(false);
+      expect(inPolygons([48, 265], water)).toBe(true);
+    }
+    // Sand far from water, as in a playground, is only sand.
+    const inland = build(tiles(town, [{ ...sand, outlines: [box(-250, 100, 10, 10).map(ll)] }])).scenery!;
+    expect(inland.shore).toBeUndefined();
+    expect(inland.banks).toEqual(build(tiles(town, [])).scenery!.banks);
+    // Nor does a sandpit beside the river turn the bank into a beach.
+    const { beach: _, ...pit } = sand;
+    const park = build(tiles(town, [pit])).scenery!;
+    expect(inPolygons([100, 200], park.ground!.find((g) => g.kind === "sand")!.polygons)).toBe(true);
+    expect(inPolygons([60, 200], park.ground!.find((g) => g.kind === "sand")!.polygons)).toBe(false);
+    expect(park.shore).toBeUndefined();
+    expect(park.banks).toEqual(inland.banks);
+  });
+
+  it("plants a mapped row of trees along its line, and not again beside its own trees", () => {
+    const row: MappedScenery = { kind: "row", id: "r", lines: [[ll([-250, 60]), ll([-250, 100])]] };
+    const { trees } = build(tiles(town, [row]));
+    expect(trees.length).toBeGreaterThanOrEqual(5);
+    for (const [x] of trees) expect(x).toBeCloseTo(-250, 0);
+    const mappedTwice = Array.from({ length: 6 }, (_, i): MappedScenery => ({ kind: "tree", id: `t${i}`, at: ll([-250, 58 + i * 9]) }));
+    expect(build(tiles(town, [row, ...mappedTwice])).trees).toHaveLength(6);
+    // Trees that stand far apart are the row too. Only where the map has none at all are they filled in.
+    const wide = [0, 17, 34, 51, 68].map((z, i): MappedScenery => ({ kind: "tree", id: `w${i}`, at: ll([-250, 60 + z]) }));
+    const long: MappedScenery = { kind: "row", id: "r", lines: [[ll([-250, 60]), ll([-250, 90]), ll([-250, 128])]] };
+    expect(build(tiles(town, [long, ...wide])).trees).toHaveLength(5);
+    expect(build(tiles(town, [long, wide[0]!, wide[4]!])).trees.length).toBeGreaterThan(6);
+  });
+
   it("raises steel over a bridge only where the map says how it is built", () => {
     expect(city.scenery!.spans).toEqual([expect.objectContaining({ structure: "suspension", colour: "#aa3322" })]);
     const [span] = city.scenery!.spans;
@@ -116,7 +221,7 @@ describe("scenery from the map", () => {
     expect(buildTileCity({ ...tiles(), detailLate: true }, center)).toMatchObject({ ok: true, city: { source: { unfinished: true } } });
   });
 
-  it("reads artworks, fountains, bridges and trees from a published tile and leaves the rest", () => {
+  it("reads artworks, fountains, bridges, trees, lamps and open ground from a published tile and leaves the rest", () => {
     const point = (x: number, y: number, tags: Record<string, string | number>) => ({ type: 1 as const, tags, geometry: [[x, y]] });
     const shape = (tags: Record<string, string | number>) => ({ type: 3 as const, tags, geometry: [[[10, 10], [200, 10], [200, 90], [10, 90], [10, 10]]] });
     const bytes = fromGeojsonVt({
@@ -126,14 +231,38 @@ describe("scenery from the map", () => {
         point(120, 100, { id: "c", class: "fountain", source_tags: "{}" }),
         point(130, 100, { id: "d", class: "fountain", source_tags: JSON.stringify({ fountain: "drinking" }) }),
         point(140, 100, { id: "e", class: "bench", source_tags: "not json" }),
+        point(142, 100, { id: "lamp", class: "street_lamp" }),
+        point(144, 100, { id: "light", class: "traffic_signals" }),
+        shape({ id: "car park", class: "parking", source_tags: JSON.stringify({ parking: "surface" }) }),
+        shape({ id: "under the ground", class: "parking", source_tags: JSON.stringify({ parking: "underground" }) }),
+        shape({ id: "garage", class: "parking", source_tags: JSON.stringify({ amenity: "parking", building: "yes" }) }),
+        shape({ id: "under a roof", class: "parking", source_tags: JSON.stringify({ parking: "surface", covered: "yes" }) }),
+        shape({ id: "carports", class: "parking", source_tags: JSON.stringify({ parking: "carports" }) }),
         shape({ id: "f", subtype: "bridge", class: "bridge", source_tags: JSON.stringify({ "bridge:structure": "suspension", colour: "yellow" }) }),
       ] },
-      land: { features: [point(150, 100, { id: "g", class: "tree" }), point(160, 100, { id: "h", class: "rock" })] },
+      land: { features: [
+        point(150, 100, { id: "g", class: "tree" }), point(160, 100, { id: "h", class: "rock" }),
+        { type: 2 as const, tags: { id: "row", class: "tree_row" }, geometry: [[[10, 10], [90, 10]]] },
+        shape({ id: "beach", class: "beach" }),
+      ] },
+      land_use: { features: [
+        { type: 3 as const, tags: { id: "square", class: "pedestrian" }, geometry: [[[10, 10], [200, 10], [200, 90], [10, 90], [10, 10]], [[50, 30], [50, 60], [90, 60], [90, 30], [50, 30]]] },
+        shape({ id: "hall", class: "pedestrian", source_tags: JSON.stringify({ indoor: "yes" }) }), shape({ id: "deck", class: "pedestrian", level: 1 }), shape({ id: "lawn", class: "grass" }),
+        shape({ id: "tennis", class: "pitch", source_tags: JSON.stringify({ sport: "tennis" }) }), shape({ id: "football", class: "pitch", source_tags: JSON.stringify({ sport: "soccer" }) }),
+        shape({ id: "volleyball", class: "pitch", surface: "recreation_sand" }), shape({ id: "homes", class: "residential" }),
+      ] },
     } as never, { version: 2, extent: 4096 });
     const found = decodeScenery(bytes, { z: 13, x: 2442, y: 2976 });
-    expect(found.map((f) => `${f.kind} ${f.id}`)).toEqual(["statue a", "fountain c", "bridge f", "tree g"]);
+    expect(found.map((f) => `${f.kind} ${f.id}`)).toEqual([
+      "statue a", "fountain c", "lamp lamp", "light light", "ground car park", "bridge f", "tree g", "row row", "ground beach", "ground square", "ground lawn", "ground tennis", "ground football", "ground volleyball",
+    ]);
+    expect(found.flatMap((f) => (f.kind === "ground" ? [f.surface] : []))).toEqual(["parking", "sand", "paving", "grass", "court", "turf", "sand"]);
+    // The hole in a square is kept, for the lawn in it.
+    expect(found.flatMap((f) => (f.kind === "ground" && f.holes ? [[f.id, f.holes.length, f.holes[0]!.length]] : []))).toEqual([["square", 1, 5]]);
+    // Only a beach belongs to the water; a volleyball court has sand too.
+    expect(found.filter((f) => "beach" in f).map((f) => f.id)).toEqual(["beach"]);
     expect(found[0]).toMatchObject({ type: "statue", height: 6 });
-    expect(found[2]).toMatchObject({ structure: "suspension", colour: expect.stringMatching(/^#/) });
+    expect(found.find((f) => f.id === "f")).toMatchObject({ structure: "suspension", colour: expect.stringMatching(/^#/) });
   });
 
   it("does not fetch the sights for a player whose device saves data", async () => {
@@ -272,9 +401,40 @@ describe("how scenery is drawn", () => {
 
   it("draws water, decks and spray as one mesh each and everything solid with the roofs", () => {
     const solid = new MeshBuilder();
-    const { water, decks, spray } = addScenery(city, solid);
+    const { water, decks, spray } = addScenery(city, solid, new MeshBuilder());
     for (const builder of [solid, water, decks, spray]) expect(triangles(builder)).toBeGreaterThan(0);
     expect(triangles(solid, water, decks, spray)).toBeLessThan(6000);
+  });
+
+  it("draws open ground flat below the streets, and lights without a draw call of their own", () => {
+    const { water, decks, banks, spans, fountains, statues } = { water: [], decks: [], banks: [], spans: [], fountains: [], statues: [] };
+    const draw = (scenery: Partial<NonNullable<CityData["scenery"]>>) => {
+      const [solid, grass] = [new MeshBuilder(), new MeshBuilder()];
+      const made = addScenery({ ...city, scenery: { water, decks, banks, spans, fountains, statues, ...scenery } }, solid, grass);
+      return { solid, grass, ...made };
+    };
+    const ring = box(0, 0, 10, 20).slice(0, -1);
+    const highest = (b: MeshBuilder): number => { const g = b.toGeometry(); g.computeBoundingBox(); return g.boundingBox!.max.y; };
+    const square = draw({ ground: [{ kind: "paving", polygons: [[ring]] }] });
+    expect([square.solid.empty, square.grass.empty, square.decks.empty]).toEqual([true, true, false]);
+    expect(draw({ ground: [{ kind: "grass", polygons: [[ring]] }] }).grass.empty).toBe(false);
+    const court = draw({ ground: [{ kind: "court", polygons: [[ring]] }] }).flats;
+    const beach = draw({ shore: { wet: [[ring]], foam: [[ring]] } });
+    // The streets are drawn 2 cm up.
+    for (const flat of [square.decks, court, beach.flats, beach.foam]) expect(highest(flat)).toBeLessThan(0.02);
+    // The white lines lie inside the court.
+    const box3 = court.toGeometry(); box3.computeBoundingBox();
+    expect(box3.boundingBox!.max.x).toBeCloseTo(10, 5);
+    expect(highest(draw({ lights: [{ x: 0, z: 0, turn: 1 }] }).solid)).toBeGreaterThan(3);
+  });
+
+  it("draws a place with the same few meshes however much ground is mapped", () => {
+    const count = (c: CityData): number => { const g = buildCityGeometry(c); const n = [...g.upper, ...g.ground, ...g.roof, ...g.roads, g.junctions, g.crossings, g.sidewalks, g.parks, g.water, g.flats, g.foam, g.decks, g.spray].filter(Boolean).length; g.dispose(); return n; };
+    const ground = (many: number): MappedScenery[] => (["paving", "parking", "grass", "court", "turf", "sand"] as const).flatMap((surface, k) => Array.from({ length: many }, (_, i): MappedScenery => ({ kind: "ground", id: `${surface}${i}`, surface, outlines: [box(-280 + k * 20, 40 + i * 20, 6, 6).map(ll)] })));
+    const [none, one, many] = [0, 1, 8].map((n) => count(build(tiles(town, ground(n)))));
+    expect(many).toBe(one);
+    // Lawns and paving join the parks and the bridge decks; courts, car parks and sand share one more.
+    expect(one! - none!).toBeLessThanOrEqual(2);
   });
 
   it("draws an obelisk to a point without windows, and lifts a hidden dome onto its roof", () => {

@@ -9,7 +9,7 @@ import { CITY_LOOKS, cityLook } from "../../src/game/cityLook";
 import { signalLit } from "../../src/game/trafficSignals";
 import { closestOnSegment, compileCity, serializeCity, type OsmNode, type OsmSnapshot, type OsmWay } from "../../src/maps/city-compiler";
 import { parseCity } from "../../src/maps/midtown";
-import { buildTileCity } from "../../src/maps/tile-city";
+import { buildTileCity } from "../../src/maps/build-tile-city";
 import { createCityMatch } from "../../src/sim/combat";
 
 const stage = vi.hoisted(() => ({ street: null as ReactNode }));
