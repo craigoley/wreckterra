@@ -1,0 +1,73 @@
+/**
+ * Scenery detail: the statues, fountains, trees and bridges around a picked point, from the same Overture Maps release as
+ * the buildings (see detail-tiles.ts). The map tiles already hold rivers, woods and streets; these smaller things they
+ * leave out. Optional in the same way: without it, a place simply shows none of them.
+ */
+import { classifyRings, VectorTile } from "@mapbox/vector-tile";
+import { PbfReader } from "pbf";
+import { mapColour, mapNumber } from "./building-look";
+import { readTheme, type DetailOptions } from "./detail-tiles";
+import { BRIDGE_STRUCTURES, STATUE_KINDS, type BridgeStructure, type StatueKind } from "./scenery";
+import type { MappedScenery } from "./scenery-builder";
+import { tilePointToLonLat, type LonLat, type TileCoord, type TileRequest } from "./tile-city";
+
+/** The deepest zoom this theme is published at. */
+const SCENERY_ZOOM = 13;
+
+export interface SceneryDetail { release: string; features: MappedScenery[] }
+
+/** Works of art that stand free. A mural or a plaque hangs on a wall the game draws already. */
+const STATUES: Record<string, StatueKind> = { ...Object.fromEntries(STATUE_KINDS.map((k) => [k, k])), sculpture: "sculpture", installation: "sculpture", stone: "sculpture", obelisk: "obelisk" };
+const NOT_A_BASIN = /drinking|bottle_refill|nozzle/;
+
+function tagsOf(value: unknown): Record<string, unknown> {
+  if (typeof value !== "string") return {};
+  try {
+    const tags: unknown = JSON.parse(value);
+    return typeof tags === "object" && tags !== null ? (tags as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
+}
+
+/** Decode one tile into the few kinds of scenery the game draws. */
+export function decodeScenery(bytes: Uint8Array, tile: TileCoord): MappedScenery[] {
+  const decoded = new VectorTile(new PbfReader(bytes));
+  const features: MappedScenery[] = [];
+  for (const name of ["infrastructure", "land"] as const) {
+    const layer = decoded.layers[name];
+    if (!layer) continue;
+    for (let i = 0; i < layer.length; i += 1) {
+      const feature = layer.feature(i);
+      const p = feature.properties;
+      const at = (q: { x: number; y: number }): LonLat => tilePointToLonLat(tile, q.x, q.y, layer.extent);
+      const id = String(p.id ?? `${name}-${i}`);
+      const point = (): LonLat => at(feature.loadGeometry()[0]![0]!);
+      const outlines = (): LonLat[][] => classifyRings(feature.loadGeometry()).map((polygon) => polygon[0]!.map(at));
+      if (name === "land") {
+        if (p.class === "tree" && feature.type === 1) features.push({ kind: "tree", id, at: point() });
+        continue;
+      }
+      if (p.class !== "artwork" && p.class !== "fountain" && p.subtype !== "bridge") continue;
+      const tags = tagsOf(p.source_tags);
+      const height = mapNumber(p.height ?? tags.height);
+      if (p.class === "artwork" && feature.type === 1) {
+        const type = STATUES[String(tags.artwork_type)];
+        if (type) features.push({ kind: "statue", id, at: point(), type, ...(height ? { height } : {}) });
+      } else if (p.class === "fountain" && !NOT_A_BASIN.test(String(tags.fountain))) {
+        if (feature.type === 1) features.push({ kind: "fountain", id, at: point() });
+        else if (feature.type === 3) features.push({ kind: "fountain", id, outlines: outlines() });
+      } else if (p.subtype === "bridge" && feature.type === 3) {
+        const structure = BRIDGE_STRUCTURES.find((s) => s === String(tags["bridge:structure"])) as BridgeStructure | undefined;
+        const colour = mapColour(tags.colour);
+        features.push({ kind: "bridge", id, outlines: outlines(), ...(structure ? { structure } : {}), ...(colour ? { colour } : {}) });
+      }
+    }
+  }
+  return features;
+}
+
+/** The scenery around a point, or null when it cannot be had in time. Never throws. */
+export function fetchSceneryDetail(request: TileRequest, options: DetailOptions = {}): Promise<SceneryDetail | null> {
+  return readTheme("base", SCENERY_ZOOM, request, options, decodeScenery);
+}

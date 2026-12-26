@@ -24,9 +24,10 @@ import {
   type VehicleKind,
   type WeaponKind,
 } from "./contracts";
-import { CITY_ACCEL_SCALE, CITY_SPEED_SCALE, CAR_HIT_RADIUS, createIndexedGeometry, hitCircles, type IndexedGeometry } from "../maps/midtown";
+import { CITY_ACCEL_SCALE, CITY_SPEED_SCALE, CAR_HIT_RADIUS, createIndexedGeometry, hitCircles, OFFROAD_DRAG, OFFROAD_SPEED_KEPT, type IndexedGeometry } from "../maps/midtown";
+import { mainStreets } from "../maps/main-streets";
 import type { Bounds, CityData } from "../maps/city-compiler";
-import { createRng, resolveBox } from "./world";
+import { createRng, resolveBox, VEHICLE_RADIUS } from "./world";
 import { cityRamps } from "./city-ramps";
 
 export const MATCH_SECONDS = 300;
@@ -61,7 +62,6 @@ export const RAM_MIN_SPEED = 8;
 export const RAM_COOLDOWN_TICKS = 90;
 export const RAM_SLOW = 0.4;
 
-const VEHICLE_RADIUS = 1.2;
 const HIT_RADIUS = 1.35;
 const PAD_RADIUS = 2.5;
 const SPLASH_RADIUS = 4;
@@ -151,8 +151,6 @@ const CITY_PICKUPS = 4;
 const CITY_BOT_POOL = 6;
 const CITY_BOT_MIN_GAP = 60;
 const CITY_DRAG = 0.35;
-const CITY_OFFROAD_DRAG = 1.6;
-const CITY_OFFROAD_SPEED_KEPT = 0.6;
 const CITY_BRAKE_DECELERATION = 38;
 /** A car in the air keeps this share of its steering; a ramp launches only a car heading this nearly along it (the cosine). */
 const AIR_STEER_KEPT = 0.25;
@@ -175,6 +173,8 @@ interface Place {
   cover(ox: number, oz: number, dx: number, dz: number, limit?: number): number;
   /** True where a missile bursts on solid ground. */
   solid(x: number, z: number): boolean;
+  /** True on water, where nothing can be laid down. */
+  afloat?(x: number, z: number): boolean;
   /** Push a shoved car back out of walls. */
   settle(car: { x: number; z: number }): void;
   nav?: BotNav;
@@ -214,11 +214,11 @@ function cityPads(city: CityData): PickupPad[] {
   for (const e of city.graph.edges) {
     for (const [a, b] of [[e.from, e.to], [e.to, e.from]] as const) neighbours.set(a, (neighbours.get(a) ?? new Set<number>()).add(b));
   }
-  const { bounds } = city;
-  // Streets run on past the play square, and no car can reach a junction out there.
+  // Streets run on past the play square, and no car can reach a junction out there or on a street that is cut off.
+  const main = mainStreets(city);
   const nodes = city.graph.nodes
     .map((node, index) => ({ node, index, degree: neighbours.get(index)?.size ?? 0 }))
-    .filter(({ node }) => node.x > bounds.minX && node.x < bounds.maxX && node.z > bounds.minZ && node.z < bounds.maxZ);
+    .filter(({ index }) => main.has(index));
   let pool = nodes.filter((n) => n.degree >= 3);
   if (pool.length < CITY_PICKUPS) pool = nodes.filter((n) => n.degree >= 2);
   pool = pool.sort((a, b) => Math.hypot(a.node.x, a.node.z) - Math.hypot(b.node.x, b.node.z) || a.index - b.index);
@@ -288,6 +288,7 @@ function cityPlace(city: CityData, freeDrive: CombatOptions["freeDrive"], encoun
     },
     cover: (ox, oz, dx, dz, limit = Infinity) => geometry.rayCoverWithin(ox, oz, dx, dz, limit),
     solid: (x, z) => !inside(x, z) || geometry.solidAt(x, z),
+    afloat: geometry.inLowWall,
     settle(car) {
       for (let pass = 0; pass < 3; pass += 1) {
         const contacts = geometry.contacts(car.x, car.z, VEHICLE_RADIUS);
@@ -545,8 +546,8 @@ function createMatch(place: Place, options: CombatOptions, freeDrive: CombatOpti
     // A car in the air has no road under it: no off-road drag, and it barely steers.
     const grounded = car.airborne === 0;
     const scrub = grounded && car.offRoad;
-    forward -= forward * (CITY_DRAG + (scrub ? CITY_OFFROAD_DRAG : 0)) * dt;
-    forward = Math.max(-maxSpeed * 0.4, Math.min(maxSpeed * (scrub ? CITY_OFFROAD_SPEED_KEPT : 1), forward));
+    forward -= forward * (CITY_DRAG + (scrub ? OFFROAD_DRAG : 0)) * dt;
+    forward = Math.max(-maxSpeed * 0.4, Math.min(maxSpeed * (scrub ? OFFROAD_SPEED_KEPT : 1), forward));
     const authority = Math.max(-1, Math.min(1, forward / (maxSpeed * 0.25))) * (grounded ? 1 : AIR_STEER_KEPT);
     car.heading -= command.steer * spec.turnRate * authority * dt;
     lateral *= Math.exp(-(command.brake ? DRIFT_GRIP_RATE : GRIP_RATE) * dt);
@@ -809,7 +810,7 @@ function createMatch(place: Place, options: CombatOptions, freeDrive: CombatOpti
     if ((car.mineCooldown ?? 0) > 0 || mines.filter((m) => m.ownerId === car.playerId).length >= MINE_MAX_LIVE) return;
     const x = car.x - Math.sin(car.heading) * MINE_DROP_BACK;
     const z = car.z - Math.cos(car.heading) * MINE_DROP_BACK;
-    const clear = !place.solid(x, z);
+    const clear = !place.solid(x, z) && !place.afloat?.(x, z);
     const at = clear ? { x, z } : { x: car.x, z: car.z };
     mines.push({ id: nextMineId++, ownerId: car.playerId, x: at.x, z: at.z, armed: false, laidTick: tick });
     emit({ v: CONTRACT_VERSION, tick, kind: "mine-laid", playerId: car.playerId, x: at.x, z: at.z });

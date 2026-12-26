@@ -157,6 +157,8 @@ export interface StartFlow {
   continueDrive(): void;
   forgetDrive(): void;
   retry(): void;
+  /** Before a match starts over: change to the fuller copy of the place, if it is there by now. True when it changed. */
+  takeFuller(): boolean;
   /** Follow and save the active square after a crossing. */
   enterDriveCity(city: CityData): void;
   /** Play the pinned city a refusal offers: the place's own copy, or Midtown when it has none. */
@@ -178,6 +180,7 @@ export function useStartFlow(deps: StartFlowDeps): StartFlow {
   if (storage.current === undefined) storage.current = deps.storage === undefined ? defaultStorage() : deps.storage;
   const token = useRef(0);
   const driveLoad = useRef<AbortController | null>(null);
+  const fuller = useRef<{ token: number; city: CityData } | null>(null);
   useEffect(() => () => {
     token.current += 1;
     driveLoad.current?.abort();
@@ -216,6 +219,7 @@ export function useStartFlow(deps: StartFlowDeps): StartFlow {
       if (outcome.ok) {
         if (run !== "continue") setRecent(rememberPlace(storage.current ?? null, place));
         setPhase({ name: "playing", place, city: outcome.city, live: true, training: false, drive });
+        if (!drive) void outcome.fuller?.then((city) => { if (city && live()) fuller.current = { token: mine, city }; });
       } else {
         refuse(place, outcome.kind ?? "unsupported", outcome.reason, run);
       }
@@ -263,6 +267,13 @@ export function useStartFlow(deps: StartFlowDeps): StartFlow {
     },
     retry: () => {
       if (phase.name === "refused" && phase.kind === "retryable") startLive(phase.place, phase.run);
+    },
+    takeFuller: () => {
+      const ready = fuller.current;
+      fuller.current = null;
+      if (!ready || ready.token !== token.current) return false;
+      setPhase((current) => (current.name === "playing" ? { ...current, city: ready.city } : current));
+      return true;
     },
     enterDriveCity: (city) => {
       if (phase.name !== "playing" || !phase.drive || !driveLoad.current) return;
@@ -477,9 +488,11 @@ export interface StartScreenProps {
   onSelectVehicle(index: number): void;
   /** Replaces the MapLibre map; omitted in the app, supplied by tests. */
   createMap?: MapFactory;
+  /** The player touches the map, the places or the search, so a place is about to be picked. */
+  onSeekPlace?: (() => void) | undefined;
 }
 
-export function StartScreen({ flow, search, selected, onSelectVehicle, createMap }: StartScreenProps) {
+export function StartScreen({ flow, search, selected, onSelectVehicle, createMap, onSeekPlace }: StartScreenProps) {
   const vehicle: Vehicle = VEHICLES[selected]!;
   const [mode] = useState(controlsMode);
   const [factory] = useState<MapFactory | null>(() => createMap ?? (webglAvailable() ? createMapLibreMap : null));
@@ -529,7 +542,7 @@ export function StartScreen({ flow, search, selected, onSelectVehicle, createMap
       </p>
       <button type="button" className="play" onClick={() => flow.play(picked.place)}>Play</button>
     </div>
-    <section className="place-picker" aria-label="Choose a place">
+    <section className="place-picker" aria-label="Choose a place" onFocusCapture={onSeekPlace} onPointerDownCapture={onSeekPlace}>
       <h2>Where to?</h2>
       <PlacePicker picked={flow.mapPicked} createMap={factory} onPick={(point) => flow.pick({ ...point, name: describePoint(point) }, false)} />
       <div className="place-selection">

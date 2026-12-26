@@ -20,6 +20,8 @@ export interface BuildingStyle {
   /** What stands at street level. */
   street: "shops" | "doors" | "none";
   shape: RoofShape;
+  /** Storeys taller than usual. */
+  lofty?: true;
 }
 
 /** How a part of the world builds where the map does not say. */
@@ -93,6 +95,12 @@ export function likelyUse(area: number, height: number): BuildingUse {
   return height <= 7 ? "shop" : "apartments";
 }
 
+/** Steel bridges are grey-green unless the map gives their colour, or their city paints them all alike. */
+export function bridgePaint(origin: { lat: number; lon: number }): string {
+  const pittsburgh = Math.abs(origin.lat - 40.44) < 0.12 && Math.abs(origin.lon + 79.99) < 0.16;
+  return pittsburgh ? "#e3ae2c" : "#7c8a8a";
+}
+
 const pick = <T,>(list: readonly T[], id: number, salt: number): T => list[facadeVariant(id + salt, list.length)]!;
 
 /** Blocks taller than this have flat roofs in every region. */
@@ -119,6 +127,7 @@ export function buildingStyle(b: Building, look: CityLook, region: RegionStyle, 
     if (use === "industrial" || use === "shed") return pick(["#b9bcbd", "#a7afb5", "#c6bda9", "#8f9ca3"], b.id, 2);
     if (grand) return pick(["#d3c6aa", "#c8bda6", "#ddd3bd"], b.id, 8);
     if (tour) return palette.wall;
+    if (use === "civic") return pick(["#cfc4ae", "#bdb29d", "#c9b08d", "#a3705a"], b.id, 8);
     return small ? pick(region.walls, b.id, 1) : region.blocks ? pick(region.blocks, b.id, 1) : palette.wall;
   };
   const wall = soften(mapped ?? usual());
@@ -134,5 +143,7 @@ export function buildingStyle(b: Building, look: CityLook, region: RegionStyle, 
   const roof = soften(skin.roof ?? b.look?.roof ?? (use === "house" || use === "worship" || pitchedBlock ? pick(region.roofs, b.id, 7) : palette.roof));
   const walls: WallKind = glass ? "glass" : piece && use === "monument" && (piece.from >= 1 || piece.across < MONUMENT_WINDOWS_M) ? "plain" : grand ? "arched" : use === "industrial" || use === "shed" ? "panel" : use === "house" || (small && use === "shop") ? "home" : "stone";
   const street = grand || use === "industrial" || use === "shed" ? "none" : use === "house" || use === "civic" ? "doors" : "shops";
-  return { wall, roof, walls, street, shape };
+  // Town halls, libraries and ministries have high rooms; a tall one is an office block to the eye.
+  const lofty = use === "civic" && !glass && b.height <= 35;
+  return { wall, roof, walls, street, shape, ...(lofty ? { lofty: true as const } : {}) };
 }

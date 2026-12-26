@@ -9,6 +9,7 @@
  */
 
 import { mapNumber, readLook, readSkin, type BuildingLook, type BuildingPart } from "./building-look.ts";
+import type { Scenery } from "./scenery.ts";
 
 export const CITY_VERSION = 1 as const;
 /** Storey height used when a building only says how many levels it has. */
@@ -82,6 +83,8 @@ export interface CityData {
     licence: string;
     /** Makers of data besides OpenStreetMap that the game names on screen. */
     credits?: string[];
+    /** Detail was still on its way when the place was built, so the next visit asks for it again. */
+    unfinished?: true;
   };
   origin: { lat: number; lon: number };
   bounds: Bounds;
@@ -94,6 +97,8 @@ export interface CityData {
   signals?: TrafficSignal[];
   graph: { nodes: GraphNode[]; edges: GraphEdge[] };
   spawns: Spawn[];
+  /** Water, bridges, fountains and statues of a live place. The built-in cities have none. */
+  scenery?: Scenery;
   /** Ways dropped in `invalid: "skip"` mode; always empty in the default strict mode. */
   rejected: RejectedWay[];
 }
@@ -104,6 +109,8 @@ export interface CompileOptions {
   maxSpawns?: number;
   /** Measured heights in metres by OpenStreetMap id, for buildings whose own height the map does not state (heights.json). */
   heights?: Readonly<Record<string, number>>;
+  /** Also start cars on short stretches of street. Map tiles cut streets into more pieces than the full map does. */
+  shortStreets?: boolean;
 }
 
 export class CityCompileError extends Error {
@@ -324,6 +331,10 @@ function readRelationRings(elements: readonly unknown[], ways: readonly OsmWay[]
   }
   return rings;
 }
+
+/** A car starts in the middle of a stretch of street at least this long, or on a shorter one where there are too few. */
+const SPAWN_STREET_M = 40;
+const SHORT_SPAWN_STREET_M = 18;
 
 /** Pieces that cover at least this share of a footprint, seen from above, stand in for the plain body. */
 const WHOLE_COVER = 0.6;
@@ -631,19 +642,19 @@ export function compileCity(snapshot: OsmSnapshot, options: CompileOptions = {})
     trees.push(...placed);
   }
 
-  /* ---- spawns: road midpoints clear of every footprint, spread out, nearest the origin first */
+  /* ---- spawns: road midpoints clear of every footprint, spread out, long stretches first, nearest the origin first */
   const candidates = edges
-    .filter((e) => e.length >= 40 && e.width >= 6)
+    .filter((e) => e.length >= (options.shortStreets ? SHORT_SPAWN_STREET_M : SPAWN_STREET_M) && e.width >= 6)
     .map((e) => {
       const a = graphNodes[e.from]!;
       const b = graphNodes[e.to]!;
       const x = round2((a.x + b.x) / 2);
       const z = round2((a.z + b.z) / 2);
-      return { x, z, heading: round3(Math.atan2(b.x - a.x, b.z - a.z)) };
+      return { x, z, heading: round3(Math.atan2(b.x - a.x, b.z - a.z)), long: e.length >= SPAWN_STREET_M };
     })
-    .sort((p, q) => Math.hypot(p.x, p.z) - Math.hypot(q.x, q.z) || p.x - q.x || p.z - q.z || p.heading - q.heading);
+    .sort((p, q) => Number(q.long) - Number(p.long) || Math.hypot(p.x, p.z) - Math.hypot(q.x, q.z) || p.x - q.x || p.z - q.z || p.heading - q.heading);
   const spawns: Spawn[] = [];
-  for (const c of candidates) {
+  for (const { long: _long, ...c } of candidates) {
     if (spawns.length >= (options.maxSpawns ?? 16)) break;
     if (spawns.some((s) => Math.hypot(s.x - c.x, s.z - c.z) < 30)) continue;
     if (buildings.some((b) => distanceToRing([c.x, c.z], b.footprint) < 5)) continue;

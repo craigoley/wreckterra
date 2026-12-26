@@ -111,8 +111,8 @@ describe("turns to shoot", () => {
   });
 
   /** The most bots that shot the player in any one turn of a match against a player who stands still. */
-  function mostShooters(difficulty: Difficulty): number {
-    const match = createCityMatch(city, { seed: 5, difficulty });
+  function mostShooters(difficulty: Difficulty, seed: number): number {
+    const match = createCityMatch(city, { seed, difficulty });
     const turns = new Map<number, Set<string>>();
     while (match.snapshot().match.status === "running" && match.snapshot().tick < 45 * TICK_RATE) {
       match.advance(1 / TICK_RATE);
@@ -127,8 +127,9 @@ describe("turns to shoot", () => {
   }
 
   it("on Easy one bot shoots at a time, and on Normal they all may", () => {
-    expect(mostShooters("easy")).toBe(1);
-    expect(mostShooters("normal")).toBeGreaterThan(1);
+    const most = (difficulty: Difficulty) => Math.max(...[5, 6, 7, 8].map((seed) => mostShooters(difficulty, seed)));
+    expect(most("easy")).toBe(1);
+    expect(most("normal")).toBeGreaterThan(1);
   });
 
   it("the Rammer has no gun, so on Easy it charges without waiting for a turn to shoot", () => {

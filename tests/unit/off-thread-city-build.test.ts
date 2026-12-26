@@ -6,7 +6,8 @@ import { cityCacheKey, createMemoryStore, roundPoint, versionedKey, type LatLon 
 import { handleCityBuild, type CityBuildMessage, type CityBuildReply } from "../../src/maps/city-build.worker";
 import * as liveTiles from "../../src/maps/live-tiles";
 import { createOffThreadCityBuild } from "../../src/maps/off-thread-city";
-import { buildTileCity, LIVE_HALF_SIZE_M, loadLiveCity, type TileFeature, type TileSet } from "../../src/maps/tile-city";
+import { buildTileCity } from "../../src/maps/build-tile-city";
+import { LIVE_HALF_SIZE_M, loadLiveCity, type TileFeature, type TileSet } from "../../src/maps/tile-city";
 import { MIDTOWN } from "../../src/ui/StartScreen";
 
 const point = { lat: 40.76435, lon: -73.973 };
@@ -99,7 +100,7 @@ it("WRECK-T32: a live city load builds through the worker, keeps its progress li
     if (!expected.ok) throw new Error(expected.reason);
     expect(result).toEqual({ ok: true, city: expected.city, from: "network", stats: expected.stats, notes: [] });
     expect(worker.postMessage).toHaveBeenCalledWith({ id: expect.any(Number), request: requestAt(center) });
-    expect(report.mock.calls.flat()).toEqual(["Fetching map tiles…", `Building the city from ${tiles.features.length} map features…`]);
+    expect(report.mock.calls.flat()).toEqual(["Looking up the streets, buildings and sights here. The next visit starts at once.", `Building the city from ${tiles.features.length} map features…`]);
     expect(await cache.get(versionedKey(cityCacheKey(center), tiles.tileVersion))).toEqual({
       kind: "city", tileVersion: tiles.tileVersion, city: expected.city,
     });
@@ -129,7 +130,7 @@ it("WRECK-T32: a city still builds on the main thread when no worker starts or t
     const noWorker = createOffThreadCityBuild();
     const report = vi.fn();
     expect(await noWorker(requestAt(center), report)).toEqual(expectedAt(center));
-    expect(report.mock.calls.flat()).toEqual(["Fetching map tiles…", "Building the city from 4 map features…"]);
+    expect(report.mock.calls.flat()).toEqual(["Looking up the streets, buildings and sights here. The next visit starts at once.", "Building the city from 4 map features…"]);
 
     const cannotStart = vi.fn(() => { throw new Error("worker blocked"); });
     const buildWithoutWorker = createOffThreadCityBuild(cannotStart);

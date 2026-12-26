@@ -6,7 +6,9 @@
  */
 import { classifyRings, VectorTile, type VectorTileFeature } from "@mapbox/vector-tile";
 import { PbfReader } from "pbf";
-import { fetchBuildingDetail, type BuildingDetail } from "./detail-tiles";
+import { savesData } from "./data-saver";
+import { browserFetch, fetchBuildingDetail, openDetail, type BuildingDetail } from "./detail-tiles";
+import { fetchSceneryDetail, type SceneryDetail } from "./scenery-tiles";
 import {
   tilePointToLonLat,
   tilesCovering,
@@ -21,8 +23,16 @@ import {
 export const TILEJSON_URL = "https://tiles.openfreemap.org/planet";
 export const TILE_TIMEOUT_MS = 8000;
 export const TILE_RETRIES = 1;
-/** From the first request on, a player waits at most this long for the detail. The next visit asks for it again. */
-export const DETAIL_GRACE_MS = 1000;
+/**
+ * From the first request on, a player waits at most this long for the buildings' detail. Only a first visit can wait at
+ * all, and only when Play is pressed before the place was built ahead.
+ */
+export const DETAIL_GRACE_MS = 2500;
+/**
+ * The sights are up to six times as much to read, so they hold a match up for less, or until the buildings are in. What
+ * comes later is built behind the match, for the next one.
+ */
+export const SIGHTS_GRACE_MS = 1500;
 
 export interface LiveTileOptions {
   fetchImpl?: typeof fetch;
@@ -32,11 +42,13 @@ export interface LiveTileOptions {
   tileJsonUrl?: string;
   /** Reads the buildings in more detail; a null answer builds the place from the map tiles alone. */
   detail?: (request: TileRequest) => Promise<BuildingDetail | null>;
+  /** Reads statues, fountains, trees and bridges; a null answer builds the place without them. */
+  scenery?: (request: TileRequest) => Promise<SceneryDetail | null>;
   /** Settles when a player starts to wait. Without it, one waits already. */
   waiting?: Promise<void>;
 }
 
-const LAYERS: readonly TileLayerName[] = ["building", "transportation", "park", "landcover"];
+const LAYERS: readonly TileLayerName[] = ["building", "transportation", "park", "landcover", "water", "poi"];
 
 async function fetchWithRetry(url: string, fetchImpl: typeof fetch, timeoutMs: number, retries: number): Promise<Response> {
   let lastError: unknown = new Error("no attempt was made");
@@ -88,13 +100,17 @@ export function decodeTile(bytes: Uint8Array, tile: TileCoord): TileFeature[] {
       const toLonLat = (ring: { x: number; y: number }[]): LonLat[] => ring.map((p) => tilePointToLonLat(tile, p.x, p.y, layer.extent));
       if (feature.type === 2 && name === "transportation") {
         features.push({ layer: name, geometry: "LineString", parts: feature.loadGeometry().map(toLonLat), properties: feature.properties });
-      } else if (feature.type === 3 && name !== "transportation") {
+      } else if (name === "poi") {
+        // Only monuments, which the buildings under them are not always tagged as.
+        if (feature.type === 1 && feature.properties.class === "monument") features.push({ layer: name, geometry: "Point", parts: feature.loadGeometry().map(toLonLat), properties: feature.properties });
+      } else if (feature.type === 3 && (name !== "transportation" || feature.properties.class === "bridge")) {
         const polygons = classifyRings(feature.loadGeometry());
         features.push({
           layer: name,
           geometry: "Polygon",
           parts: polygons.map((polygon) => toLonLat(polygon[0]!)),
           properties: feature.properties,
+          ...(name === "water" ? { islands: polygons.map((polygon) => polygon.slice(1).map(toLonLat)) } : {}),
           holes: polygons.reduce((sum, polygon) => sum + polygon.length - 1, 0),
         });
       }
@@ -103,19 +119,34 @@ export function decodeTile(bytes: Uint8Array, tile: TileCoord): TileFeature[] {
   return features;
 }
 
+/** Look up the files for a place that is about to be picked. */
+export const getReady = (): Promise<void> => openDetail(["buildings", "base"]);
+
+type Reads = [Promise<BuildingDetail | null>, Promise<SceneryDetail | null>];
+/** The reads a player did not wait for. They go on, and the build behind the match takes them instead of asking again. */
+let leftRunning: { key: string; reads: Reads } | null = null;
+
 /** Fetch and decode every z14 tile covering the requested square. Rejects when any tile cannot be had. */
 export async function fetchTileFeatures(request: TileRequest, options: LiveTileOptions = {}): Promise<TileSet> {
-  const fetchImpl = options.fetchImpl ?? fetch.bind(globalThis);
+  const fetchImpl = options.fetchImpl ?? browserFetch;
   const timeoutMs = options.timeoutMs ?? TILE_TIMEOUT_MS;
   const retries = options.retries ?? TILE_RETRIES;
   const tiles = tilesCovering(request.center, request.halfSizeM);
   // Both sources load side by side, so the extra detail costs a place little waiting.
-  const reading = (options.detail ?? ((r) => fetchBuildingDetail(r, { fetchImpl })))(request).catch(() => null);
+  const key = JSON.stringify([request.center, request.halfSizeM]);
+  const start = (): Reads => {
+    const reading = (options.detail ?? ((r) => fetchBuildingDetail(r, { fetchImpl })))(request).catch(() => null);
+    // Statues and trees are up to 6 MB in the middle of a big city: too much for a phone that saves data.
+    const looking = (options.scenery ?? ((r) => (savesData() ? Promise.resolve(null) : fetchSceneryDetail(r, { fetchImpl }))))(request).catch(() => null);
+    return [reading, looking];
+  };
+  const [reading, looking] = leftRunning?.key === key ? leftRunning.reads : start();
+  leftRunning = null;
   const asked = Date.now();
-  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timers: ReturnType<typeof setTimeout>[] = [];
   let done = false;
-  const late = (options.waiting ?? Promise.resolve()).then(() => new Promise<"late">((resolve) => {
-    if (!done) timer = setTimeout(() => resolve("late"), Math.max(0, asked + DETAIL_GRACE_MS - Date.now()));
+  const lateAfter = (ms: number) => (options.waiting ?? Promise.resolve()).then(() => new Promise<"late">((resolve) => {
+    if (!done) timers.push(setTimeout(() => resolve("late"), Math.max(0, asked + ms - Date.now())));
   }));
   const { template, version } = await readTileJson(options.tileJsonUrl ?? TILEJSON_URL, fetchImpl, timeoutMs, retries);
   const perTile = await Promise.all(tiles.map(async (tile) => {
@@ -124,12 +155,17 @@ export async function fetchTileFeatures(request: TileRequest, options: LiveTileO
     if (!response.ok) return [];
     return decodeTile(await gunzipIfNeeded(new Uint8Array(await response.arrayBuffer())), tile);
   }));
-  const detail = await Promise.race([reading, late]);
+  const buildings = Promise.race([reading, lateAfter(DETAIL_GRACE_MS)]);
+  const sightsLate = Promise.all([lateAfter(SIGHTS_GRACE_MS), buildings]).then(() => "late" as const);
+  const [detail, scenery] = await Promise.all([buildings, Promise.race([looking, sightsLate])]);
   done = true;
-  clearTimeout(timer);
+  if (detail === "late" || scenery === "late") leftRunning = { key, reads: [reading, looking] };
+  timers.forEach(clearTimeout);
   return {
     tileVersion: version,
-    ...(detail === "late" ? { detailLate: true as const } : detail ? { detail } : {}),
+    ...(detail === "late" || scenery === "late" ? { detailLate: true as const } : {}),
+    ...(detail && detail !== "late" ? { detail } : {}),
+    ...(scenery && scenery !== "late" ? { scenery } : {}),
     retrievedAt: (options.now ?? (() => new Date()))().toISOString(),
     tileUrl: template,
     features: perTile.flat(),
