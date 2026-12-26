@@ -106,12 +106,15 @@ describe("water that the map holds only as a line", () => {
   it("leaves out what runs in a pipe, what dries up, and what runs along under a street", () => {
     const none = build([]).scenery;
     expect(build([water("canal", northToSouth(0), { brunnel: "tunnel" }), water("stream", northToSouth(40), { brunnel: "tunnel" }), water("stream", northToSouth(80), { intermittent: 1 }), water("dam", northToSouth(-60))]).scenery).toEqual(none);
-    // Its middle line runs 120 m under the edge of the pavement and then away from the street.
+    // Its middle line runs under the edge of the pavement, for a long or a short way, and then away from the street.
     const street = build([]).roads.find((r) => r.highway === "secondary")!;
     const edge = street.width / 2 + SIDEWALK_WIDTH_M - 0.1;
-    const { water: open } = build([water("canal", [[-60, edge], [60, edge], [60, 200]])]).scenery!;
-    expect(within([60, 100], open)).toBe(true);
-    for (let x = -60; x <= 50; x += 5) for (let z = -15; z <= 15; z += 1) expect(within([x, z], open), `${x},${z}`).toBe(false);
+    for (const from of [-60, 30, 48]) for (const kind of ["canal", "stream"]) {
+      const { water: open, streams } = build([water(kind, [[from, edge], [60, edge], [60, 200]])]).scenery!;
+      const wet = [...open, ...streams!.rims];
+      expect(within([60, 100], wet)).toBe(true);
+      for (let x = from - 5; x <= 54; x += 1) for (let z = -15; z <= 15; z += 1) expect(within([x, z], wet), `${kind} ${x},${z}`).toBe(false);
+    }
   });
 
   it("changes nothing where the map has the banks too, and joins the line to them where they end", () => {
@@ -123,6 +126,11 @@ describe("water that the map holds only as a line", () => {
     const joined = build([lake, water("canal", [[0, 40], [0, 200]])]).scenery!;
     expect(joined.water).toHaveLength(1);
     expect(within([0, 60], joined.water) && within([0, 141], joined.water) && within([15, 200], joined.water)).toBe(true);
+    // Wherever the steps along a narrow line fall, it reaches the shore at z = 140.
+    for (const kind of ["ditch", "stream", "canal"]) for (let start = 40; start < 42; start += 0.25) {
+      const { water: open, streams } = build([lake, water(kind, [[0, start], [0, 200]])]).scenery!;
+      for (let z = 100; z < 150; z += 0.25) expect(within([0, z], open) || within([0, z], streams!.water), `${kind} from ${start} at ${z}`).toBe(true);
+    }
   });
 
   it("keeps houses, trees and fences out of the water, and a statue on the bank of a stream", () => {
@@ -146,6 +154,16 @@ describe("water that the map holds only as a line", () => {
     }
   });
 
+  it("leaves a pump house dry in the middle of a canal or a stream", () => {
+    for (const kind of ["canal", "stream"]) for (const half of [0.6, 0.85, 1.2]) {
+      const city = build([water(kind, northToSouth(0)), shape("building", box(0, 100, half, half), { render_height: 3 })]);
+      expect(city.buildings).toHaveLength(2);
+      const { water: open, streams } = city.scenery!;
+      expect(within([0, 100], [...open, ...streams!.water, ...streams!.rims])).toBe(false);
+      expect(within([0, 80], [...open, ...streams!.water])).toBe(true);
+    }
+  });
+
   it("leaves no spikes and no walled puddles where a canal and a street meet at a sharp angle or two streets lie side by side", () => {
     const street = build([]).roads.find((r) => r.highway === "secondary")!;
     const sharp = build([water("canal", [[-120, -84], [120, 84]])]).scenery!.water;
@@ -155,14 +173,16 @@ describe("water that the map holds only as a line", () => {
     const tip = (kerb - 3 * Math.hypot(1, 0.7)) / 0.7;
     expect(within([tip + 0.8, kerb + 0.2], sharp)).toBe(false);
     expect(within([tip + 5, kerb + 0.2], sharp)).toBe(true);
-    // Between the carriageways a piece six metres wide and a few metres long is left over.
-    const beside = street.width + 2 * SIDEWALK_WIDTH_M + 5;
-    const { water: open } = build([way([[-300, beside], [300, beside]], { class: "secondary" }), water("canal", northToSouth(0))]).scenery!;
-    expect(within([0, beside + 40], open) && within([0, -40], open)).toBe(true);
-    expect(within([0, beside / 2], open)).toBe(false);
+    // Between the carriageways of a boulevard a piece six metres wide would be left over.
+    for (const median of [1, 5, 10, 18]) {
+      const beside = street.width + 2 * SIDEWALK_WIDTH_M + median;
+      const { water: open } = build([way([[-300, beside], [300, beside]], { class: "secondary" }), water("canal", northToSouth(0))]).scenery!;
+      expect(within([0, beside + 40], open) && within([0, -40], open)).toBe(true);
+      expect(open, `a median of ${median} m`).toHaveLength(2);
+    }
   });
 
-  it("reads the lines from a published map tile", () => {
+  it("reads the lines from the waterway layer of a map tile", () => {
     const line = (kind: string, more = {}) => ({ type: 2 as const, tags: { class: kind, ...more }, geometry: [[[10, 10], [90, 10]]] });
     const bytes = fromGeojsonVt({ waterway: { features: [line("canal"), line("stream", { brunnel: "tunnel" })] } } as never, { version: 2, extent: 4096 });
     expect(decodeTile(bytes, { z: 14, x: 4884, y: 5952 })).toMatchObject([
@@ -170,15 +190,19 @@ describe("water that the map holds only as a line", () => {
     ]);
   });
 
-  it("draws them with the water and the ground that are there already, so they cost no draw call", () => {
-    const lake = shape("water", box(0, 200, 20, 60), { class: "lake" });
+  it("costs one mesh each for the water, its banks and the bridges, however many streams there are and whatever else is wet", () => {
+    const meshes = (more: TileFeature[], mapped: MappedScenery[] = []): string[] => {
+      const { dispose: _, ...parts } = buildCityGeometry(build(more, mapped));
+      return Object.entries(parts).flatMap(([name, part]) => (Array.isArray(part) ? part.flatMap((g, i) => (g ? [`${name} ${i}`] : [])) : part ? [name] : []));
+    };
+    const many = Array.from({ length: 12 }, (_, i) => water(i % 2 ? "stream" : "ditch", northToSouth(-120 + i * 20)));
+    const dry = meshes([]);
+    expect(meshes(many)).toEqual(meshes(many.slice(0, 1)));
+    expect(meshes(many).filter((name) => !dry.includes(name)).sort()).toEqual(["decks", "flats", "water"]);
+    // A place that has a lake with a bridge and a court draws all three already.
+    const lake = shape("water", box(0, 0, 20, 60), { class: "lake" });
     const court: MappedScenery = { kind: "ground", id: "c", surface: "court", outlines: [box(60, 60, 10, 10).map(ll)] };
-    const meshes = (city: CityData): string[] => Object.entries(buildCityGeometry(city)).filter(([, g]) => g && typeof g === "object" && !Array.isArray(g)).map(([name]) => name);
-    const [plain, wet] = [build([lake], [court]), build([lake, water("stream", northToSouth(-80))], [court])];
-    expect(meshes(wet)).toEqual(expect.arrayContaining(["water", "flats"]));
-    expect(meshes(wet).filter((name) => name !== "decks")).toEqual(meshes(plain).filter((name) => name !== "decks"));
-    const corners = (city: CityData): number => buildCityGeometry(city).water!.getAttribute("position").count;
-    expect(corners(wet)).toBeGreaterThan(corners(plain));
+    expect(meshes([lake, ...many], [court])).toEqual(meshes([lake], [court]));
   });
 
   it("builds a kept place again that was kept before there were any", async () => {
@@ -193,6 +217,23 @@ describe("water that the map holds only as a line", () => {
     expect((await kept.fuller)?.scenery?.streams?.water.length).toBeGreaterThan(0);
     const again = await loadLiveCity(center, { cache, fetchTiles });
     expect(again.ok && again.fuller).toBeUndefined();
+  });
+
+  it("keeps a place with all its sights as it is while the device saves data, and reads nothing in vain", async () => {
+    const records = new Map<string, CacheRecord>();
+    const cache = { get: async (key: string) => records.get(key), put: async (key: string, record: CacheRecord) => { records.set(key, record); } };
+    const fetchTiles = vi.fn(async (): Promise<TileSet> => tiles([water("stream", northToSouth(0))]));
+    await loadLiveCity(center, { cache, fetchTiles });
+    for (const record of records.values()) if (record.kind === "city") delete record.city.scenery!.streams;
+    vi.stubGlobal("navigator", { connection: { saveData: true } });
+    try {
+      const saving = await loadLiveCity(center, { cache, fetchTiles });
+      expect(saving).toMatchObject({ ok: true, from: "cache" });
+      expect(saving.ok && saving.fuller).toBeUndefined();
+      expect(fetchTiles).toHaveBeenCalledTimes(1);
+    } finally { vi.unstubAllGlobals(); }
+    const after = await loadLiveCity(center, { cache, fetchTiles });
+    expect(after.ok && (await after.fuller)?.scenery?.streams?.water.length).toBeGreaterThan(0);
   });
 });
 
@@ -231,8 +272,16 @@ describe("the splash of a car in a stream", () => {
   });
 
   it("shows for a fast car on a slow phone, and not for one that flies over or creeps", () => {
-    // Two and a half metres before it in one frame, two and a half behind it in the next.
-    expect((() => { const { frame } = open(); frame(-2.5); return frame(2.5, 50, {}, 6); })().length).toBeGreaterThan(0);
+    // A boosted car at 15 frames a second: before it in one frame and behind it in the next, wherever the frames fall.
+    for (let from = -5; from < -1.5; from += 0.25) {
+      const { frame } = open();
+      frame(from, 57.6);
+      const drops = frame(from + 6.6, 57.6, {}, 4);
+      expect(drops.length, `from ${from}`).toBeGreaterThan(8);
+      // It rises from the water, not from where the car has got to.
+      expect(Math.abs(drops.reduce((sum, d) => sum + d.x, 0) / drops.length)).toBeLessThan(1.4);
+      expect(frame(from + 13.2, 57.6, {}, 4)).toHaveLength(0);
+    }
     expect((() => { const { frame } = open(); frame(-3); return frame(0, 20, { airborne: 0.4 }); })()).toHaveLength(0);
     expect((() => { const { frame } = open(); frame(-3); return frame(0, 1); })()).toHaveLength(0);
   });
@@ -247,8 +296,10 @@ describe("the splash of a car in a stream", () => {
   });
 
   it("knows the islands in a stream, and a place without one", () => {
-    const inFord = createFords([[box(0, 0, 10, 10).slice(0, -1), box(0, 0, 2, 2).slice(0, -1)]]);
-    expect([inFord(5, 5), inFord(0, 0), inFord(20, 0)]).toEqual([true, false, false]);
-    expect(createFords()(0, 0)).toBe(false);
+    const fords = createFords([[box(0, 0, 10, 10).slice(0, -1), box(0, 0, 2, 2).slice(0, -1)]]);
+    const stand = (x: number, z: number) => fords([x, z], [x, z]);
+    expect([stand(5, 5), stand(0, 0), stand(20, 0)]).toEqual([{ at: [5, 5], still: true }, null, null]);
+    expect(fords([-12, 0], [12, 0])).toEqual({ at: [0, 0], still: false });
+    expect(createFords()([0, 0], [9, 9])).toBeNull();
   });
 });

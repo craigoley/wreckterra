@@ -5,7 +5,7 @@ import { PLAYER_ID } from "../sim/combat";
 import { TICK_RATE, type CombatSnapshot, type CombatVehicleState, type SimEvent } from "../sim/contracts";
 import type { EventBus } from "../sim/world";
 import { CRASH_MATERIAL, CRASH_THROWS, crashCost, DUST_A_SECOND, crashSpend, DUST_AT_ONCE, DUST_SEEN_M, type Crash } from "./crashes";
-import { createFords, SPLASH_DROPS, SPLASH_SPEED, SPRAY_DROPS } from "./splash";
+import { createFords, type Fords, SPLASH_DROPS, SPLASH_SPEED, SPRAY_DROPS } from "./splash";
 import type { Vec2 } from "../maps/city-compiler";
 import { hasLanded, hasRelaunched, landingDust, landingShake } from "./landing";
 import { createParticles, type ParticleLayer } from "./particles";
@@ -248,7 +248,7 @@ function crumble(fx: Fx, crash: Crash, share: number): number {
 }
 
 /** Water that a car throws up on both sides. It comes out of the same purse as dust, so eight cars in a stream cost a phone no more. */
-function splash(fx: Fx, car: CombatVehicleState, drops: number): void {
+function splash(fx: Fx, car: CombatVehicleState, [x, z]: Vec2, drops: number): void {
   const own = car.playerId === PLAYER_ID;
   const spend = crashSpend(drops, fx.dust, own);
   fx.dust -= spend;
@@ -259,7 +259,7 @@ function splash(fx: Fx, car: CombatVehicleState, drops: number): void {
     const along = between(fx, -1.5, 1.9);
     const away = side * between(fx, 1.5, 2 + push * 0.4);
     const shade = between(fx, 0.8, 1.1);
-    fx.smoke.spawn({ life: between(fx, 0.45, 0.75), x: car.x + goX * along + goZ * side * 1.2, y: 0.25, z: car.z + goZ * along - goX * side * 1.2, vx: goX * push * 0.6 + goZ * away, vy: between(fx, 2, 3 + push * 0.35), vz: goZ * push * 0.6 - goX * away, gravity: 14, size: between(fx, 0.22, 0.5), grow: 0.9, r: 0.27 * shade, g: 0.36 * shade, b: 0.4 * shade, a: 0.5, own });
+    fx.smoke.spawn({ life: between(fx, 0.45, 0.75), x: x + goX * along + goZ * side * 1.2, y: 0.25, z: z + goZ * along - goX * side * 1.2, vx: goX * push * 0.6 + goZ * away, vy: between(fx, 2, 3 + push * 0.35), vz: goZ * push * 0.6 - goX * away, gravity: 14, size: between(fx, 0.22, 0.5), grow: 0.9, r: 0.27 * shade, g: 0.36 * shade, b: 0.4 * shade, a: 0.5, own });
   }
 }
 
@@ -270,7 +270,7 @@ const rearWheel = (car: Spot, side: number): [number, number] => {
 };
 
 /** What a car gives off as it goes: smoke when it is hurt, fire when it is wrecked, a boost flame, tyre smoke and rubber in a slide. */
-function carEffects(fx: Fx, car: CombatVehicleState, tick: number, onBeat: boolean, inFord: (x: number, z: number) => boolean): void {
+function carEffects(fx: Fx, car: CombatVehicleState, tick: number, onBeat: boolean, fords: Fords): void {
   const fx0 = Math.sin(car.heading);
   const fz0 = Math.cos(car.heading);
   const own = car.playerId === PLAYER_ID;
@@ -296,9 +296,10 @@ function carEffects(fx: Fx, car: CombatVehicleState, tick: number, onBeat: boole
       }
       fx.shake = Math.max(fx.shake, landingShake(car, PLAYER_ID, fx.calm));
     }
-    // The middle of the way since the last frame counts too, or a fast car on a slow phone would jump a ditch.
-    const wet = car.airborne <= 0 && Math.abs(car.speed) > SPLASH_SPEED && (inFord(car.x, car.z) || (was !== undefined && inFord((car.x + was.x) / 2, (car.z + was.z) / 2)));
-    if (wet && was) splash(fx, car, was.wet ? (onBeat ? SPRAY_DROPS : 0) : SPLASH_DROPS);
+    // All of the way since the last frame counts, or a fast car on a slow phone would miss a ditch. In the air there is no water.
+    const here: Vec2 = [car.x, car.z];
+    const ford = car.airborne <= 0 && Math.abs(car.speed) > SPLASH_SPEED ? fords(was && was.airborne <= 0 ? [was.x, was.z] : here, here) : null;
+    if (ford && was && !(was.wet && !ford.still)) splash(fx, car, ford.at, was.wet ? (onBeat ? SPRAY_DROPS : 0) : SPLASH_DROPS);
     let rubber = was?.rubber ?? null;
     if (was) {
       const here: Spot = { x: car.x, z: car.z, heading: car.heading };
@@ -320,7 +321,7 @@ function carEffects(fx: Fx, car: CombatVehicleState, tick: number, onBeat: boole
         }
       }
     }
-    fx.trails.set(car.playerId, { x: car.x, z: car.z, heading: car.heading, rubber, tick, airborne: car.airborne, wet });
+    fx.trails.set(car.playerId, { x: car.x, z: car.z, heading: car.heading, rubber, tick, airborne: car.airborne, wet: ford?.still === true });
     return;
   }
   if (car.wreckedTick === null || !onBeat) return;
@@ -350,7 +351,7 @@ export function CombatEffects({ live, bus, crashes, onCrash, fords }: {
   const camera = useThree((s) => s.camera);
   const fx = useMemo(createFx, []);
   const dummy = useMemo(() => new Object3D(), []);
-  const inFord = useMemo(() => createFords(fords), [fords]);
+  const inFords = useMemo(() => createFords(fords), [fords]);
   useEffect(() => () => fx.dispose(), [fx]);
 
   useFrame((_, delta) => {
@@ -412,7 +413,7 @@ export function CombatEffects({ live, bus, crashes, onCrash, fords }: {
     fx.beat += dt;
     const onBeat = fx.beat >= 0.05;
     if (onBeat) fx.beat %= 0.05;
-    for (const car of snapshot.vehicles) carEffects(fx, car, snapshot.tick, onBeat, inFord);
+    for (const car of snapshot.vehicles) carEffects(fx, car, snapshot.tick, onBeat, inFords);
 
     // What stands in front of the player's car gives way. Once that car is a wreck there is nothing left to drive.
     const seen = me?.alive ? me : undefined;

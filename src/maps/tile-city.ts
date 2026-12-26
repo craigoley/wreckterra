@@ -12,6 +12,7 @@
  * This file holds the shapes and the loading. `build-tile-city.ts` does the building, in a file of its own that the page
  * fetches only when a worker cannot do it, and `live-tiles.ts` owns the tile decoder and hands features in.
  */
+import { savesData } from "./data-saver";
 import type { Bounds, CityData, TrafficSignal } from "./city-compiler";
 import { cityCacheKey, readCachedCity, roundPoint, writeCachedCity, type CityStore, type LatLon } from "./city-cache";
 import type { MappedScenery } from "./scenery-builder";
@@ -199,7 +200,9 @@ export async function loadLiveCity(point: LatLon, deps: LiveCityDeps): Promise<L
   if (deps.cache) {
     try {
       const hit = await readCachedCity(deps.cache, pointKey);
-      if (hit && isSettled(hit.city, (deps.now ?? Date.now)())) return { ok: true, city: hit.city, from: "cache", stats: null, notes };
+      // A device that saves data doesn't read the sights again, and without them the kept place would be the better one.
+      const best = Boolean(hit?.city.scenery?.full) && savesData();
+      if (hit && (best || isSettled(hit.city, (deps.now ?? Date.now)()))) return { ok: true, city: hit.city, from: "cache", stats: null, notes };
       kept = hit?.city ?? null;
     } catch (error) {
       notes.push(`The device cache could not be read: ${error instanceof Error ? error.message : String(error)}`);
