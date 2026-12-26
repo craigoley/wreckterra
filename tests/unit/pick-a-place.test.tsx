@@ -12,7 +12,7 @@ const PITTSBURGH: Place = { name: "Pittsburgh, Pennsylvania", lat: 40.4417, lon:
 const PITTSBURG: Place = { name: "Pittsburg, Kansas", lat: 37.41, lon: -94.7 };
 
 /** A stand-in for MapLibre's own classes: it records the camera and lets a test tap and move the map. */
-const gl = vi.hoisted(() => ({ handlers: new Map<string, (event?: unknown) => void>(), flyTo: vi.fn(), inView: true, zoom: 11, options: {} as Record<string, unknown>, still: vi.fn() }));
+const gl = vi.hoisted(() => ({ handlers: new Map<string, (event?: unknown) => void>(), flyTo: vi.fn(), inView: true, zoom: 11, options: {} as Record<string, unknown>, still: vi.fn(), canvas: null as unknown as HTMLElement }));
 vi.mock("maplibre-gl/dist/maplibre-gl-worker.mjs?url", () => ({ default: "" }));
 vi.mock("maplibre-gl", () => ({
   setWorkerUrl: () => undefined,
@@ -21,11 +21,12 @@ vi.mock("maplibre-gl", () => ({
   Map: class {
     touchZoomRotate = { disableRotation: () => gl.still("touch") };
     keyboard = { disableRotation: () => gl.still("keys") };
-    constructor(options: Record<string, unknown>) { gl.options = options; }
+    constructor(options: Record<string, unknown>) { gl.options = options; gl.canvas = document.createElement("div"); }
     on(name: string, run: (event?: unknown) => void) { gl.handlers.set(name, run); }
     addControl() { return this; }
     flyTo(camera: unknown) { gl.flyTo(camera); }
     getZoom() { return gl.zoom; }
+    getCanvasContainer() { return gl.canvas; }
     getBounds() { return { contains: () => gl.inView }; }
     remove() { return undefined; }
   },
@@ -160,8 +161,9 @@ it("drops a pin on a tap, none on a double tap, and comes neither too far nor to
   expect(gl.options).toMatchObject({ dragRotate: false, touchPitch: false });
   expect(gl.still.mock.calls).toEqual([["touch"], ["keys"]]);
   const click = (x = 50) => gl.handlers.get("click")!({ lngLat: { lat: 1, lng: 2 }, point: { x, y: 50 } });
-  const down = (x = 50, fingers = 1) => gl.handlers.get("touchstart")!({ point: { x, y: 50 }, originalEvent: { touches: { length: fingers } } });
-  const lift = (left = 0) => gl.handlers.get("touchend")!({ originalEvent: { touches: { length: left } } });
+  const touching = (onMap: number, beside: number) => [...Array(onMap).fill({ target: gl.canvas }), ...Array(beside).fill({ target: document.body })];
+  const down = (x = 50, fingers = 1, beside = 0) => gl.handlers.get("touchstart")!({ point: { x, y: 50 }, originalEvent: { touches: touching(fingers, beside) } });
+  const lift = (left = 0, beside = 0) => gl.handlers.get("touchend")!({ originalEvent: { touches: touching(left, beside) } });
   const wait = (ms: number) => vi.advanceTimersByTime(ms);
   const tap = (x = 50) => { down(x); wait(60); lift(); click(x); };
   tap();
@@ -182,19 +184,39 @@ it("drops a pin on a tap, none on a double tap, and comes neither too far nor to
   expect(onBusy).toHaveBeenLastCalledWith(true);
   wait(200);
   expect(onBusy).toHaveBeenLastCalledWith(false);
-  // Three quick taps go on zooming.
+  // Another finger beside the map neither makes a pinch nor keeps the map busy once the one on the map is gone.
+  wait(1000);
+  down(50, 1, 1);
+  expect(onBusy).toHaveBeenLastCalledWith(true);
+  lift(0, 1);
+  wait(200);
+  expect(onBusy).toHaveBeenLastCalledWith(false);
+  // When the second finger stays down longer, the browser sends its click, and a double click right behind it.
   wait(1000);
   tap();
   wait(100);
   down();
+  wait(450);
   lift();
-  wait(100);
+  click();
+  gl.handlers.get("dblclick")!();
+  wait(1000);
+  expect(onPick).not.toHaveBeenCalled();
+  // A tap after the double tap is a tap again.
+  tap();
+  wait(200);
+  down();
+  lift();
+  wait(350);
   tap();
   wait(1000);
-  // With a mouse there are two clicks.
+  expect(onPick).toHaveBeenCalledTimes(1);
+  onPick.mockClear();
+  // With a mouse there are two clicks and a double click.
   click();
   wait(300);
   click();
+  gl.handlers.get("dblclick")!();
   wait(1000);
   expect(onPick).not.toHaveBeenCalled();
   // A menu button that is never seen to come up doesn't hold a search back.

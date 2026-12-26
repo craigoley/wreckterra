@@ -1,9 +1,10 @@
 /**
  * Tells a tap that picks a place from every other touch of the map.
  *
- * MapLibre reports a click for the first tap of a double tap and none for the second, and a double tap at the closest
- * zoom moves nothing. So a tap waits until no second one can follow, and the second touch itself says what it is: one
- * finger near the same spot makes a double tap (or a tap and drag, which zooms too), two fingers are a pinch.
+ * MapLibre zooms on a double tap in two ways. When it sees two quick touches it keeps the second one's click to itself;
+ * otherwise the browser sends that click and a double click right behind it. At the closest zoom neither moves the map.
+ * So a tap waits until no second one can follow. A second finger on the same spot holds it back, and its click, if there
+ * is one, counts as a tap of its own unless a double click follows. Two fingers are a pinch, and the tap before it stands.
  */
 import type { Map as MapLibreMap, MapMouseEvent, MapTouchEvent } from "maplibre-gl";
 
@@ -20,7 +21,7 @@ interface Taps {
   onBusy(busy: boolean): void;
 }
 
-export function watchTaps(map: Pick<MapLibreMap, "on">, { onTap, onBusy }: Taps) {
+export function watchTaps(map: Pick<MapLibreMap, "on" | "getCanvasContainer">, { onTap, onBusy }: Taps) {
   let last: { x: number; y: number; at: number } | null = null;
   /** The spot of a single tap that may still turn out to be half of a double tap. */
   let pending: { lat: number; lng: number } | null = null;
@@ -53,11 +54,8 @@ export function watchTaps(map: Pick<MapLibreMap, "on">, { onTap, onBusy }: Taps)
     if (spot) onTap(spot);
   };
   const again = ({ x, y }: { x: number; y: number }) => last !== null && performance.now() - last.at < DOUBLE_TAP_MS && Math.hypot(x - last.x, y - last.y) < DOUBLE_TAP_PX;
-  /** A double tap is over. A third quick tap on the same spot goes on zooming, so it picks nothing either. */
-  const doubled = (x: number, y: number) => {
-    last = { x, y, at: performance.now() };
-    forget();
-  };
+  /** Only fingers on the map count: another one may rest beside it, and its end is told to whatever it rests on. */
+  const fingers = ({ touches }: TouchEvent) => Array.from(touches).filter(({ target }) => map.getCanvasContainer().contains(target as Node)).length;
   const release = () => { held = false; update(); };
 
   map.on("mousedown", ({ originalEvent }: MapMouseEvent) => {
@@ -70,7 +68,7 @@ export function watchTaps(map: Pick<MapLibreMap, "on">, { onTap, onBusy }: Taps)
   window.addEventListener("blur", release);
   map.on("touchstart", ({ point, originalEvent }: MapTouchEvent) => {
     held = true;
-    if (originalEvent.touches.length > 1) {
+    if (fingers(originalEvent) > 1) {
       // A pinch, wherever it began: the tap before it stands.
       if (second) drop();
     } else if (again(point)) {
@@ -81,24 +79,22 @@ export function watchTaps(map: Pick<MapLibreMap, "on">, { onTap, onBusy }: Taps)
     update();
   });
   const lift = ({ originalEvent }: MapTouchEvent) => {
-    if (originalEvent.touches.length > 0) return;
+    if (fingers(originalEvent) > 0) return;
     held = false;
-    if (second && last) doubled(last.x, last.y);
+    if (second) forget();
     update();
   };
   map.on("touchend", lift);
   map.on("touchcancel", lift);
   map.on("click", ({ lngLat, point }: MapMouseEvent) => {
-    if (again(point)) {
-      doubled(point.x, point.y);
-      return;
-    }
     clearTimeout(waiting);
     last = { x: point.x, y: point.y, at: performance.now() };
     pending = lngLat;
     waiting = window.setTimeout(drop, DOUBLE_TAP_MS);
     update();
   });
+
+  map.on("dblclick", forget);
 
   return {
     /** Another place was picked, so a tap that still waits no longer counts. */
