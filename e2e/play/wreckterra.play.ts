@@ -97,6 +97,20 @@ async function fight(page: Page, recorder: PlayRecorder, drive: Drive): Promise<
   }
 }
 
+/** Move two fingers apart in the middle of the screen, and say how much larger the page is then. Larger than 1 can leave Play off the screen. */
+async function spread(page: Page): Promise<number> {
+  const { width, height } = page.viewportSize()!;
+  const session = await page.context().newCDPSession(page);
+  const fingers = (type: "touchStart" | "touchMove" | "touchEnd", apart?: number) => session.send("Input.dispatchTouchEvent", {
+    type, touchPoints: apart === undefined ? [] : [-1, 1].map((side, id) => ({ x: width / 2, y: height / 2 + side * apart, id })),
+  });
+  await fingers("touchStart", 10);
+  for (let apart = 15; apart <= 100; apart += 5) await fingers("touchMove", apart);
+  await fingers("touchEnd");
+  await page.waitForTimeout(500);
+  return page.evaluate(() => Math.round(100 * visualViewport!.scale) / 100);
+}
+
 const PHONE = { hasTouch: true, isMobile: true };
 for (const player of [
   { name: "phone upright, touch", device: { ...PHONE, viewport: { width: 390, height: 844 } }, hands: thumbs },
@@ -123,6 +137,7 @@ for (const player of [
         await recorder.shot("the start screen");
         facts["Play is in view without scrolling"] = await play.evaluate((button) => button.getBoundingClientRect().bottom <= window.innerHeight);
         facts["pixels the start screen is wider than the window"] = (await page.evaluate(() => document.documentElement.scrollWidth)) - page.viewportSize()!.width;
+        if (player.hands === thumbs) facts["times larger the page is after two fingers move apart on it"] = await spread(page);
         await play.click();
         const stage = page.locator(".drive-stage");
         const pinned = page.getByRole("button", { name: /^Play pinned/ });

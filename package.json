@@ -15,6 +15,7 @@
     "test:coverage": "vitest run --coverage --maxWorkers=1",
     "preview": "vite preview --host 127.0.0.1",
     "play": "playwright test --config playwright.play.config.ts",
+    "map-gaps": "node scripts/map-gaps.mjs",
     "security": "npm audit --audit-level=low"
   },
   "dependencies": {
