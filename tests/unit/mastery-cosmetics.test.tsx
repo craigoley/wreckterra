@@ -94,6 +94,15 @@ it("WRECK-T75: earned cosmetics are drawn on the car inside its outline", () => 
     expect(painted(decal.body, STEEL).length).toBe(painted(plain.body, STEEL).length);
     // The decal lies on the door plate, not out in the street.
     for (const p of marks) expect(Math.abs(p.x)).toBeGreaterThan(0.95);
+    // The door plate is 0.34 m tall and 1.35 m long, centred at height 0.8 and 0.05 m behind the middle.
+    // The roundel and its slash stay inside that footprint, so nothing hangs over its edges.
+    const slash = painted(decal.body, "#2a2522").filter((p) => Math.abs(p.x) > 0.95 && Math.abs(p.x) < 1.1 && p.y > 0.6 && p.y < 1.0);
+    expect(slash.length).toBeGreaterThan(0);
+    for (const p of [...marks, ...slash]) {
+      expect(Math.abs(p.y - 0.8)).toBeLessThanOrEqual(0.17);
+      expect(p.z).toBeGreaterThanOrEqual(-0.05 - 0.675);
+      expect(p.z).toBeLessThanOrEqual(-0.05 + 0.675);
+    }
 
     const both = createCarGeometry(kind, "#e88b43", ACCENT, rammer, [ROAD_WORN_DECAL, GOLD_TRIM]);
     const [outer, inner] = [box(both.body), box(plain.body)];
@@ -256,4 +265,27 @@ it("WRECK-T75: a match and a World Drive start with the car's earned cosmetics",
   }
   expect(shown.current!.city.origin).not.toEqual(firstSquare);
   expect(names()).toEqual([ROAD_WORN_DECAL, GOLD_TRIM]);
-}, 60_000);
+  cleanup();
+  shown.current = null;
+
+  // A result another tab saves during a drive shows from the next drive, not from the next square.
+  localStorage.clear();
+  save([record(1, { outcome: "lost" })]);
+  await openApp(loadCity as never);
+  fireEvent.click(screen.getByRole("button", { name: "The Loop, Chicago" }));
+  fireEvent.click(screen.getByRole("button", { name: "World Drive" }));
+  await screen.findByLabelText("Rendered city");
+  expect(names()).toEqual([]);
+  const opened = shown.current!.city.origin;
+  save([1, 2, 3, 4].map((n) => record(n)));
+  // Leaving the page saves, which reads the other tab's result; the drive is held until the player returns.
+  act(() => window.dispatchEvent(new Event("pagehide")));
+  fireEvent.click(screen.getByRole("button", { name: /tap to resume/ }));
+  fireEvent.keyDown(window, { key: "ArrowUp", code: "ArrowUp" });
+  for (let i = 0; i < 400 && shown.current!.city.origin === opened; i += 1) {
+    frames(30);
+    await act(async () => undefined);
+  }
+  expect(shown.current!.city.origin).not.toEqual(opened);
+  expect(names()).toEqual([]);
+}, 120_000);

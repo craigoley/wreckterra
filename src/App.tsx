@@ -1,4 +1,4 @@
-import { lazy, memo, Suspense, useCallback, useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from "react";
+import { lazy, memo, Suspense, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import cityFile from "../public/maps/midtown/city.json";
 import { Garage, RewardSummary } from "./game/Garage";
 import { currentCall, followFight, MEDALS, NO_FIGHT, wreckLine, type FightLog, type Medal } from "./game/fight";
@@ -458,6 +458,10 @@ export default function App({ loadCity = loadLiveCityInBrowser, search, createMa
   usePlaceAhead(flow, loadCity === loadLiveCityInBrowser ? requestCity : null);
   // Progress lives here, above the match and its renderer, so neither can take it down with them.
   const [progress] = useState(() => createProgressStore());
+  // A World Drive wears what the car had earned when it opened. A result another tab saves during the drive
+  // shows from the next one, and a square handoff does not re-read it.
+  const driving = phase.name === "playing" && phase.drive;
+  const driveCosmetics = useMemo(() => (driving ? carCosmetics(progress.state().profile, vehicle.id) : []), [driving, progress, vehicle.id]);
   const [muted, setMuted] = useState(readSoundMuted);
   const changeSound = (next: boolean) => { setMuted(next); saveSoundMuted(next); };
   useEffect(() => saveOnInterruption(progress), [progress]);
@@ -484,7 +488,7 @@ export default function App({ loadCity = loadLiveCityInBrowser, search, createMa
         ? <Suspense fallback={<section className="drive" aria-label="Opening World Drive">
             <p role="status">Opening World Drive…</p><button type="button" onClick={flow.changePlace}>Leave</button>
           </section>}>
-            <WorldDrive place={phase.place} city={phase.city} loadCity={requestDriveCity} difficulty={flow.difficulty} vehicle={vehicle} cosmetics={carCosmetics(progress.state().profile, vehicle.id)} controls={controls}
+            <WorldDrive place={phase.place} city={phase.city} loadCity={requestDriveCity} difficulty={flow.difficulty} vehicle={vehicle} cosmetics={driveCosmetics} controls={controls}
               muted={muted} onSoundChange={changeSound} onLeave={flow.changePlace} onEnterCity={flow.enterDriveCity} />
           </Suspense>
         : <CombatSurface city={phase.city} place={phase.place} vehicle={vehicle} difficulty={flow.difficulty} training={phase.training} challenge={sameMatch(accepted, phase, vehicle, flow.difficulty)} controls={controls} progress={progress} muted={muted} onSoundChange={changeSound} onChangePlace={leaveMatch} onRetryDifficulty={flow.setDifficulty} onPlayPlace={playPlace} onStartOver={flow.takeFuller} />

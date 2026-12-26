@@ -160,8 +160,9 @@ export function createCarGeometry(kind: string, color: string, accent: string, r
     // An earned decal: a flat roundel with a dark slash, lying on the door plate's outer face. It is body geometry,
     // and it stays inside the wheel arches' reach, so the car keeps its outline and its three draw calls.
     if (cosmetics.includes(ROAD_WORN_DECAL)) {
-      body.add(new CylinderGeometry(0.25, 0.25, 0.03, 14), DECAL_COLOUR, [side * 1.03, 0.8, -0.05], [0, 0, -side * (Math.PI / 2 - 0.08)]);
-      body.box([0.05, 0.06, 0.46], DECAL_SLASH, [side * 1.035, 0.8, -0.05], [0.7, 0, side * 0.08]);
+      // The door plate is 0.34 m tall, so the roundel is an oval, 0.5 m long and 0.3 m high, that fits inside it.
+      body.add(new CylinderGeometry(0.25, 0.25, 0.03, 14), DECAL_COLOUR, [side * 1.03, 0.8, -0.05], [0, 0, -side * (Math.PI / 2 - 0.08)], [0.6, 1, 1]);
+      body.box([0.05, 0.05, 0.36], DECAL_SLASH, [side * 1.035, 0.8, -0.05], [0.6, 0, side * 0.08]);
     }
     body.rod(0.075, 0.075, 0.5, steel, [side * 0.5, 0.52, -2.3], 7);
   }
