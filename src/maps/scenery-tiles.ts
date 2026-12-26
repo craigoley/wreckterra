@@ -19,11 +19,15 @@ export interface SceneryDetail { release: string; features: MappedScenery[] }
 /** Works of art that stand free. A mural or a plaque hangs on a wall the game draws already. */
 const STATUES: Record<string, StatueKind> = { ...Object.fromEntries(STATUE_KINDS.map((k) => [k, k])), sculpture: "sculpture", installation: "sculpture", stone: "sculpture", obelisk: "obelisk" };
 const HARD_COURT = /tennis|basketball|netball|padel|pickleball|squash|skateboard|roller/;
+/** Tags that put an area inside a building or under something. */
+const INDOORS = ["building", "building:part", "tunnel", "covered", "indoor"];
+/** Parking on open ground. Everything else is a building, a roof, a cellar or a strip of the street. */
+const OPEN_PARKING = /^(undefined|yes|surface|street_side|layby)$/;
 /** What a mapped area is made of, or null for one that is not open ground at street level. */
 function groundOf(name: string, p: Record<string, unknown>, tags: Record<string, unknown>): GroundKind | null {
-  if (Number(p.level ?? 0) !== 0 || tags.tunnel === "yes") return null;
+  if (Number(p.level ?? 0) !== 0 || INDOORS.some((key) => (tags[key] ?? "no") !== "no") || tags.location === "underground") return null;
   const surface = String(tags.surface ?? p.surface);
-  if (name === "infrastructure") return p.class === "parking" && !/underground|multi-storey|rooftop|lane/.test(String(tags.parking)) ? "parking" : null;
+  if (name === "infrastructure") return p.class === "parking" && OPEN_PARKING.test(String(tags.parking)) ? "parking" : null;
   if (p.class === "beach" || p.class === "sand") return "sand";
   if (name !== "land_use") return null;
   if (p.class === "pedestrian" || p.class === "plaza") return "paving";
@@ -66,7 +70,12 @@ export function decodeScenery(bytes: Uint8Array, tile: TileCoord): MappedScenery
       if (feature.type !== 3 && p.class !== "artwork" && p.class !== "fountain") continue;
       const tags = tagsOf(p.source_tags);
       const surface = feature.type === 3 ? groundOf(name, p, tags) : null;
-      if (surface) { features.push({ kind: "ground", id, surface, outlines: outlines(), ...(p.class === "beach" ? { beach: true as const } : {}) }); continue; }
+      if (surface) {
+        // A square is often mapped with a hole where its lawn is.
+        const holes = classifyRings(feature.loadGeometry()).flatMap((polygon) => polygon.slice(1).map((ring) => ring.map(at)));
+        features.push({ kind: "ground", id, surface, outlines: outlines(), ...(holes.length > 0 ? { holes } : {}), ...(p.class === "beach" ? { beach: true as const } : {}) });
+        continue;
+      }
       if (name !== "infrastructure") continue;
       const height = mapNumber(p.height ?? tags.height);
       if (p.class === "artwork" && feature.type === 1) {

@@ -20,7 +20,7 @@ export type MappedScenery =
   /** Trees in a line. */
   | { kind: "row"; id: string; lines: LonLat[][] }
   /** A beach is sand that belongs to the water beside it. A sandpit is not. */
-  | { kind: "ground"; id: string; surface: GroundKind; outlines: LonLat[][]; beach?: true }
+  | { kind: "ground"; id: string; surface: GroundKind; outlines: LonLat[][]; holes?: LonLat[][]; beach?: true }
   | { kind: "statue"; id: string; at: LonLat; type: StatueKind; height?: number }
   | { kind: "fountain"; id: string; at?: LonLat; outlines?: LonLat[][] }
   | { kind: "bridge"; id: string; outlines: LonLat[][]; structure?: BridgeStructure; colour?: string };
@@ -58,6 +58,8 @@ const MAX_LIGHTS = 120;
 /** Lights nearer to each other than this belong to one crossing. */
 const LIGHTS_APART_M = 6;
 const KERB_M = 0.7;
+/** The corner of a crossing is no farther than this from its middle. */
+const CORNER_M = 24;
 /** How far past the play square open ground is drawn. */
 const GROUND_VIEW_M = 120;
 /** Between a mapped beach and its water the map often leaves a strip of nothing. Up to this wide it is beach too. */
@@ -66,9 +68,17 @@ const BEACH_GAP_M = 90;
 const WADE_M = 5;
 const FOAM: readonly (readonly [from: number, width: number])[] = [[0, 1.1], [4.5, 0.5]];
 const OVERLAP_M = 0.3;
+/** The edge of a beach is followed in steps of this length. */
+const WAY_STEP_M = 4;
 const SLIVER_M = 1;
+/** Sand this near the water touches it: a gap of two slivers is not filled, and lines are simplified a little. */
+const WATERLINE_M = 2 * SLIVER_M + 0.6;
 const WOOD_STEP_M = 8;
 const ROW_STEP_M = 9;
+/** A tree this near a mapped row belongs to it. */
+const BESIDE_ROW_M = 3;
+/** Trees of one row stand at most this far apart. With more between them, some are missing on the map. */
+const OWN_TREES_M = 40;
 const POINT_FOUNTAIN_M = 2.4;
 
 const cm = (v: number): number => Math.round(v * 100) / 100;
@@ -92,6 +102,59 @@ const PRECISION = 2;
 /** The strips that ways of one width take up. They reach half their width past each end, onto the bank. */
 const strips = (lines: readonly (readonly Vec2[])[], halfWidth: number): PathsD =>
   inflatePathsD(toPaths(lines.filter((line) => line.length > 1)), halfWidth, JoinType.Round, EndType.Square, 2, PRECISION, 0.25);
+
+const ringsOf = (paths: PathsD): Vec2[][] => paths.map((path) => path.map((p): Vec2 => [p.x, p.y]));
+/** A ring cut into pieces no longer than `step`, closed. */
+const inSteps = (ring: readonly Vec2[], step: number): Vec2[] => ring.flatMap((a, i) => {
+  const b = ring[(i + 1) % ring.length]!;
+  const count = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / step));
+  return Array.from({ length: count }, (_, k): Vec2 => [a[0] + ((b[0] - a[0]) * k) / count, a[1] + ((b[1] - a[1]) * k) / count]);
+});
+
+/** The strips of land that lie straight between the edge of a beach and the water nearest to it. */
+function waysDown(beach: readonly Vec2[][], coast: readonly Vec2[][]): Vec2[][] {
+  const edges = coast.flatMap((ring) => ring.map((a, i) => ({ a, b: ring[(i + 1) % ring.length]! })));
+  const down = (p: Vec2): Vec2 | null => {
+    let near = BEACH_GAP_M;
+    let at: Vec2 | null = null;
+    for (const { a, b } of edges) {
+      const c = closestOnSegment(p, a, b);
+      const d = Math.hypot(c[0] - p[0], c[1] - p[1]);
+      if (d < near) { near = d; at = c; }
+    }
+    return at;
+  };
+  return beach.flatMap((ring) => {
+    const points = inSteps(ring, WAY_STEP_M).map((p) => ({ p, c: down(p) }));
+    return points.flatMap(({ p, c }, i) => {
+      const next = points[(i + 1) % points.length]!;
+      return c && next.c ? [[p, next.p, next.c], [p, next.c, c]].filter((t) => Math.abs(signedArea(t)) > 0.01).map((t) => wound(t, true)) : [];
+    });
+  });
+}
+
+/** The stretches of the water's edge that lie inside `area`. */
+function touching(water: readonly Vec2[][], area: readonly Vec2[][]): Vec2[][] {
+  const boxes = area.map(boxOf);
+  const inside = ([x, z]: Vec2): boolean => {
+    let odd = false;
+    area.forEach((ring, i) => { const [x0, z0, x1, z1] = boxes[i]!; if (x >= x0 && x <= x1 && z >= z0 && z <= z1 && pointInRing([x, z], ring)) odd = !odd; });
+    return odd;
+  };
+  return water.flatMap((ring) => {
+    const points = inSteps(ring, 1);
+    const lines: Vec2[][] = [];
+    let line: Vec2[] = [];
+    points.forEach((a, i) => {
+      const b = points[(i + 1) % points.length]!;
+      if (inside([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2])) { if (line.length === 0) line.push(a); line.push(b); return; }
+      if (line.length > 1) lines.push(line);
+      line = [];
+    });
+    if (line.length > 1) lines.push(line);
+    return lines;
+  });
+}
 
 const boxOf = (ring: readonly Vec2[]): [number, number, number, number] => {
   let [x0, z0, x1, z1] = [Infinity, Infinity, -Infinity, -Infinity];
@@ -197,8 +260,8 @@ export function buildScenery(input: SceneryInput): { scenery: Scenery; trees: Ve
   }
 
   /* ---- beaches: the map's sand down to the water, and no wall between them */
-  const surfaces = (kind: GroundKind, reach: number, beach?: boolean): Vec2[][] => things.flatMap((f) => (f.kind === "ground" && f.surface === kind && (beach === undefined || beach === Boolean(f.beach)) ? f.outlines.map(local) : []))
-    .filter((ring) => ring.length >= 3 && meets(boxOf(ring), [-reach, -reach, reach, reach])).map((ring) => wound(ring, true));
+  const surfaces = (kind: GroundKind, reach: number, beach?: boolean): Vec2[][] => things.flatMap((f) => (f.kind === "ground" && f.surface === kind && (beach === undefined || beach === Boolean(f.beach)) ? [...f.outlines.map((ring) => ({ ring: local(ring), outer: true })), ...(f.holes ?? []).map((ring) => ({ ring: local(ring), outer: false }))] : []))
+    .filter(({ ring }) => ring.length >= 3 && meets(boxOf(ring), [-reach, -reach, reach, reach])).map(({ ring, outer }) => wound(ring, outer));
   const grow = (paths: PathsD, by: number): PathsD => inflatePathsD(paths, by, JoinType.Round, EndType.Polygon, 2, PRECISION, 0.25);
   const seas = toPaths(water.filter((polygon) => signedArea(polygon[0]!) >= POOL_M2).flat());
   let beach = intersectD(unionD(toPaths(surfaces("sand", view, true)), FillRule.NonZero, PRECISION), frame, FillRule.NonZero, PRECISION);
@@ -208,10 +271,11 @@ export function buildScenery(input: SceneryInput): { scenery: Scenery; trees: Ve
     const coast = simplifyPathsD(intersectD(seas, nearBeach, FillRule.NonZero, PRECISION), 0.5);
     // Closing the gap: what a disc of this size cannot get into from outside.
     const closed = grow(grow(unionD([...simplifyPathsD(beach, 0.5), ...coast], FillRule.NonZero, PRECISION), BEACH_GAP_M / 2), -BEACH_GAP_M / 2);
-    const between = differenceD(intersectD(intersectD(closed, nearBeach, FillRule.NonZero, PRECISION), grow(coast, BEACH_GAP_M), FillRule.NonZero, PRECISION), [...seas, ...beach], FillRule.NonZero, PRECISION);
+    // Only straight from the sand to the water, never along the bank: a quay beside the beach stays a quay.
+    const between = differenceD(intersectD(closed, unionD(toPaths(waysDown(ringsOf(beach), ringsOf(coast))), FillRule.NonZero, PRECISION), FillRule.NonZero, PRECISION), [...seas, ...beach, ...toPaths(GROUND_KINDS.flatMap((kind) => (kind === "sand" ? [] : surfaces(kind, view))))], FillRule.NonZero, PRECISION);
     // Slivers along the bank are rounding, not beach. The rest is grown a little, so no hairline of grass is left.
     beach = differenceD(unionD([...beach, ...grow(grow(between, -SLIVER_M), SLIVER_M + OVERLAP_M)], FillRule.NonZero, PRECISION), toPaths([...water.flat(), ...decks.flat()]), FillRule.NonZero, PRECISION);
-    const wet = intersectD(grow(beach, WADE_M), seas, FillRule.NonZero, PRECISION);
+    const wet = intersectD(inflatePathsD(toPaths(touching(ringsOf(seas), ringsOf(grow(beach, WATERLINE_M)))), WADE_M, JoinType.Round, EndType.Butt, 2, PRECISION, 0.25), seas, FillRule.NonZero, PRECISION);
     if (wet.length > 0) {
       const open = differenceD(seas, wet, FillRule.NonZero, PRECISION);
       const foam = FOAM.flatMap(([from, width]) => intersectD(differenceD(grow(wet, from + width), from > 0 ? grow(wet, from) : wet, FillRule.NonZero, PRECISION), open, FillRule.NonZero, PRECISION));
@@ -287,17 +351,30 @@ export function buildScenery(input: SceneryInput): { scenery: Scenery; trees: Ve
   /* ---- trees: the mapped ones, then the mapped woods */
   const room = (p: Vec2): boolean => inPlay(p, 60) && !onStreet(p, 0.8) && !built(p, 0.8) && !inWater(p);
   const single = things.flatMap((f) => (f.kind === "tree" ? [local([f.at])[0]!] : [])).filter(room);
+  const own = [...single];
   for (const f of things) if (f.kind === "row") for (const row of f.lines.map(local)) {
     let next = 0;
+    let walked = 0;
+    // A row is often mapped twice: as a line and as its trees. Between two of its own trees nothing is missing.
+    const planted = own.flatMap((q) => {
+      let far = 0;
+      for (let i = 1; i < row.length; i += 1) {
+        const c = closestOnSegment(q, row[i - 1]!, row[i]!);
+        if (Math.hypot(c[0] - q[0], c[1] - q[1]) < BESIDE_ROW_M) return [far + Math.hypot(c[0] - row[i - 1]![0], c[1] - row[i - 1]![1])];
+        far += Math.hypot(row[i]![0] - row[i - 1]![0], row[i]![1] - row[i - 1]![1]);
+      }
+      return [];
+    }).sort((a, b) => a - b);
+    const full = (along: number): boolean => planted.some((from, i) => along >= from && i + 1 < planted.length && along <= planted[i + 1]! && planted[i + 1]! - from <= OWN_TREES_M);
     for (let i = 1; i < row.length; i += 1) {
       const [a, b] = [row[i - 1]!, row[i]!];
       const length = Math.hypot(b[0] - a[0], b[1] - a[1]);
       for (; next < length; next += ROW_STEP_M) {
         const p = round2([a[0] + ((b[0] - a[0]) * next) / length, a[1] + ((b[1] - a[1]) * next) / length]);
-        // A row is often mapped twice: as a line and as its trees.
-        if (room(p) && !single.some((q) => Math.hypot(q[0] - p[0], q[1] - p[1]) < ROW_STEP_M * 0.7)) single.push(p);
+        if (!full(walked + next) && room(p) && !single.some((q) => Math.hypot(q[0] - p[0], q[1] - p[1]) < ROW_STEP_M * 0.7)) single.push(p);
       }
       next -= length;
+      walked += length;
     }
   }
   let trees = single.length <= MAX_TREES ? single
@@ -334,7 +411,24 @@ export function buildScenery(input: SceneryInput): { scenery: Scenery; trees: Ve
       at = d - g.half < KERB_M ? round2([c[0] - uz * side * out, c[1] + ux * side * out]) : p;
       turn = cm(Math.atan2(ux, uz));
     }
-    return inPlay(at, 60) && !onStreet(at, KERB_M - 0.1) && !built(at, 0.2) && !inWater(at) ? { at, turn } : null;
+    const free = (q: Vec2): boolean => inPlay(q, 60) && !onStreet(q, KERB_M - 0.1) && !built(q, 0.2) && !inWater(q);
+    if (free(at)) return { at, turn };
+    // In the middle of a crossing the kerb of one street lies on the other: take the nearest corner.
+    let corner: { at: Vec2; turn: number } | null = null;
+    let nearest = CORNER_M;
+    for (const g of segments) {
+      const c = closestOnSegment(p, g.a, g.b);
+      if (Math.hypot(p[0] - c[0], p[1] - c[1]) > g.half) continue;
+      const length = Math.hypot(g.b[0] - g.a[0], g.b[1] - g.a[1]) || 1;
+      const [ux, uz] = [(g.b[0] - g.a[0]) / length, (g.b[1] - g.a[1]) / length];
+      const out = g.half + KERB_M;
+      for (let k = 1; k < CORNER_M; k += 0.5) for (const along of [k, -k]) for (const side of [1, -1]) {
+        const q = round2([c[0] + ux * along - uz * side * out, c[1] + uz * along + ux * side * out]);
+        const d = Math.hypot(q[0] - p[0], q[1] - p[1]);
+        if (d < nearest && free(q)) { nearest = d; corner = { at: q, turn: cm(Math.atan2(ux, uz)) }; }
+      }
+    }
+    return corner;
   };
   const byDistance = <T extends { at: Vec2 }>(found: T[]): T[] => found.sort((a, b) => Math.hypot(...a.at) - Math.hypot(...b.at));
   const standing = (kind: "lamp" | "light") => byDistance(things.flatMap((f) => {
