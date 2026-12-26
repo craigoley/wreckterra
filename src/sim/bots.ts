@@ -21,6 +21,8 @@ export interface BotNav {
    * look-ahead along the street path, and the next sharp corner on it (how far, how sharp) if any.
    */
   steer(x: number, z: number, gx: number, gz: number, heading: number, speed: number): { x: number; z: number; corner?: { distance: number; angle: number } } | null;
+  /** Is this spot on a street? */
+  onStreet(x: number, z: number): boolean;
   /** A car can get from one place to the other by street, without a building in the way. */
   joined(ax: number, az: number, bx: number, bz: number): boolean;
   /** A street spot near (x, z) that a threat at (tx, tz) cannot see, or null when there is none. */
@@ -78,7 +80,16 @@ const WAIT_CONE = 0.45;
 const COVER_TICKS = 150;
 const COVER_COOLDOWN_TICKS = 600;
 const STUCK_TICKS = 30;
+/** A stuck bot backs off for this long, and in a city up to twice as long: two that block each other must not move in step. */
 const REVERSE_TICKS = 40;
+/** A bot that has turned at full lock beside its target for this long is going round in circles: it backs up instead. */
+const CIRCLING_TICKS = 150;
+/** With the way this far behind its nose (radians), a car turns round rather than taking a corner. */
+const TURN_ROUND_ANGLE = 1.9;
+/** The bit of street a car keeps in front of it when it stops to turn round. */
+const KERB_M = 1;
+/** The same on its way somewhere, round a street corner it cannot reach: two whole turns. */
+const CIRCLING_ON_THE_WAY_TICKS = 420;
 
 function wrap(angle: number): number {
   let a = angle;
@@ -107,6 +118,8 @@ const CORNER_MIN_ANGLE = 0.5;
 const CORNER_SCAN_M = 90;
 /** Inside this distance, with nothing in the way, a bot drives straight at its goal instead of by street. */
 const DIRECT_M = 26;
+/** Off the street a rival drives no faster than this, in metres per second, unless it chases a car that does. */
+const OFF_STREET_SPEED = 11;
 /** The braking a bot plans a corner with, m/s squared: well under what the car can do. */
 const PLANNED_BRAKE = 24;
 /** Cell edge of the street-segment grid, metres. */
@@ -160,28 +173,69 @@ export function createStreetNav(city: CityData, geometry: CityGeometry): BotNav 
     const b = nodes[s.b]!;
     segmentGrid.insert(i, Math.min(a.x, b.x), Math.min(a.z, b.z), Math.max(a.x, b.x), Math.max(a.z, b.z));
   });
+  // Every rival looks for its nearest street many times a second, so the ends lie flat: x, z, and the way to the other end.
+  const ends = new Float64Array(segments.length * 4);
+  segments.forEach((s, i) => {
+    const a = nodes[s.a]!;
+    const b = nodes[s.b]!;
+    ends.set([a.x, a.z, b.x - a.x, b.z - a.z], i * 4);
+  });
   /** Where on street segment `i` the point (x, z) lands, as a fraction of its length. */
   const along = (i: number, x: number, z: number): number => {
-    const a = nodes[segments[i]!.a]!;
-    const b = nodes[segments[i]!.b]!;
-    const dx = b.x - a.x;
-    const dz = b.z - a.z;
+    const dx = ends[i * 4 + 2]!;
+    const dz = ends[i * 4 + 3]!;
     const len2 = dx * dx + dz * dz;
-    return len2 === 0 ? 0 : clamp(((x - a.x) * dx + (z - a.z) * dz) / len2, 0, 1);
+    return len2 === 0 ? 0 : clamp(((x - ends[i * 4]!) * dx + (z - ends[i * 4 + 1]!) * dz) / len2, 0, 1);
   };
   const distanceToSegment = (i: number, x: number, z: number): number => {
-    const a = nodes[segments[i]!.a]!;
-    const b = nodes[segments[i]!.b]!;
     const t = along(i, x, z);
-    return Math.hypot(x - (a.x + (b.x - a.x) * t), z - (a.z + (b.z - a.z) * t));
+    const px = x - (ends[i * 4]! + ends[i * 4 + 2]! * t);
+    const pz = z - (ends[i * 4 + 1]! + ends[i * 4 + 3]! * t);
+    return Math.sqrt(px * px + pz * pz);
   };
-  const snap = (x: number, z: number): { seg: number; x: number; z: number } => {
-    const found = segmentGrid.nearest(x, z, (i) => distanceToSegment(i, x, z));
-    if (!found) return { seg: -1, x, z };
-    const a = nodes[segments[found.id]!.a]!;
-    const b = nodes[segments[found.id]!.b]!;
-    const t = along(found.id, x, z);
-    return { seg: found.id, x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t };
+  /** The streets that can be the nearest one somewhere in a grid cell, worked out when a car first gets there. */
+  const streetsNear = new Map<number, number[]>();
+  const nearestStreet = (x: number, z: number): number => {
+    const cell = segmentGrid.cellAt(x, z);
+    if (!cell) return segmentGrid.nearest(x, z, (i) => distanceToSegment(i, x, z))?.id ?? -1;
+    let near = streetsNear.get(cell.id);
+    if (!near) {
+      // From the middle, no point of the cell can be nearer to a street, or farther from it, than `reach` makes up for.
+      const seen: { i: number; d: number }[] = [];
+      const closest = segmentGrid.nearest(cell.x, cell.z, (i) => {
+        const d = distanceToSegment(i, cell.x, cell.z) + cell.reach;
+        seen.push({ i, d });
+        return d;
+      });
+      near = seen.filter(({ d }) => d <= closest!.distance + 2 * cell.reach + 1e-6).map(({ i }) => i);
+      streetsNear.set(cell.id, near);
+    }
+    let best = -1;
+    let bestD = INF;
+    for (const i of near) {
+      const d = distanceToSegment(i, x, z);
+      if (d < bestD) { bestD = d; best = i; }
+    }
+    return best;
+  };
+  const findStreet = (x: number, z: number): { seg: number; x: number; z: number } => {
+    const seg = nearestStreet(x, z);
+    if (seg < 0) return { seg, x, z };
+    const a = nodes[segments[seg]!.a]!;
+    const b = nodes[segments[seg]!.b]!;
+    const t = along(seg, x, z);
+    return { seg, x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t };
+  };
+  // Rivals often drive to the same car or pickup, so the last few answers are kept.
+  const found: { x: number; z: number; at: ReturnType<typeof findStreet> }[] = [];
+  let oldest = 0;
+  const snap = (x: number, z: number): ReturnType<typeof findStreet> => {
+    const known = found.find((f) => f.x === x && f.z === z);
+    if (known) return known.at;
+    const at = findStreet(x, z);
+    found[oldest] = { x, z, at };
+    oldest = (oldest + 1) % 8;
+    return at;
   };
 
   /** The street path to a goal: the car's own spot on the nearest street, then junctions, then the goal's spot. */
@@ -264,6 +318,7 @@ export function createStreetNav(city: CityData, geometry: CityGeometry): BotNav 
       }
       return { x: aim.x, z: aim.z, corner };
     },
+    onStreet: geometry.onRoad,
     joined: (ax, az, bx, bz) => route(ax, az, bx, bz)?.blocked === false,
     coverSpot(x, z, tx, tz) {
       let best: { x: number; z: number } | null = null;
@@ -302,6 +357,8 @@ export function createBotBrain(
   let coverUntil = 0;
   let coverReadyAt = 0;
   let stuck = 0;
+  let circling = 0;
+  let circlingTarget = false;
   let reverseUntil = 0;
   let reverseSteer = 1;
 
@@ -386,13 +443,14 @@ export function createBotBrain(
       const weaving = !rammer && !minelayer && target !== null && goal === target && distance < 24 && (weaveUntil - tick) % 100 < 35;
 
       if (stuck >= STUCK_TICKS && tick >= reverseUntil) {
-        reverseUntil = tick + REVERSE_TICKS;
+        reverseUntil = tick + REVERSE_TICKS + (nav ? Math.floor(rng() * REVERSE_TICKS) : 0);
         reverseSteer = rng() < 0.5 ? -1 : 1;
         stuck = 0;
       }
       if (tick < reverseUntil) {
         command.throttle = -1;
         command.steer = reverseSteer;
+        command.brake = nav !== undefined && self.speed > 2;
         return command;
       }
 
@@ -406,12 +464,14 @@ export function createBotBrain(
       if (goal) {
         // By street, along the lane centre, unless the goal is close and in plain sight: then straight at it.
         let aim: { x: number; z: number } = goal;
+        let byStreet = false;
         let ahead: { distance: number; angle: number } | undefined;
         const toGoal = Math.hypot(goal.x - self.x, goal.z - self.z);
         if (nav && !(toGoal < DIRECT_M && nav.clear(self.x, self.z, goal.x, goal.z))) {
           const lane = nav.steer(self.x, self.z, goal.x, goal.z, self.heading, self.speed);
           if (lane) {
             aim = lane;
+            byStreet = true;
             ahead = lane.corner;
           }
         }
@@ -443,12 +503,32 @@ export function createBotBrain(
           command.throttle = 0;
           command.brake = true;
         }
+        if (nav && byStreet && distance > DIRECT_M && self.speed > 0 && Math.abs(error) > TURN_ROUND_ANGLE) {
+          // Turning round takes more room than a street has: stop at the kerb and bring the nose round in reverse.
+          const stop = self.speed ** 2 / (2 * PLANNED_BRAKE) + KERB_M;
+          if (!nav.onStreet(self.x + Math.sin(self.heading) * stop, self.z + Math.cos(self.heading) * stop)) {
+            reverseUntil = tick + REVERSE_TICKS;
+            reverseSteer = Math.sign(error);
+          }
+        }
         if (!charging && ahead && self.speed > cornerSpeed(ahead.angle) && (self.speed ** 2 - cornerSpeed(ahead.angle) ** 2) / (2 * PLANNED_BRAKE) >= ahead.distance - 3) {
           // A sharp junction is coming up faster than the car can take it: shed the speed now.
           command.throttle = 0;
           command.brake = true;
         }
+        const chasing = target !== null && goal === target && Math.abs(target.speed) > OFF_STREET_SPEED;
+        if (nav && !charging && !chasing && self.speed > OFF_STREET_SPEED && !nav.onStreet(self.x, self.z)) command.throttle = 0;
         if (holdPosition) command.brake = true;
+      }
+
+      // Two cars can circle each other for good, and one car a street corner, neither getting its nose round: back up and turn the nose in reverse.
+      const beside = goal === target && distance < DIRECT_M;
+      circling = nav && Math.abs(command.steer) === 1 && beside === circlingTarget ? circling + 1 : 0;
+      circlingTarget = beside;
+      if (circling >= (beside ? CIRCLING_TICKS : CIRCLING_ON_THE_WAY_TICKS)) {
+        circling = 0;
+        reverseUntil = tick + REVERSE_TICKS + Math.floor(rng() * REVERSE_TICKS);
+        reverseSteer = -command.steer;
       }
 
       if (command.throttle > 0.2 && Math.abs(self.speed) < 1.5) stuck += 1;
@@ -466,11 +546,12 @@ export function createBotBrain(
       // A follower crossed a square line already in the fight, so a new match gives it no grace.
       if (target && (follower || tick >= rules.botGraceTicks)) {
         const aim = wrap(Math.atan2(target.x - self.x, target.z - self.z) - self.heading);
-        const clear = lineOk(self.x, self.z, target.x, target.z);
         // Out of turn it also holds fire while the player is in the way of a shot at another bot.
         const inTheWay = view.waiting === true && enemies.some((enemy) => !enemy.bot
           && Math.abs(wrap(Math.atan2(enemy.x - self.x, enemy.z - self.z) - self.heading)) < WAIT_CONE);
-        command.fire = !minelayer && !waiting && !inTheWay && distance < GUN_RANGE && Math.abs(aim) < rules.botGunAlignment && clear;
+        command.fire = !minelayer && !waiting && !inTheWay && distance < GUN_RANGE && Math.abs(aim) < rules.botGunAlignment
+          // The sight line costs the most, so it comes last.
+          && lineOk(self.x, self.z, target.x, target.z);
         command.missile = !minelayer && !waiting && !nearPlayer(self, WAIT_MISSILE_M) && !nearPlayer(locked, WAIT_MISSILE_M) && self.missiles > 0 && self.lockId !== null && distance > 9 && rng() < rules.botMissileChance;
         command.special =
           self.specialCooldown === 0 &&

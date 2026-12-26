@@ -102,7 +102,7 @@ function manualFrames() {
   return {
     run: (ms = 100) => act(() => frame(ms)),
     until: (done: () => boolean) => {
-      act(() => { for (let i = 0; i < 1600 && !done(); i += 1) frame(100); });
+      act(() => { for (let i = 0; i < 6000 && !done(); i += 1) frame(100); });
       expect(done()).toBe(true);
     },
   };

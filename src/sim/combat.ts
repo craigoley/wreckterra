@@ -24,7 +24,7 @@ import {
   type VehicleKind,
   type WeaponKind,
 } from "./contracts";
-import { CITY_ACCEL_SCALE, CITY_SPEED_SCALE, CAR_HIT_RADIUS, createIndexedGeometry, hitCircles, type IndexedGeometry } from "../maps/midtown";
+import { CITY_ACCEL_SCALE, CITY_SPEED_SCALE, CAR_HIT_RADIUS, createIndexedGeometry, hitCircles, OFFROAD_DRAG, OFFROAD_SPEED_KEPT, type IndexedGeometry } from "../maps/midtown";
 import type { Bounds, CityData } from "../maps/city-compiler";
 import { createRng, resolveBox } from "./world";
 import { cityRamps } from "./city-ramps";
@@ -151,8 +151,6 @@ const CITY_PICKUPS = 4;
 const CITY_BOT_POOL = 6;
 const CITY_BOT_MIN_GAP = 60;
 const CITY_DRAG = 0.35;
-const CITY_OFFROAD_DRAG = 1.6;
-const CITY_OFFROAD_SPEED_KEPT = 0.6;
 const CITY_BRAKE_DECELERATION = 38;
 /** A car in the air keeps this share of its steering; a ramp launches only a car heading this nearly along it (the cosine). */
 const AIR_STEER_KEPT = 0.25;
@@ -545,8 +543,8 @@ function createMatch(place: Place, options: CombatOptions, freeDrive: CombatOpti
     // A car in the air has no road under it: no off-road drag, and it barely steers.
     const grounded = car.airborne === 0;
     const scrub = grounded && car.offRoad;
-    forward -= forward * (CITY_DRAG + (scrub ? CITY_OFFROAD_DRAG : 0)) * dt;
-    forward = Math.max(-maxSpeed * 0.4, Math.min(maxSpeed * (scrub ? CITY_OFFROAD_SPEED_KEPT : 1), forward));
+    forward -= forward * (CITY_DRAG + (scrub ? OFFROAD_DRAG : 0)) * dt;
+    forward = Math.max(-maxSpeed * 0.4, Math.min(maxSpeed * (scrub ? OFFROAD_SPEED_KEPT : 1), forward));
     const authority = Math.max(-1, Math.min(1, forward / (maxSpeed * 0.25))) * (grounded ? 1 : AIR_STEER_KEPT);
     car.heading -= command.steer * spec.turnRate * authority * dt;
     lateral *= Math.exp(-(command.brake ? DRIFT_GRIP_RATE : GRIP_RATE) * dt);
