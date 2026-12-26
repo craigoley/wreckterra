@@ -272,7 +272,13 @@ main:has(.drive) { height: 100vh; height: 100dvh; padding-block: 0; overflow: hi
   .place-picker > .place-search { grid-area: search; }
   .place-picker > .picker { grid-area: map; }
   .place-picker > .place-more { grid-area: more; }
-  .picker-frame { height: clamp(160px, 100vh - 6rem, 420px); height: clamp(160px, 100svh - 6rem, 420px); scroll-margin: .5rem 0 4rem; }
+  .picker-frame { height: clamp(160px, 100vh - 8rem, 420px); height: clamp(160px, 100svh - 8rem, 420px); scroll-margin: .5rem 0 4rem; }
+  /* The name moves up between the two links, so the map and the search are there without scrolling. */
+  main:has(.start) { padding-top: max(.6rem, env(safe-area-inset-top)); }
+  main:has(.start) > .intro { height: 0; padding: 0; text-align: center; }
+  main:has(.start) > .intro :is(.eyebrow, .lede) { display: none; }
+  main:has(.start) > .intro h1 { font-size: 2rem; transform: translateY(-100%); pointer-events: none; }
+  .start { margin-top: .6rem; }
   .results { gap: .35rem; padding-block: .5rem; }
   .results .results-title { font-size: 2.6rem; }
   .results-fight { grid-auto-flow: column; align-items: center; gap: 1rem; }
@@ -307,3 +313,9 @@ main:has(.drive) { height: 100vh; height: 100dvh; padding-block: 0; overflow: hi
   .action kbd { display: block; margin-top: .15rem; font: 600 .72rem Barlow, sans-serif; letter-spacing: 0; text-transform: none; color: #c9d4c2; }
 }
 @media (prefers-reduced-motion: reduce) { .hud-critical .hud-health, .lock-on, .ram-warning, .missile-warning, .radar-locking, .results, .callout span { animation: none; } }
+/* Less of a title page on a phone held upright, so more of the map is there at once. */
+@media (max-width: 600px) and (orientation: portrait) {
+  .intro { padding-top: 24px; }
+  .lede { margin-top: 12px; font-size: 17px; }
+  .lede br { display: none; }
+}

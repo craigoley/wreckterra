@@ -483,7 +483,7 @@ export default function App({ loadCity = loadLiveCityInBrowser, search, createMa
           </Suspense>
         : <CombatSurface city={phase.city} place={phase.place} vehicle={vehicle} difficulty={flow.difficulty} training={phase.training} challenge={sameMatch(accepted, phase, vehicle, flow.difficulty)} controls={controls} progress={progress} muted={muted} onSoundChange={changeSound} onChangePlace={leaveMatch} onRetryDifficulty={flow.setDifficulty} onPlayPlace={playPlace} onStartOver={flow.takeFuller} />
       : <>
-        <section className="intro" aria-labelledby="title"><p className="eyebrow">The world is your arena</p><h1 id="title">WRECK<span>TERRA</span></h1><p className="lede">Take the scenic route.<br/>Leave a wreck.</p></section>
+        <section className="intro" aria-labelledby="title"><p className="eyebrow">The world is your arena</p><h1 id="title">WRECK<span>TERRA</span></h1><p className="lede">Take the scenic route. <br/>Leave a wreck.</p></section>
         {phase.name === "start" && offerOpen && offer === "invalid" && <section className="challenge" aria-label="Challenge">
           <p role="alert">This challenge link could not be read.</p>
           <div className="challenge-actions"><button type="button" onClick={() => setOfferOpen(false)}>Dismiss</button></div>
