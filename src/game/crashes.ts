@@ -32,24 +32,30 @@ const QUIET_SPEED = 1.5;
 /** From this speed on a crash is as loud as it gets. */
 const LOUD_SPEED = 22;
 /** Another car's crash is not worth a sound below this: it is a few streets away. */
-const FAINT = 0.12;
+const FAINT = 0.08;
 /** At most this many sounds for what fell in one frame, each of another material. */
 const CRASHES_AT_ONCE = 2;
 
-export interface CrashCue { material: CrashMaterial; volume: number }
+/** The player's own crash is this loud at its hardest, and another car's right beside the player. At its softest the player's is still the louder. */
+const OWN_VOLUME = 0.7;
+const OTHER_VOLUME = 0.32;
+const SOFTEST = 0.45;
 
-/** The sounds of what fell in one frame: the loudest of each material, the loudest first. The player's own are always the louder ones. */
+export interface CrashCue { material: CrashMaterial; volume: number; own: boolean }
+
+/** The sounds of what fell in one frame: the loudest of each material, the loudest first. The player's own always come before the others'. */
 export function crashCues(crashes: readonly Crash[], me: { playerId: string; x: number; z: number }): CrashCue[] {
-  const loudest = new Map<CrashMaterial, number>();
+  const loudest = new Map<CrashMaterial, CrashCue>();
   for (const crash of crashes) {
     if (crash.speed < QUIET_SPEED) continue;
-    const force = 0.45 + 0.55 * Math.min(1, crash.speed / LOUD_SPEED);
-    const volume = crash.playerId === me.playerId ? 0.7 * force : (0.4 * force) / (1 + Math.hypot(crash.x - me.x, crash.z - me.z) / 25);
+    const own = crash.playerId === me.playerId;
+    const force = SOFTEST + (1 - SOFTEST) * Math.min(1, crash.speed / LOUD_SPEED);
+    const volume = own ? OWN_VOLUME * force : (OTHER_VOLUME * force) / (1 + Math.hypot(crash.x - me.x, crash.z - me.z) / 25);
     if (volume < FAINT) continue;
     const material = CRASH_MATERIAL[crash.kind];
-    loudest.set(material, Math.max(volume, loudest.get(material) ?? 0));
+    if (volume > (loudest.get(material)?.volume ?? 0)) loudest.set(material, { material, volume, own });
   }
-  return [...loudest].map(([material, volume]) => ({ material, volume })).sort((a, b) => b.volume - a.volume).slice(0, CRASHES_AT_ONCE);
+  return [...loudest.values()].sort((a, b) => b.volume - a.volume).slice(0, CRASHES_AT_ONCE);
 }
 
 /** What a piece of each material throws: clouds of dust, and bits that drop. Colours are linear, as light counts them, not as on a screen. */
@@ -68,6 +74,15 @@ export const DUST_A_SECOND = 140;
 export const DUST_KEPT = 40;
 /** Nobody sees the dust of a bench beyond this. */
 export const DUST_SEEN_M = 130;
+
+/**
+ * What a crash may spend of the `left` in the purse. The player's own takes a third of it at most, so on a long wall
+ * each piece throws a little less and none throws nothing. Another car's gets all it needs or nothing.
+ */
+export function crashSpend(cost: number, left: number, own: boolean): number {
+  if (own) return left > 0 ? Math.min(cost, Math.ceil(left / 3)) : 0;
+  return cost <= left - DUST_KEPT ? cost : 0;
+}
 
 /** How many particles a crash throws; none when the car only leaned on the piece. */
 export function crashCost(crash: Pick<Crash, "kind" | "speed">): number {

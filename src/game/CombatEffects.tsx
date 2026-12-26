@@ -4,7 +4,7 @@ import { BoxGeometry, Color, DynamicDrawUsage, InstancedBufferAttribute, Instanc
 import { PLAYER_ID } from "../sim/combat";
 import { TICK_RATE, type CombatSnapshot, type CombatVehicleState, type SimEvent } from "../sim/contracts";
 import type { EventBus } from "../sim/world";
-import { CRASH_MATERIAL, CRASH_THROWS, crashCost, DUST_A_SECOND, DUST_AT_ONCE, DUST_KEPT, DUST_SEEN_M, type Crash } from "./crashes";
+import { CRASH_MATERIAL, CRASH_THROWS, crashCost, DUST_A_SECOND, crashSpend, DUST_AT_ONCE, DUST_SEEN_M, type Crash } from "./crashes";
 import { hasLanded, hasRelaunched, landingDust, landingShake } from "./landing";
 import { createParticles, type ParticleLayer } from "./particles";
 import { cloudInTheWay } from "./sightline";
@@ -209,27 +209,30 @@ const DUST_ASIDE_M = 1.6;
 /**
  * What a piece throws as a car knocks it over: dust that rolls out to both sides of the car, bits that fly ahead of
  * it, and more dust where the piece lands. A cloud right behind the car would hide it, so none is put there.
+ * `share` of it, 0 to 1, but always a cloud. Returns how many particles that was.
  */
-function crumble(fx: Fx, crash: Crash): void {
-  const { dust, dustColour, bits, bitColour, bitLong, sparks: hot } = CRASH_THROWS[CRASH_MATERIAL[crash.kind]];
+function crumble(fx: Fx, crash: Crash, share: number): number {
+  const { dustColour, bitColour, bitLong, ...all } = CRASH_THROWS[CRASH_MATERIAL[crash.kind]];
+  const dust = Math.max(1, Math.floor(all.dust * share));
+  const bits = Math.floor(all.bits * share);
+  const hot = 2 * Math.floor((all.sparks * share) / 2);
   const push = Math.min(9, crash.speed * 0.35);
   const own = crash.playerId === PLAYER_ID;
-  /** A spot on the piece, and how far it lies to the car's left. */
-  const spot = (): { x: number; z: number; aside: number } => {
+  /** A spot on the piece, or `far` along the way it falls, and how far it lies to the car's left. */
+  const spot = (far = 0): { x: number; z: number; aside: number } => {
     const u = between(fx, -0.5, 0.5) * crash.long;
-    const [x, z] = [crash.x + Math.cos(crash.turn) * u, crash.z - Math.sin(crash.turn) * u];
+    const [x, z] = [crash.x + Math.cos(crash.turn) * u + crash.fallX * far, crash.z - Math.sin(crash.turn) * u + crash.fallZ * far];
     return { x, z, aside: (x - crash.carX) * crash.goZ - (z - crash.carZ) * crash.goX };
   };
   for (let i = 0; i < dust; i += 1) {
-    const { x, z, aside } = spot();
+    // Every third cloud rises where the piece comes down.
+    const lands = i % 3 === 2;
+    const { x, z, aside } = spot(lands ? crash.height * 0.8 : 0);
     const side = Math.abs(aside) > 0.4 ? Math.sign(aside) : i % 2 ? 1 : -1;
     const out = side * Math.max(0, DUST_ASIDE_M - side * aside);
     const away = side * between(fx, 3, 7);
-    // Every third cloud rises where the piece comes down.
-    const lands = i % 3 === 2;
-    const far = lands ? crash.height * 0.8 : 0;
     const shade = between(fx, 0.85, 1.1);
-    fx.smoke.spawn({ life: between(fx, 0.7, 1.2), delay: lands && !fx.calm ? 0.34 : 0, x: x + crash.goZ * out + crash.fallX * far, y: lands ? 0.3 : between(fx, 0.25, 0.7) * crash.height, z: z - crash.goX * out + crash.fallZ * far, vx: crash.goX * push * 0.7 + crash.goZ * away, vy: between(fx, 0.5, 1.4), vz: crash.goZ * push * 0.7 - crash.goX * away, drag: 2.2, size: between(fx, 0.4, 0.75), grow: 1.7, r: dustColour[0] * shade, g: dustColour[1] * shade, b: dustColour[2] * shade, a: 0.55, own });
+    fx.smoke.spawn({ life: between(fx, 0.7, 1.2), delay: lands && !fx.calm ? 0.34 : 0, x: x + crash.goZ * out, y: lands ? 0.3 : between(fx, 0.25, 0.7) * crash.height, z: z - crash.goX * out, vx: crash.goX * push * 0.7 + crash.goZ * away, vy: between(fx, 0.5, 1.4), vz: crash.goZ * push * 0.7 - crash.goX * away, drag: 2.2, size: between(fx, 0.4, 0.75), grow: 1.7, r: dustColour[0] * shade, g: dustColour[1] * shade, b: dustColour[2] * shade, a: 0.55, own });
   }
   for (let i = 0; i < bits; i += 1) {
     const { x, z } = spot();
@@ -239,6 +242,7 @@ function crumble(fx: Fx, crash: Crash): void {
   }
   // Metal scrapes along both sides of the car.
   for (const side of hot > 0 ? [-DUST_ASIDE_M, DUST_ASIDE_M] : []) sparks(fx, crash.carX + crash.goX * 2 + crash.goZ * side, 0.7, crash.carZ + crash.goZ * 2 - crash.goX * side, hot / 2, 6 + push * 0.5);
+  return dust + bits + hot;
 }
 
 const rearWheel = (car: Spot, side: number): [number, number] => {
@@ -349,9 +353,9 @@ export function CombatEffects({ live, bus, crashes, onCrash }: {
       onCrash?.(fallen);
       for (const crash of fallen) {
         const cost = crashCost(crash);
-        if (cost === 0 || cost > fx.dust - (crash.playerId === PLAYER_ID ? 0 : DUST_KEPT) || Math.hypot(crash.x - camera.position.x, crash.z - camera.position.z) > DUST_SEEN_M) continue;
-        fx.dust -= cost;
-        crumble(fx, crash);
+        if (cost === 0 || Math.hypot(crash.x - camera.position.x, crash.z - camera.position.z) > DUST_SEEN_M) continue;
+        const spend = crashSpend(cost, fx.dust, crash.playerId === PLAYER_ID);
+        if (spend > 0) fx.dust -= crumble(fx, crash, spend / cost);
       }
     }
 

@@ -41,6 +41,7 @@ const me = { playerId: PLAYER_ID, x: 0, z: 0 };
 
 beforeEach(() => {
   made.particles.length = 0;
+  stage.camera.position.x = 0;
   vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
   vi.spyOn(console, "error").mockImplementation(() => {}); // React does not know the names of three's own elements
 });
@@ -66,7 +67,10 @@ describe("the crunch of what a car knocks over", () => {
     const volume = (more: Partial<Crash>): number => crashCues([crash(more)], me)[0]?.volume ?? 0;
     expect(volume({ speed: 1 })).toBe(0);
     expect(volume({ speed: 20 })).toBeGreaterThan(volume({ speed: 5 }));
-    expect(volume({ speed: 5 })).toBeGreaterThan(volume({ speed: 30, playerId: "bot-1", z: 0 }) * 0.9);
+    // Barely moving, it is still louder than the hardest crash of a rival at the same spot, and is the one that is kept.
+    expect(volume({ speed: 1.5 })).toBeGreaterThan(volume({ speed: 60, playerId: "bot-1", z: 0 }));
+    const both = crashCues([crash({ speed: 60, playerId: "bot-1", z: 0 }), crash({ speed: 1.5 })], me);
+    expect(both).toEqual(crashCues([crash({ speed: 1.5 })], me));
     expect(volume({ playerId: "bot-1", z: 5 })).toBeGreaterThan(volume({ playerId: "bot-1", z: 30 }));
     expect(volume({ playerId: "bot-1", z: 200 })).toBe(0);
     // Every kind has a sound, and at most two are heard at once.
@@ -106,6 +110,11 @@ describe("the crunch of what a car knocks over", () => {
     for (let i = 0; i < 200; i += 1) { audio.currentTime += 1 / 200; sound.crash([crash()], me); }
     expect(heard(audio)).toBeLessThanOrEqual(17 * one);
     expect(heard(audio)).toBeGreaterThan(10 * one);
+    // Speeding up through short panels, each crash a little louder than the one before.
+    audio.currentTime += 1;
+    const before = heard(audio);
+    for (let i = 0; i < 5; i += 1) { audio.currentTime += 0.055; sound.crash([crash({ speed: 6 + i * 3 })], me); }
+    expect(heard(audio) - before).toBeLessThanOrEqual(3 * one);
   });
 });
 
@@ -157,6 +166,24 @@ describe("the dust of what a car knocks over", () => {
     }
   });
 
+  it("stays beside a car that drives along a tall wall, which falls into its way", () => {
+    for (const side of [-1, 1]) {
+      const { crashes, frame, dust } = open();
+      // The car goes along z; the wall runs along z beside it and falls towards it.
+      for (let n = 0; n < 6; n += 1) crashes.current.push(crash({ kind: "wall", height: 1.8, x: side * 1.2, z: n * 2.6, turn: Math.PI / 2, fallX: -side, fallZ: 0, carX: 0, carZ: n * 2.6 }));
+      const place = dust.getAttribute("place");
+      let most = 0;
+      for (let n = 0; n < 60; n += 1) {
+        frame();
+        const count = (dust as unknown as { instanceCount: number }).instanceCount;
+        most = Math.max(most, count);
+        for (let i = 0; i < count; i += 1) expect(Math.abs(place.getX(i))).toBeGreaterThan(1.5);
+      }
+      expect(most).toBeGreaterThan(20);
+      cleanup();
+    }
+  });
+
   it("stays away for a car that only leans on a piece, and for one far off", () => {
     const { crashes, drawn, frame } = open();
     crashes.current.push(crash({ speed: 0.5 }), crash({ z: 400 }));
@@ -189,6 +216,22 @@ describe("the dust of what a car knocks over", () => {
     const near = Array.from({ length: (dust as unknown as { instanceCount: number }).instanceCount }, (_, i) => place.getX(i)).filter((x) => Math.abs(x) < 10);
     expect(before).toBeGreaterThan(20);
     expect(near).toHaveLength(CRASH_THROWS.stone.dust);
+  });
+
+  it("shows for every piece of a long wall, however fast the player goes along it", () => {
+    const { crashes, frame, dust } = open(true);
+    const place = dust.getAttribute("place");
+    const step = 2.6 / 45;
+    let next = 0;
+    for (let i = 0; i < 300; i += 1) {
+      const fell = i / 60 >= next;
+      const x = 1000 * i;
+      if (fell) { next += step; stage.camera.position.x = x; crashes.current.push(crash({ kind: "wall", x, carX: x })); }
+      frame();
+      if (!fell) continue;
+      const near = Array.from({ length: (dust as unknown as { instanceCount: number }).instanceCount }, (_, n) => place.getX(n)).filter((at) => Math.abs(at - x) < 10);
+      expect(near.length).toBeGreaterThan(1);
+    }
   });
 
   it("is gone after Restart", () => {

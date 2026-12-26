@@ -147,7 +147,7 @@ export function createMatchSound(options: { context: () => AudioContext | null; 
   let airborne = 0;
   let motor: { voices: OscillatorNode[]; filter: BiquadFilterNode; level: GainNode; gear: number } | undefined;
   const envelopes = new Set<GainNode>();
-  let lastCrash = { at: -Infinity, volume: 0 };
+  let lastCrash = { at: -Infinity, own: false };
   let crashCount = 0;
 
   function output(context: AudioContext): GainNode {
@@ -244,14 +244,14 @@ export function createMatchSound(options: { context: () => AudioContext | null; 
 
   return {
     playCues,
-    /** What the cars knocked over in one frame. A louder crash may cut in, a softer one right after another is left out. */
+    /** What the cars knocked over in one frame. One right after another is left out; only the player's own may cut in on another car's. */
     crash(crashes: readonly Crash[], me: { playerId: string; x: number; z: number }): void {
       const cues = crashCues(crashes, me);
       const context = muted || cues.length === 0 ? null : options.context();
       if (context?.state !== "running") return;
-      const volume = cues[0]!.volume;
-      if (context.currentTime - lastCrash.at < CRASH_GAP_SECONDS && volume <= lastCrash.volume) return;
-      lastCrash = { at: context.currentTime, volume };
+      const { own } = cues[0]!;
+      if (context.currentTime - lastCrash.at < CRASH_GAP_SECONDS && (lastCrash.own || !own)) return;
+      lastCrash = { at: context.currentTime, own };
       const pitch = CRASH_PITCH[crashCount++ % CRASH_PITCH.length]!;
       playCues(cues.map((cue) => ({ kind: `crash-${cue.material}` as const, volume: cue.volume * (CRASH_LOUDNESS[cue.material] ?? 1), pitch })));
     },
