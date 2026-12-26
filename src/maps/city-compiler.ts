@@ -18,7 +18,7 @@ export const LEVEL_HEIGHT_M = 3.2;
 export const DEFAULT_BUILDING_HEIGHT_M = 15;
 export const MAX_BUILDING_HEIGHT_M = 500;
 export const SIDEWALK_WIDTH_M = 3.8;
-export const DECK_CLEARANCE_M = 6.5;
+export const DECK_CLEARANCE_M = 9;
 const EARTH_RADIUS_M = 6371008.8;
 const FOOT_M = 0.3048;
 

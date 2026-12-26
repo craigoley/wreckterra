@@ -5,8 +5,8 @@ import { act, render } from "@testing-library/react";
 import type { ReactNode } from "react";
 import * as THREE from "three";
 import { expect, it, vi } from "vitest";
+import { cameraReach, chaseShot } from "../../src/game/ChaseCamera";
 import { CityScene } from "../../src/game/CityScene";
-import { CAMERA } from "../../src/input/tuning";
 import { closestOnSegment, compileCity, DECK_CLEARANCE_M, serializeCity, type CityData, type OsmNode, type OsmSnapshot, type OsmWay } from "../../src/maps/city-compiler";
 import { parseCity } from "../../src/maps/midtown";
 import { loadPinnedCity, PINNED_CITIES } from "../../src/maps/pinned-cities";
@@ -44,7 +44,7 @@ it("WRECK-T72: an elevated railway on the map becomes a deck on columns at the k
   const city = compileCity(fixture, { railways: [...nodes, track] });
   expect(city.railways).toHaveLength(1);
   const rail = city.railways![0]!;
-  expect(rail).toMatchObject({ id: 12, clearance: 6.5, width: 3.4, points: [[0, -60], [0, -15], [0, 60]] });
+  expect(rail).toMatchObject({ id: 12, clearance: DECK_CLEARANCE_M, width: 3.4, points: [[0, -60], [0, -15], [0, 60]] });
   expect(rail.columns).toHaveLength(14);
   expect(rail.columns.some(([x]) => x < 0)).toBe(true);
   expect(rail.columns.some(([x]) => x > 0)).toBe(true);
@@ -161,7 +161,11 @@ async function checkRailwayScene(city: CityData) {
     expect(deck!.material).toMatchObject({ vertexColors: true });
     deck!.geometry.computeBoundingBox();
     expect(deck!.geometry.boundingBox!.min.y).toBeGreaterThanOrEqual(DECK_CLEARANCE_M);
-    expect(DECK_CLEARANCE_M).toBeGreaterThan(CAMERA.upFar + CAMERA.uprightReach);
+    // The camera stands higher on an upright screen: the real shot, at top speed, on every shape down to a sliver.
+    for (const aspect of [16 / 9, 1, 390 / 844, 9 / 21, 0.001]) {
+      const { position } = chaseShot({ x: 0, z: 0, heading: 0, speed: 40 }, 0, 40, cameraReach(aspect));
+      expect(deck!.geometry.boundingBox!.min.y, `aspect ${aspect}`).toBeGreaterThan(position[1] + 0.25);
+    }
 
     view.rerender(<CityScene city={loadMap("midtown")} {...props} />);
     await act(async () => { root.render(stage.cityLayers); });
