@@ -1,0 +1,81 @@
+- id: WRECK-T74
+  title: Scale a bot's shockwave by the difficulty level like its gun, missile, mine and ram, so Easy bots really hit softer and a shockwave no longer wrecks an Easy player at full strength
+  repo: wreckterra
+  depends_on: []
+  priority: 1
+  type: implement
+  verify: auto
+  principles:
+    tdd: strict
+  budget_usd: 12
+  risk: medium
+  origin: architect
+  files:
+    - src/sim/combat.ts
+    - tests/unit/bot-shockwave.test.ts
+    - tests/unit/world-drive.test.tsx
+    - tests/unit/city-ramps.test.tsx
+  status: queued
+  attempts: 0
+  rationale: |
+    note-08ca4a8c7dd0949c (fleet play of craigoley/wreckterra at dc0279407, report play-17898127575/report.json).
+    What was seen: picture computer-keyboard-6-the-result.jpg shows "WRECKED", then "The Minelayer's shockwave wrecked you. The Minelayer had 84% left." and "Difficulty: Easy". Picture phone-on-its-side-touch-6-the-result.jpg shows the same line with "The Minelayer had 55% left." and "Difficulty: Easy". Picture phone-upright-touch-6-the-result.jpg says "You drove onto The Minelayer's mine." on Easy. The report's "changes" line says: "computer, keyboard: "bots left" is 1/4. It was 0/4 in each of the last 10 plays of main." Its events show the keyboard player at "bots left: 1/4, own health: 69 / 100" at second 93, and wrecked at second 149.
+    What I conclude: on Easy, the level the start screen picks first and which promises "Bots hit softer", two of the three wrecks in this play came from a bot's shockwave. Easy cuts every other bot weapon to about a fifth of its strength, so a shockwave is by far the hardest bot hit on that level. A person who closes on a bot to shoot it is inside the 10 m blast just as the program was, so this is not something only a program trips over.
+    Cause in the code: in src/sim/combat.ts, useSpecial() deals `damage(other, SHOCKWAVE_DAMAGE, ...)` (22) whoever sets it off. Every other bot weapon is scaled by the level: the gun `GUN_DAMAGE * (car.bot ? rules.botDamageScale : 1)`, the missile `owner?.bot ? rules.botDamageScale : 1`, the ram `RAM_DAMAGE * rules.botDamageScale` and a bot's mine `Math.round(MINE_DAMAGE * rules.botDamageScale)`. src/sim/difficulty.ts sets Easy's botDamageScale to 0.22, and its doc comment says botDamageScale is "Bot gun and missile damage". So on Easy a bot's shockwave does 22 where the same scale would give 5. src/sim/bots.ts sets it off whenever its special is "shockwave", it is not waiting its turn, and the target is closer than 9 m. The Minelayer keeps the special the rng drew for its body (WRECK-T51), so a Minelayer built on the rivet body carries a shockwave.
+    Settled by lookup: is this already filed or decided? -> no. In plan/, "shockwave" appears only in WRECK-T40 (which lists the specials), WRECK-T59 (the wreck line) and WRECK-T67 (the hit line). WRECK-T18 scaled the gun and missile, WRECK-T43 the ram and WRECK-T51 the mine. No task scales the shockwave, and no decision says it should stay unscaled.
+    Settled by lookup: does the roadmap allow a change to Normal and Hard? -> yes, when it is the stated point of the task (plan/roadmap.md, Always true: "A change to Normal, Hard or Training rules is the stated point of its task and never a side effect"). This task states it: a bot's shockwave follows botDamageScale on every level, as all its other weapons already do. Goal 7 says not to redo "the calmer Easy level". This task does not change any value of the Easy level. It makes the one weapon that escapes the level's scale follow it.
+    Settled by lookup: did earlier looks' tasks fix this moment? -> they cover other moments. WRECK-T53 (the could-not-load panel): pictures *-2-no-map-to-load.jpg in all three sessions show the "COULD NOT LOAD MIDTOWN MANHATTAN, NEW YORK" panel and its three buttons in view, so that fault is gone. WRECK-T54 (tree tops hiding the car): no picture in this play shows a tree top hiding the car, so it does not come back. WRECK-T52 (time's up): every match ended "Wrecked" before the clock, so not reached.
+    Settled by lookup: does it touch money, player data, accounts or a shared leaderboard? -> no. Results stay on the device ("Saved on this device (unverified result)" in the result pictures).
+    Settled by lookup: is a later merge already about this? -> no. The only commit merged after the pictures, 385b17eb3, adds WRECK-T73 (cable car tracks) to the plan.
+  design: |
+    INVARIANT combat-rules: a city match still starts on road spawns with four bots and keeps its combat rules (WRECK-T12).
+    INVARIANT level-values: the level table in src/sim/difficulty.ts keeps every value, and Normal still equals the bot rules from before levels existed (WRECK-T18).
+    INVARIANT easier-survives: a still player still survives longer on easier levels (WRECK-T18).
+    INVARIANT bots-still-hurt: bots still damage the player within thirty seconds in the arena (WRECK-T10).
+    INVARIANT player-shockwave-full: the player's own shockwave still deals the full SHOCKWAVE_DAMAGE and still shoves the car hit 2.5 m away.
+    INVARIANT bot-mine-scaled: a Minelayer's mine still deals level-scaled damage and the player's mine does not (WRECK-T51).
+    INVARIANT ram-scaled: the Rammer still deals scaled ram damage once per cooldown (WRECK-T43).
+    INVARIANT training-unchanged: training's target cars still chase and never fire or use a special (WRECK-T24).
+    1. src/sim/combat.ts, useSpecial(): the shockwave's damage line becomes `damage(other, Math.round(SHOCKWAVE_DAMAGE * (car.bot ? rules.botDamageScale : 1)), car.playerId, "special", other.x, other.z);`. Nothing else changes: the radius, the shove, the settle, the cooldown and the "special" event stay as they are. createCombatMatch (the arena) shares this code and runs on Normal, so its bots' shockwaves follow Normal's scale too.
+    2. src/sim/difficulty.ts is not touched (Rule 19: one concern, combat). No value in RULES changes. Its doc comment on `botDamageScale` already undersells the gun/missile/mine/ram scaling; refreshing it is left for a later docs touch, not this task.
+    3. Pinned traces: run the suite. Each pinned hash that this change moves gets re-pinned on purpose, with a comment beside it that names WRECK-T74 and says a bot's shockwave now follows the level. That is expected for the Easy and the Normal/Hard pins in "WRECK-T26: a match without free drive replays exactly as before" in tests/unit/world-drive.test.tsx, and possibly for the World Drive encounter pin in tests/unit/city-ramps.test.tsx. A pin the change does not move stays untouched. Training's pins must not move, because training bots never use a special.
+    4. New tests/unit/bot-shockwave.test.ts, on the pinned Midtown city, with these exact titles:
+       - "WRECK-T74: a bot's shockwave deals level-scaled damage on every level": on easy, normal and hard, put a live bot whose special is shockwave within 5 m of the player's car after the grace period and have it set the shockwave off. The `hit` event naming that bot, with weapon "special" and the player as target, has damage Math.round(SHOCKWAVE_DAMAGE * botDamageScale) for that level, and the player's health drops by that amount. On Easy that is 5, not 22.
+       - "WRECK-T74: the player's shockwave still deals full damage": the player's car on the rivet body sets off its shockwave with a bot within 5 m, on easy and on hard. The bot loses the full SHOCKWAVE_DAMAGE on both levels, and its `hit` event says so.
+  acceptance:
+    - claim: "invariant:combat-rules — a city match still starts on road spawns with four bots and keeps its combat rules"
+      kind: guard
+      proof: "unit test: WRECK-T12: a city match starts on road spawns and keeps the combat rules"
+    - claim: "invariant:level-values — Normal still equals the bot rules from before levels existed"
+      kind: guard
+      proof: "unit test: WRECK-T18: normal difficulty equals today's bot rules"
+    - claim: "invariant:easier-survives — a still player still survives longer on easier levels"
+      kind: guard
+      proof: "unit test: WRECK-T18: a still player survives longer on easier levels"
+    - claim: "invariant:bots-still-hurt — bots still damage the player within thirty seconds"
+      kind: guard
+      proof: "unit test: WRECK-T10: bots damage the player within thirty seconds"
+    - claim: "invariant:player-shockwave-full — the player's own shockwave still deals the full damage on every level"
+      kind: guard
+      proof: "unit test: WRECK-T74: the player's shockwave still deals full damage"
+    - claim: "invariant:bot-mine-scaled — a Minelayer's mine still deals level-scaled damage and the player's does not"
+      kind: guard
+      proof: "unit test: WRECK-T51: a minelayer's mine deals level-scaled damage and the player's does not"
+    - claim: "invariant:ram-scaled — the Rammer still deals scaled ram damage once per cooldown"
+      kind: guard
+      proof: "unit test: WRECK-T43: a charging rammer that hits a car deals scaled ram damage once per cooldown"
+    - claim: "invariant:training-unchanged — training's target cars still chase and never fire"
+      kind: guard
+      proof: "unit test: WRECK-T24: training bots chase but never fire"
+    - claim: "A bot's shockwave deals the level-scaled damage on Easy, Normal and Hard"
+      proof: "unit test: WRECK-T74: a bot's shockwave deals level-scaled damage on every level"
+    - claim: "The shockwave's damage line scales by the level (the call site)"
+      proof: "grep: Math.round(SHOCKWAVE_DAMAGE in src/sim/combat.ts"
+  falsifier: |
+    Each of these should fail a test:
+    - Leave the bot's shockwave at full SHOCKWAVE_DAMAGE: the level-scaled test fails, because Easy gives 22 and not 5.
+    - Scale the player's shockwave too: the player's-shockwave test fails.
+    - Scale by a fixed number instead of the level's botDamageScale: the level-scaled test fails on at least one of easy, normal and hard.
+    - Change a value in the level table to make Easy softer instead: the WRECK-T18 Normal guard fails, or the level-scaled test fails on the changed level.
+  note: |
+    Filed by the architect (PLAN create) from the fleet play note note-08ca4a8c7dd0949c. It changes Normal and Hard bot shockwaves on purpose, as the roadmap's "Always true" requires to be stated. Left for later: whether the Minelayer should carry a shockwave at all. It keeps the special the rng drew for its body (WRECK-T51), and a different special would change that task's rule.
