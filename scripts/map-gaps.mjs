@@ -1,7 +1,8 @@
 /**
- * Lists what the maps hold at sample places around the world and the game does not draw yet, most common first. It is
- * how the next kind of thing to draw is picked. Whether a thing is drawn is asked of the game's own reader
- * (src/maps/scenery-tiles.ts), so this list cannot fall behind it.
+ * Lists every kind of thing the maps hold at sample places around the world and how much of it the game draws, most
+ * common first, so a kind at 0% is one the game does not draw yet. It is how the next kind of thing to draw is picked.
+ * Whether a thing is drawn is asked of the game's own reader (src/maps/scenery-tiles.ts), so this list cannot fall
+ * behind it. No kind is left out, however rare.
  *
  * Run by hand: `npm run map-gaps`. It reads a few files per place from Overture Maps, so it is no part of the tests.
  */
@@ -21,11 +22,12 @@ const PLACES = {
   "Gateway of India": [18.922, 72.8347], Nairobi: [-1.2864, 36.8172], "Senso-ji": [35.7148, 139.7967], "Oak Park": [41.885, -87.7845],
   "Bibury village": [51.7589, -1.8354], "Port of Hamburg": [53.5436, 9.9886], "Las Vegas Strip": [36.1127, -115.1728], "Tahrir Square": [30.0444, 31.2357],
 };
-/** The map tiles hold these too, and the game draws them from there. */
-const FROM_MAP_TILES = /^(water|land_cover|bathymetry)\/|^land_use\/park\/|^land\/forest\//;
+/** The map tiles hold these too, and the game draws them from there (src/maps/build-tile-city.ts). */
+const FROM_MAP_TILES = /^(water\/(?!physical)|land_use\/park\/|land\/forest\/).*\(area\)$|^infrastructure\/(bridge\/bridge|pier\/pier) \(line\)$/;
 const SHAPES = ["?", "point", "line", "area"];
 
 const kinds = new Map();
+let placesRead = 0;
 for (const [place, [lat, lon]] of Object.entries(PLACES)) {
   const box = squareBox({ lat, lon }, LIVE_HALF_SIZE_M);
   const read = await readTheme("base", 13, { center: { lat, lon }, halfSizeM: LIVE_HALF_SIZE_M }, { timeoutMs: 60_000 }, (bytes, tile) => {
@@ -41,9 +43,10 @@ for (const [place, [lat, lon]] of Object.entries(PLACES)) {
     }).filter(Boolean));
   });
   if (!read) { console.error(`${place}: the maps could not be read`); process.exitCode = 1; continue; }
+  placesRead += 1;
   const seen = new Set();
   for (const { id, kind, drawn } of read.features) {
-    if (seen.has(id) || FROM_MAP_TILES.test(kind)) continue;
+    if (seen.has(id)) continue;
     seen.add(id);
     const entry = kinds.get(kind) ?? { places: new Set(), count: 0, drawn: 0 };
     entry.places.add(place);
@@ -52,7 +55,11 @@ for (const [place, [lat, lon]] of Object.entries(PLACES)) {
     kinds.set(kind, entry);
   }
 }
-const common = [...kinds].filter(([, { places }]) => places.size >= 3).sort(([, a], [, b]) => b.places.size - a.places.size || b.count - a.count);
-console.log(`places of ${Object.keys(PLACES).length} | things | read by the game | kind`);
-for (const [kind, { places, count, drawn }] of common) console.log(`${String(places.size).padStart(2)} | ${String(count).padStart(5)} | ${String(Math.round((100 * drawn) / count)).padStart(3)}% | ${kind}`);
+const common = [...kinds].sort(([, a], [, b]) => b.places.size - a.places.size || b.count - a.count);
+console.log(`places of ${placesRead} | things | read by the game | kind`);
+for (const [kind, { places, count, drawn }] of common) {
+  const share = drawn === 0 && FROM_MAP_TILES.test(kind) ? "tiles" : `${Math.round((100 * drawn) / count)}%`;
+  console.log(`${String(places.size).padStart(2)} | ${String(count).padStart(5)} | ${share.padStart(5)} | ${kind}`);
+}
+console.log('"tiles": the game draws this kind from the map tiles instead.');
 process.exit();
