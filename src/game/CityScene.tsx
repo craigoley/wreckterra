@@ -592,7 +592,9 @@ export function jumpLift(airborne: number): { lift: number; pitch: number } {
   return { lift: 4 * JUMP_PEAK_M * t * (1 - t), pitch: -JUMP_PITCH + 2 * JUMP_PITCH * t };
 }
 
-function Fighter({ live, entry, color, sheen, contact }: { live: MutableRefObject<CombatSnapshot>; entry: FleetEntry; color: string; sheen: Texture | null; contact: Material }) {
+const NO_COSMETICS: readonly string[] = [];
+
+function Fighter({ live, entry, color, sheen, contact, cosmetics = NO_COSMETICS }: { live: MutableRefObject<CombatSnapshot>; entry: FleetEntry; color: string; sheen: Texture | null; contact: Material; cosmetics?: readonly string[] }) {
   const root = useRef<Group>(null);
   const bar = useRef<Group>(null);
   const fill = useRef<Mesh>(null);
@@ -603,9 +605,11 @@ function Fighter({ live, entry, color, sheen, contact }: { live: MutableRefObjec
   const paint = useMemo(() => new MeshStandardMaterial({ vertexColors: true, roughness: 0.42, metalness: 0.35, transparent: entry.bot }), [entry.bot]);
   const tyre = useMemo(() => new MeshLambertMaterial({ vertexColors: true, transparent: entry.bot }), [entry.bot]);
   useEffect(() => () => { paint.dispose(); tyre.dispose(); }, [paint, tyre]);
+  // Only the player's own car wears what its mastery has earned; a re-render with equal cosmetics builds nothing new.
+  const worn = entry.bot ? "" : cosmetics.join("|");
   const model = useMemo(
-    () => createCarModel({ kind: entry.kind, color, trim: entry.bot ? "#e0442f" : "#35b6ff", rammer: entry.role === "rammer" }, paint, tyre),
-    [entry.kind, entry.bot, entry.role, color, paint, tyre],
+    () => createCarModel({ kind: entry.kind, color, trim: entry.bot ? "#e0442f" : "#35b6ff", rammer: entry.role === "rammer", cosmetics: worn === "" ? NO_COSMETICS : worn.split("|") }, paint, tyre),
+    [entry.kind, entry.bot, entry.role, color, paint, tyre, worn],
   );
   useEffect(() => () => model.dispose(), [model]);
   useEffect(() => { paint.envMap = sheen; paint.envMapIntensity = 1; paint.needsUpdate = true; }, [paint, sheen]);
@@ -951,10 +955,12 @@ export interface CitySceneProps {
   /** Body colour by vehicle kind. */
   colors: Record<string, string>;
   maxSpeed: number;
+  /** The cosmetics the player's own car has earned. Bots never wear them. */
+  playerCosmetics?: readonly string[];
 }
 
 /** The real-city combat view: merged city meshes, the fighters, pickups, missiles and effects, a chase camera and OpenStreetMap attribution. */
-export function CityScene({ city, match, shift, bus, colors, maxSpeed }: CitySceneProps) {
+export function CityScene({ city, match, shift, bus, colors, maxSpeed, playerCosmetics }: CitySceneProps) {
   const coarse = typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(pointer: coarse)").matches;
   const [level, setLevel] = useState(coarse ? 1 : 2);
   const [lost, setLost] = useState(false);
@@ -994,7 +1000,7 @@ export function CityScene({ city, match, shift, bus, colors, maxSpeed }: CitySce
             <ElevatedRailways city={city} />
             <StreetThings things={city.scenery?.things} match={match} live={live} shift={shift} material={materials.things} />
             <Hub match={match} live={live} pose={pose} shift={shift} rebase={rebase} />
-            {fleet.map((entry) => <Fighter key={entry.id} live={live} entry={entry} color={paints[entry.id]!} sheen={sheen} contact={materials.contact} />)}
+            {fleet.map((entry) => <Fighter key={entry.id} live={live} entry={entry} color={paints[entry.id]!} sheen={sheen} contact={materials.contact} cosmetics={entry.bot ? undefined : playerCosmetics} />)}
             <Pickups match={match} live={live} />
             <Ramps match={match} />
             <Missiles live={live} />

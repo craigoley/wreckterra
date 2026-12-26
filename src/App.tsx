@@ -23,7 +23,7 @@ import { createProgressStore, saveOnInterruption, type ProgressStore } from "./p
 import { earnedMedals, MEDAL_ORDER, MEDALS_KEY, readMedalBook, recordMedals, saveMedalBook } from "./progress/medals";
 import { nextGoal } from "./progress/next-goal";
 import { placeWins, readPlaceBook, recordPlaceWin, savePlaceBook } from "./progress/place-bests";
-import { awardMatch, newMatchId, type Award } from "./progress/rewards";
+import { awardMatch, carCosmetics, newMatchId, type Award } from "./progress/rewards";
 import { createCityMatch, MATCH_TICKS, PLAYER_ID } from "./sim/combat";
 import { CONTRACT_VERSION, type CombatAuthority, type CombatSnapshot } from "./sim/contracts";
 import { pushEvents, startLoop, type EventBus } from "./sim/world";
@@ -205,6 +205,8 @@ function bestBot(snapshot: CombatSnapshot): SnapshotCar | undefined {
   return best;
 }
 
+const sameNames = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && a.every((name, i) => name === b[i]);
+
 function CombatSurface({ city, place, vehicle, difficulty, training, challenge, controls, progress, muted, onSoundChange, onChangePlace, onRetryDifficulty, onPlayPlace, onStartOver }: {
   city: CityData;
   place: Place;
@@ -232,6 +234,8 @@ function CombatSurface({ city, place, vehicle, difficulty, training, challenge, 
   const bus = useRef<EventBus>({ events: [] });
   // The match with the city it is fought in, so the view never draws one with the other's.
   const [scene, setScene] = useState<{ match: CombatAuthority; city: CityData } | null>(null);
+  // What the car has earned, read when a match starts and again on Restart, and never while one runs.
+  const [cosmetics, setCosmetics] = useState<readonly string[]>([]);
   const match = scene?.match ?? null;
   const startOver = useEffectEvent(onStartOver);
   const [snapshot, setSnapshot] = useState<CombatSnapshot | null>(null);
@@ -257,6 +261,7 @@ function CombatSurface({ city, place, vehicle, difficulty, training, challenge, 
     catch (error) { setFailure(error instanceof Error ? error.message : "The combat simulation could not start."); return undefined; }
     setFailure(null);
     setTrained(NO_TRAINING_DONE);
+    setCosmetics((was) => sameNames(was, carCosmetics(progress.state().profile, vehicle.id)) ? was : carCosmetics(progress.state().profile, vehicle.id));
     setScene({ match: current, city });
     setSnapshot(current.snapshot());
     bus.current.events.length = 0;
@@ -304,6 +309,7 @@ function CombatSurface({ city, place, vehicle, difficulty, training, challenge, 
       controls.clear();
       if (startOver()) return;
       current.restart();
+      setCosmetics((was) => sameNames(was, carCosmetics(progress.state().profile, vehicle.id)) ? was : carCosmetics(progress.state().profile, vehicle.id));
       current.drainEvents();
       bus.current.events.length = 0;
       previousLock = null;
@@ -368,7 +374,7 @@ function CombatSurface({ city, place, vehicle, difficulty, training, challenge, 
   return <section className="drive" aria-label="Combat city">
     {snapshot && <Hud snapshot={snapshot} fight={fight} onRestart={() => restartRef.current()} muted={muted} onToggleSound={toggleSound} onPause={page.paused || result ? undefined : pause} training={training ? trained : undefined} ramps={match?.layout.ramps} />}
     <div ref={stageRef} className="drive-stage">
-      {scene && <Battle city={scene.city} match={scene.match} bus={bus} vehicle={vehicle} page={page} onRendererFailed={rendererFailed} onRetry={retryRenderer} />}
+      {scene && <Battle city={scene.city} match={scene.match} bus={bus} vehicle={vehicle} page={page} onRendererFailed={rendererFailed} onRetry={retryRenderer} cosmetics={cosmetics} />}
       <div aria-hidden="true" style={{ position: "absolute", inset: 0, zIndex: 1, pointerEvents: "none", boxShadow: hurt ? "inset 0 0 70px 18px rgba(232,60,40,0.55)" : "inset 0 0 0 0 rgba(232,60,40,0)", transition: "box-shadow 120ms ease-out" }} />
       <TouchControls controls={controls} car={player} mines={minesOut(snapshot)} />
       {result && !lastCall && <div className={`results results-${training ? "training" : won ? "won" : "lost"}`} role="dialog" aria-label="Match results">
@@ -478,7 +484,7 @@ export default function App({ loadCity = loadLiveCityInBrowser, search, createMa
         ? <Suspense fallback={<section className="drive" aria-label="Opening World Drive">
             <p role="status">Opening World Drive…</p><button type="button" onClick={flow.changePlace}>Leave</button>
           </section>}>
-            <WorldDrive place={phase.place} city={phase.city} loadCity={requestDriveCity} difficulty={flow.difficulty} vehicle={vehicle} controls={controls}
+            <WorldDrive place={phase.place} city={phase.city} loadCity={requestDriveCity} difficulty={flow.difficulty} vehicle={vehicle} cosmetics={carCosmetics(progress.state().profile, vehicle.id)} controls={controls}
               muted={muted} onSoundChange={changeSound} onLeave={flow.changePlace} onEnterCity={flow.enterDriveCity} />
           </Suspense>
         : <CombatSurface city={phase.city} place={phase.place} vehicle={vehicle} difficulty={flow.difficulty} training={phase.training} challenge={sameMatch(accepted, phase, vehicle, flow.difficulty)} controls={controls} progress={progress} muted={muted} onSoundChange={changeSound} onChangePlace={leaveMatch} onRetryDifficulty={flow.setDifficulty} onPlayPlace={playPlace} onStartOver={flow.takeFuller} />

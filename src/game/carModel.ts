@@ -2,6 +2,7 @@
  * The combat cars, built in code: every part is shaped here, painted with vertex colours and merged,
  * so a whole car costs a few draw calls instead of one per part. No model files are shipped.
  */
+import { GOLD_TRIM, ROAD_WORN_DECAL } from "../progress/rewards";
 import { BoxGeometry, BufferGeometry, Color, ConeGeometry, CylinderGeometry, Float32BufferAttribute, Group, InstancedMesh, Matrix4, Mesh, MeshBasicMaterial, Object3D, Quaternion, Euler, Vector3, type Material } from "three";
 
 export interface CarGeometry {
@@ -16,6 +17,10 @@ const DARK = "#23282e";
 const STEEL = "#9aa4ac";
 const GLASS = "#121c26";
 const RAM_YELLOW = "#ffc21a";
+/** The earned cosmetics: gold replaces the steel parts, and the decal is a cream roundel with a dark slash. */
+export const GOLD_TRIM_COLOUR = "#d4a72c";
+export const DECAL_COLOUR = "#efe3c4";
+const DECAL_SLASH = "#2a2522";
 
 export const WHEEL_RADIUS = 0.47;
 /** Where the wheels stand: left or right, then ahead or behind. The first two steer. */
@@ -120,8 +125,10 @@ function arch(painter: Painter, x: number, z: number, color: string): void {
 
 const shade = (color: string, by: number): string => `#${new Color(color).multiplyScalar(by).getHexString()}`;
 
-export function createCarGeometry(kind: string, color: string, accent: string, rammer = false): CarGeometry {
+export function createCarGeometry(kind: string, color: string, accent: string, rammer = false, cosmetics: readonly string[] = []): CarGeometry {
   const body = new Painter();
+  // Earned gold trim recolours only the steel parts; the paint, the accent stripe and the lamps stay as they are.
+  const steel = cosmetics.includes(GOLD_TRIM) ? GOLD_TRIM_COLOUR : STEEL;
   const lamps = new Painter();
   const deep = shade(color, 0.62);
   body.add(hull([
@@ -148,9 +155,15 @@ export function createCarGeometry(kind: string, color: string, accent: string, r
   // Sills and door armour.
   for (const side of [-1, 1]) {
     body.box([0.12, 0.2, 2.0], DARK, [side * 0.94, 0.42, 0]);
-    body.box([0.08, 0.34, 1.35], STEEL, [side * 0.985, 0.8, -0.05], [0, 0, side * 0.08]);
+    body.box([0.08, 0.34, 1.35], steel, [side * 0.985, 0.8, -0.05], [0, 0, side * 0.08]);
     for (const z of [-0.55, 0.45]) body.box([0.05, 0.07, 0.07], DARK, [side * 1.03, 0.9, z]);
-    body.rod(0.075, 0.075, 0.5, STEEL, [side * 0.5, 0.52, -2.3], 7);
+    // An earned decal: a flat roundel with a dark slash, lying on the door plate's outer face. It is body geometry,
+    // and it stays inside the wheel arches' reach, so the car keeps its outline and its three draw calls.
+    if (cosmetics.includes(ROAD_WORN_DECAL)) {
+      body.add(new CylinderGeometry(0.25, 0.25, 0.03, 14), DECAL_COLOUR, [side * 1.03, 0.8, -0.05], [0, 0, -side * (Math.PI / 2 - 0.08)]);
+      body.box([0.05, 0.06, 0.46], DECAL_SLASH, [side * 1.035, 0.8, -0.05], [0.7, 0, side * 0.08]);
+    }
+    body.rod(0.075, 0.075, 0.5, steel, [side * 0.5, 0.52, -2.3], 7);
   }
   for (const [x, z] of WHEEL_SPOTS) arch(body, x, z, deep);
   // The ram bar at the front.
@@ -159,13 +172,13 @@ export function createCarGeometry(kind: string, color: string, accent: string, r
     for (const x of [-1.15, -0.4, 0.4, 1.15]) body.box([0.36, 0.8, 0.06], RAM_YELLOW, [x, 0.8, 2.92], [0, 0, 0.3]);
   } else {
     body.box([1.9, 0.16, 0.2], DARK, [0, 0.5, 2.44]);
-    body.box([1.5, 0.12, 0.16], STEEL, [0, 0.74, 2.42]);
-    for (const x of [-0.7, 0, 0.7]) body.add(new ConeGeometry(0.1, 0.42, 6), STEEL, [x, 0.5, 2.74], [Math.PI / 2, 0, 0]);
+    body.box([1.5, 0.12, 0.16], steel, [0, 0.74, 2.42]);
+    for (const x of [-0.7, 0, 0.7]) body.add(new ConeGeometry(0.1, 0.42, 6), steel, [x, 0.5, 2.74], [Math.PI / 2, 0, 0]);
   }
   // The roof gun, its mount and the missile tubes.
   body.add(new CylinderGeometry(0.28, 0.36, 0.2, 10), DARK, [0, 1.84, -0.45]);
   body.box([0.3, 0.2, 0.62], DARK, [0, 1.99, -0.35]);
-  for (const x of [-0.075, 0.075]) body.rod(0.045, 0.045, 1.15, STEEL, [x, 2.0, 0.45], 6);
+  for (const x of [-0.075, 0.075]) body.rod(0.045, 0.045, 1.15, steel, [x, 2.0, 0.45], 6);
   body.rod(0.13, 0.13, 0.2, DARK, [0, 2.0, 0.92], 8);
   for (const x of [-0.6, 0.6]) {
     body.box([0.4, 0.3, 0.95], DARK, [x, 1.72, -1.05]);
@@ -182,11 +195,11 @@ export function createCarGeometry(kind: string, color: string, accent: string, r
   }
   if (kind === "rivet") {
     if (!rammer) {
-      body.box([2.3, 0.62, 0.12], STEEL, [0, 0.72, 2.78], [-0.42, 0, 0]);
+      body.box([2.3, 0.62, 0.12], steel, [0, 0.72, 2.78], [-0.42, 0, 0]);
       body.box([2.36, 0.12, 0.16], RAM_YELLOW, [0, 0.42, 2.9]);
     }
-    body.box([1.3, 0.09, 0.9], STEEL, [0, 1.2, 1.25], [0.12, 0, 0]);
-    for (const x of [-0.78, 0.78]) body.add(new CylinderGeometry(0.08, 0.1, 0.95, 8), STEEL, [x, 1.62, -1.75], [-0.12, 0, 0]);
+    body.box([1.3, 0.09, 0.9], steel, [0, 1.2, 1.25], [0.12, 0, 0]);
+    for (const x of [-0.78, 0.78]) body.add(new CylinderGeometry(0.08, 0.1, 0.95, 8), steel, [x, 1.62, -1.75], [-0.12, 0, 0]);
   }
   for (const x of [-0.56, 0.56]) {
     lamps.box([0.34, 0.14, 0.08], "#fff3cf", [x, 0.8, 2.24]);
@@ -228,8 +241,8 @@ export interface CarModel {
 }
 
 /** A car ready to draw in three draw calls: the body, the lamps and all four wheels. */
-export function createCarModel(shape: { kind: string; color: string; trim: string; rammer: boolean }, paint: Material, tyre: Material): CarModel {
-  const { body, lamps: lit } = createCarGeometry(shape.kind, shape.color, shape.trim, shape.rammer);
+export function createCarModel(shape: { kind: string; color: string; trim: string; rammer: boolean; cosmetics?: readonly string[] }, paint: Material, tyre: Material): CarModel {
+  const { body, lamps: lit } = createCarGeometry(shape.kind, shape.color, shape.trim, shape.rammer, shape.cosmetics);
   const wheel = createWheelGeometry();
   const car = new Group();
   car.scale.set(...carScale(shape.kind));

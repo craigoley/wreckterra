@@ -36,6 +36,8 @@ interface WorldDriveProps {
   loadCity: DriveCityLoader;
   difficulty?: Difficulty;
   vehicle: Vehicle;
+  /** The cosmetics the car has earned, drawn on the player's car in every square of the drive. */
+  cosmetics?: readonly string[];
   controls: DrivingControls;
   muted: boolean;
   onSoundChange(muted: boolean): void;
@@ -381,7 +383,7 @@ export default function WorldDrive(props: WorldDriveProps) {
     <p className="world-drive-tally" aria-live="polite">Wrecked on this drive: {wrecks}</p>
     <LiveDriveHud feed={hudFeed.current} />
     <div ref={stageRef} className="drive-stage world-drive-stage">
-      {scene && <CityBattle city={scene.city} match={scene.match} shift={scene.shift} bus={bus} vehicle={vehicle} page={page} onRendererFailed={rendererFailed} onRetry={retryRenderer} />}
+      {scene && <CityBattle city={scene.city} match={scene.match} shift={scene.shift} bus={bus} vehicle={vehicle} page={page} onRendererFailed={rendererFailed} onRetry={retryRenderer} cosmetics={props.cosmetics} />}
       {scene && !wrecked && <LiveTouchControls feed={hudFeed.current} controls={controls} />}
       {wrecked && !page.paused && <div className="world-drive-wrecked">
         <p role="status">Wrecked</p>
