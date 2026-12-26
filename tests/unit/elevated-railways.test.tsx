@@ -78,10 +78,6 @@ it("WRECK-T72: The Loop and Shibuya carry their real elevated railways", async (
     expect(createHash("sha256").update(JSON.stringify(snapshot.elements)).digest("hex"), id).toBe(snapshot.wreckterra.sha256);
     expect(notice).toContain(snapshot.wreckterra.sha256);
     const base = serializeCity(limitToPlaySquare(compileCity(snapshot, options)));
-    if (id === "sf-downtown") {
-      expect(base, id).toBe(committed);
-      continue;
-    }
 
     const { elements, wreckterra } = JSON.parse(readMap(id, "railways.osm.json")) as OsmSnapshot;
     expect(wreckterra.kind).toBe("openstreetmap");
@@ -89,9 +85,11 @@ it("WRECK-T72: The Loop and Shibuya carry their real elevated railways", async (
     expect(wreckterra.origin).toEqual(snapshot.wreckterra.origin);
     expect(createHash("sha256").update(JSON.stringify(elements)).digest("hex")).toBe(wreckterra.sha256);
     expect(notice).toContain(wreckterra.sha256);
-    const { railways: _railways, ...baseCity } = JSON.parse(committed) as CityData;
+    const { railways: _railways, streetRails: _streetRails, ...baseCity } = JSON.parse(committed) as CityData;
     expect(serializeCity(limitToPlaySquare(compileCity(snapshot, { ...options, railways: elements }))), id).toBe(committed);
     expect(serializeCity(baseCity), id).toBe(base);
+    // San Francisco's railways run in the street (WRECK-T73), so it has no elevated one to load.
+    if (id === "sf-downtown") continue;
     const entry = PINNED_CITIES.find((city) => city.id === id)!;
     const loaded = await loadPinnedCity(entry, async (request) => {
       const path = String(request).replace(/^\//, "public/");

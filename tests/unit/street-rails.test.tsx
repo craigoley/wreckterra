@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { createRoot, extend } from "@react-three/fiber";
 import { act, render } from "@testing-library/react";
@@ -6,7 +7,7 @@ import * as THREE from "three";
 import { expect, it, vi } from "vitest";
 import { CityScene, ROAD_Y } from "../../src/game/CityScene";
 import { createStreetRailGeometry, STREET_RAIL_Y } from "../../src/game/streetRails";
-import { compileCity, serializeCity, type CityData, type OsmNode, type OsmSnapshot, type OsmWay } from "../../src/maps/city-compiler";
+import { closestOnSegment, compileCity, serializeCity, type CityData, type OsmNode, type OsmSnapshot, type OsmWay } from "../../src/maps/city-compiler";
 import { parseCity } from "../../src/maps/midtown";
 import { createCityMatch } from "../../src/sim/combat";
 
@@ -22,7 +23,8 @@ vi.mock(import("@react-three/fiber"), async (original) => {
   };
 });
 
-const loadMap = (id: string) => parseCity(JSON.parse(readFileSync(`public/maps/${id}/city.json`, "utf8")));
+const readMap = (id: string, filename: string) => readFileSync(`public/maps/${id}/${filename}`, "utf8");
+const loadMap = (id: string) => parseCity(JSON.parse(readMap(id, "city.json")));
 const metresPerDegree = Math.PI * 6371008.8 / 180;
 const node = (id: number, x: number, z: number): OsmNode => ({ type: "node", id, lat: -z / metresPerDegree, lon: x / metresPerDegree });
 const nodes = [node(1, 0, -60), node(2, 0, -15), node(3, 0, 60)];
@@ -90,18 +92,53 @@ it("lays two steel strips and a cable slot in one flat geometry lying on the roa
   }
 });
 
+/** The last snapshot of a short seeded match in this city. */
+function replay(city: CityData) {
+  const match = createCityMatch(city, { seed: 73 });
+  for (let frame = 0; frame < 120; frame += 1) match.advance(1 / 60);
+  return match.snapshot();
+}
+
+it("WRECK-T73: Downtown San Francisco carries its real cable-car tracks along Powell Street", () => {
+  const { elements, wreckterra } = JSON.parse(readMap("sf-downtown", "railways.osm.json")) as OsmSnapshot;
+  expect(wreckterra.kind).toBe("openstreetmap");
+  expect(createHash("sha256").update(JSON.stringify(elements)).digest("hex")).toBe(wreckterra.sha256);
+  expect(readMap("sf-downtown", "NOTICE.txt")).toContain(wreckterra.sha256);
+
+  const city = loadMap("sf-downtown");
+  const cable = city.streetRails!.filter((rail) => rail.cable);
+  expect(cable.length).toBeGreaterThanOrEqual(2);
+  const powell = city.roads.filter(({ name }) => name === "Powell Street");
+  expect(powell.length).toBeGreaterThan(0);
+  // One stretch of rail runs along the street: both its ends within 8 m of one stretch of road, and within 20 degrees of it.
+  const alongPowell = cable.filter(({ points }) => points.slice(1).some((b, i) => {
+    const a = points[i]!;
+    return powell.some(({ points: street }) => street.slice(1).some((end, j) => {
+      const start = street[j]!;
+      const near = [a, b].every(([x, z]) => {
+        const [sx, sz] = closestOnSegment([x, z], start, end);
+        return Math.hypot(x - sx, z - sz) <= 8;
+      });
+      const dot = (b[0] - a[0]) * (end[0] - start[0]) + (b[1] - a[1]) * (end[1] - start[1]);
+      const lengths = Math.hypot(b[0] - a[0], b[1] - a[1]) * Math.hypot(end[0] - start[0], end[1] - start[1]);
+      return near && lengths > 0 && Math.abs(dot) >= Math.cos(20 * Math.PI / 180) * lengths;
+    }));
+  }));
+  expect(alongPowell.length).toBeGreaterThan(0);
+  for (const id of ["midtown", "chicago-loop", "shibuya"]) expect(loadMap(id).streetRails, id).toEqual([]);
+
+  const { streetRails: _streetRails, ...without } = city;
+  expect(replay(city)).toEqual(replay(without));
+});
+
 it("the seeded match is the same with and without street rails", () => {
   const city = compileCity(fixture, { railways: [...nodes, tram] });
   const { streetRails: _streetRails, ...without } = city;
-  const replay = (c: CityData) => {
-    const match = createCityMatch(c, { seed: 73 });
-    for (let frame = 0; frame < 120; frame += 1) match.advance(1 / 60);
-    return match.snapshot();
-  };
   expect(replay(parseCity(JSON.parse(serializeCity(city))))).toEqual(replay(parseCity(JSON.parse(serializeCity(without as CityData)))));
 });
 
-it("draws street rails as one mesh named street-rails and none for a city without", async () => {
+/** Draw the city, then a new square of it, then two cities that have no street rails. */
+async function checkStreetRailScene(city: CityData) {
   const { BoxGeometry, CylinderGeometry, Group, InstancedMesh, Mesh, MeshStandardMaterial, PlaneGeometry } = THREE;
   extend({ BoxGeometry, CylinderGeometry, Group, InstancedMesh, Mesh, MeshStandardMaterial, PlaneGeometry });
   const gradient = () => ({ addColorStop: () => {} });
@@ -114,7 +151,7 @@ it("draws street rails as one mesh named street-rails and none for a city withou
     dpr: 1, frameloop: "never", scene,
   });
   const props = { match: createCityMatch(loadMap("midtown"), { seed: 73, bots: 0 }), bus: { current: { events: [] } }, colors: {}, maxSpeed: 40 };
-  const view = render(<CityScene city={compileCity(fixture, { railways: [...nodes, tram] })} {...props} />);
+  const view = render(<CityScene city={city} {...props} />);
   const railMeshes = () => {
     const meshes: THREE.Mesh[] = [];
     scene.traverse((mesh) => { if (mesh instanceof Mesh && mesh.name === "street-rails") meshes.push(mesh); });
@@ -127,6 +164,7 @@ it("draws street rails as one mesh named street-rails and none for a city withou
     expect(mesh).toBeDefined();
     expect(mesh!.material).toMatchObject({ vertexColors: true, polygonOffset: true });
     const position = mesh!.geometry.getAttribute("position");
+    expect(position.count).toBeGreaterThan(0);
     for (let i = 0; i < position.count; i += 1) {
       expect(position.getY(i)).toBeGreaterThanOrEqual(ROAD_Y);
       expect(position.getY(i)).toBeLessThanOrEqual(ROAD_Y + 0.05);
@@ -134,16 +172,26 @@ it("draws street rails as one mesh named street-rails and none for a city withou
     const material = mesh!.material;
 
     // A new square keeps the one material.
-    view.rerender(<CityScene city={{ ...compileCity(fixture, { railways: [...nodes, tram] }) }} {...props} />);
+    view.rerender(<CityScene city={{ ...city, streetRails: [...city.streetRails!] }} {...props} />);
     await act(async () => { root.render(stage.cityLayers); });
     expect(railMeshes()[0]!.material).toBe(material);
 
-    view.rerender(<CityScene city={loadMap("midtown")} {...props} />);
-    await act(async () => { root.render(stage.cityLayers); });
-    expect(railMeshes()).toEqual([]);
+    for (const id of ["midtown", "chicago-loop"]) {
+      view.rerender(<CityScene city={loadMap(id)} {...props} />);
+      await act(async () => { root.render(stage.cityLayers); });
+      expect(railMeshes(), id).toEqual([]);
+    }
   } finally {
     await act(async () => { root.unmount(); });
     view.unmount();
     canvasContext.mockRestore();
   }
+}
+
+it("WRECK-T73: the city scene draws San Francisco's street rails in one draw call on the road", async () => {
+  await checkStreetRailScene(loadMap("sf-downtown"));
+});
+
+it("draws street rails from the compiler as one mesh and none for a city without", async () => {
+  await checkStreetRailScene(compileCity(fixture, { railways: [...nodes, tram] }));
 });

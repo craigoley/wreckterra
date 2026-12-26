@@ -6,8 +6,9 @@ What this folder holds
 source.osm.json  The pinned map snapshot the city is compiled from. Its "wreckterra" header records
                  where it came from (URL), when it was retrieved, the selection, and a SHA-256 of
                  the "elements" array, which a test re-computes.
-city.json        The game's city file, compiled from source.osm.json by src/maps/city-compiler.ts.
-                 It is deterministic: the same snapshot always gives the same bytes.
+railways.osm.json  The pinned railway ways and their referenced nodes, with a separate source receipt.
+city.json        The game's city file, compiled from the pinned inputs by src/maps/city-compiler.ts.
+                 The same inputs always give the same bytes.
 
 Source and licence
 ------------------
@@ -33,6 +34,19 @@ heights.json holds the heights of buildings that OpenStreetMap gives none. A hei
 is never replaced. They were measured on 2026-12-25 by
 scripts/measure-heights.py from the US Geological Survey's laser survey of 2023, which is in the public domain:
 https://s3-us-west-2.amazonaws.com/usgs-lidar-public/CA_SanFrancisco_1_B23/ept.json
+
+Railways
+--------
+railways.osm.json was downloaded on 2026-12-26 from the Overpass API,
+https://overpass-api.de/api/interpreter (data timestamp 2026-12-26T14:00:20Z), with
+scripts/acquire-city.mjs --railways. It holds 21 railway ways touching the play square and their nodes:
+684 elements. The pinned elements array SHA-256 is
+a377e52381500707a7a3a5f1d2081ee767fbf9757bb80c8a87a63d3579d83901.
+city.json compiles to 9 street rails: 6 cable-car ways along Powell Street, 1 short way at their Market
+Street end that the map does not tag as cable, and the 2 Muni F streetcar tracks on Market Street. The
+other 12 ways run in tunnels and are not drawn.
+To refresh just the railways, add `--railways` for Overpass or `--railways-from-extract <cut.json>`
+for a local cut.
 
 To refresh it, run on a networked machine:
 
