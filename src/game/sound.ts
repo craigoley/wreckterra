@@ -1,6 +1,7 @@
 import { CITY_SPEED_SCALE } from "../maps/midtown";
 import { VEHICLE_SPECS } from "../sim/arena";
 import type { CombatVehicleState, SimEvent, VehicleKind } from "../sim/contracts";
+import { crashCues, type Crash, type CrashMaterial } from "./crashes";
 import { hasLanded, hasRelaunched } from "./landing";
 
 export const SOUND_KEY = "wreckterra.sound.v1";
@@ -8,7 +9,8 @@ const IMPACT_SPEED = 8;
 export const CUES_PER_FRAME = 6;
 const MASTER_VOLUME = 0.2;
 
-// Each voice specifies its waveform, pitch sweep in Hz, and duration and delay in seconds.
+// Each voice specifies its waveform, pitch sweep in Hz, and duration and delay in seconds. For noise the first number
+// is how fast it plays: lower is darker, 0 leaves it as it is.
 type Voice = [wave: OscillatorType | "noise", from: number, to: number, duration: number, delay?: number];
 const VOICES = {
   shot: [["square", 165, 60, 0.06], ["noise", 0, 0, 0.04]],
@@ -26,7 +28,20 @@ const VOICES = {
   incoming: [["square", 1480, 1180, 0.1], ["square", 1180, 740, 0.16, 0.12]],
   "mine-laid": [["square", 620, 540, 0.03], ["square", 780, 700, 0.03, 0.05], ["triangle", 520, 1250, 0.12, 0.09]],
   "mine-blast": [["sine", 150, 38, 0.5], ["triangle", 300, 70, 0.28], ["noise", 0, 0, 0.4]],
+  // What a car knocks over: a few short cracks close together, which is what makes a crunch.
+  "crash-wood": [["noise", 0.35, 0, 0.09], ["noise", 0.6, 0, 0.05, 0.035], ["noise", 0.3, 0, 0.09, 0.075], ["triangle", 210, 90, 0.07]],
+  "crash-metal": [["triangle", 1310, 1240, 0.16], ["triangle", 2090, 2010, 0.1, 0.015], ["noise", 0.9, 0, 0.04], ["sine", 160, 80, 0.08]],
+  "crash-stone": [["noise", 0.22, 0, 0.2], ["noise", 0.45, 0, 0.06, 0.06], ["sine", 95, 45, 0.14]],
+  "crash-hedge": [["noise", 0.55, 0, 0.16], ["noise", 0.85, 0, 0.09, 0.05]],
+  "crash-glass": [["triangle", 2600, 2400, 0.07], ["triangle", 3350, 3200, 0.08, 0.04], ["noise", 0, 0, 0.12], ["noise", 0.35, 0, 0.1]],
 } satisfies Record<string, Voice[]>;
+
+/** The shortest time between two crunches. A car goes through a fence in pieces, and each one of them would be a rattle. */
+const CRASH_GAP_SECONDS = 0.07;
+/** Evens out how loud the materials are: two clear notes carry further than a rustle. */
+const CRASH_LOUDNESS: Partial<Record<CrashMaterial, number>> = { metal: 0.75, hedge: 1.6 };
+/** No two crunches in a row sound the same. */
+const CRASH_PITCH = [1, 0.88, 1.1, 0.95, 1.04];
 
 /** The share of top speed each gear runs out at. The engine note climbs through a gear and drops at the next. */
 const GEARS = [0.16, 0.33, 0.52, 0.74, 1.05];
@@ -132,6 +147,8 @@ export function createMatchSound(options: { context: () => AudioContext | null; 
   let airborne = 0;
   let motor: { voices: OscillatorNode[]; filter: BiquadFilterNode; level: GainNode; gear: number } | undefined;
   const envelopes = new Set<GainNode>();
+  let lastCrash = { at: -Infinity, volume: 0 };
+  let crashCount = 0;
 
   function output(context: AudioContext): GainNode {
     if (!master) {
@@ -184,6 +201,7 @@ export function createMatchSound(options: { context: () => AudioContext | null; 
       const burst = context.createBufferSource();
       noise ??= makeNoise(context);
       burst.buffer = noise;
+      if (from > 0) burst.playbackRate.value = from * cue.pitch;
       source = burst;
     } else {
       const oscillator = context.createOscillator();
@@ -226,6 +244,17 @@ export function createMatchSound(options: { context: () => AudioContext | null; 
 
   return {
     playCues,
+    /** What the cars knocked over in one frame. A louder crash may cut in, a softer one right after another is left out. */
+    crash(crashes: readonly Crash[], me: { playerId: string; x: number; z: number }): void {
+      const cues = crashCues(crashes, me);
+      const context = muted || cues.length === 0 ? null : options.context();
+      if (context?.state !== "running") return;
+      const volume = cues[0]!.volume;
+      if (context.currentTime - lastCrash.at < CRASH_GAP_SECONDS && volume <= lastCrash.volume) return;
+      lastCrash = { at: context.currentTime, volume };
+      const pitch = CRASH_PITCH[crashCount++ % CRASH_PITCH.length]!;
+      playCues(cues.map((cue) => ({ kind: `crash-${cue.material}` as const, volume: cue.volume * (CRASH_LOUDNESS[cue.material] ?? 1), pitch })));
+    },
     /** Follow the car every frame; null, or a wreck, is silence. */
     engine(car: (Pick<CombatVehicleState, "kind" | "speed" | "boost" | "alive"> & { airborne?: number }) | null): void {
       if (muted) return;

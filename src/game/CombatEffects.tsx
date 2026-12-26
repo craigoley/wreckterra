@@ -1,9 +1,10 @@
 import { useFrame, useThree } from "@react-three/fiber";
 import { useEffect, useMemo, type MutableRefObject } from "react";
-import { BoxGeometry, DynamicDrawUsage, InstancedMesh, MeshLambertMaterial, Object3D } from "three";
+import { BoxGeometry, Color, DynamicDrawUsage, InstancedBufferAttribute, InstancedMesh, MeshLambertMaterial, Object3D } from "three";
 import { PLAYER_ID } from "../sim/combat";
 import { TICK_RATE, type CombatSnapshot, type CombatVehicleState, type SimEvent } from "../sim/contracts";
 import type { EventBus } from "../sim/world";
+import { CRASH_MATERIAL, CRASH_THROWS, crashCost, DUST_A_SECOND, DUST_AT_ONCE, DUST_SEEN_M, type Crash } from "./crashes";
 import { hasLanded, hasRelaunched, landingDust, landingShake } from "./landing";
 import { createParticles, type ParticleLayer } from "./particles";
 import { cloudInTheWay } from "./sightline";
@@ -64,7 +65,7 @@ export const wantsCalm = (): boolean =>
   typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 const WRECK_BURN_SECONDS = 40;
-const DEBRIS_COUNT = 60;
+const DEBRIS_COUNT = 180;
 /** The player's car jumping this far between frames is a new match or a new square, never driving. */
 const JUMP_M = 40;
 /** Moving this far off the way the car points, in radians, leaves rubber on the road. */
@@ -85,7 +86,7 @@ function lcg(seed: number): () => number {
   };
 }
 
-interface Chunk { life: number; x: number; y: number; z: number; vx: number; vy: number; vz: number; turn: number; spin: number; size: number }
+interface Chunk { life: number; x: number; y: number; z: number; vx: number; vy: number; vz: number; turn: number; spin: number; size: number; long: number; r: number; g: number; b: number }
 interface Spot { x: number; z: number; heading: number }
 /** Where a car was at the last tick that was drawn, and where its newest length of rubber begins. */
 interface Trail extends Spot { rubber: Spot | null; tick: number; airborne: number }
@@ -94,7 +95,7 @@ interface Fx {
   smoke: ParticleLayer;
   fire: ParticleLayer;
   marks: StreetMarks;
-  /** Torn metal, drawn as one instanced mesh. */
+  /** Torn metal, and bits of what the cars knock over, drawn as one instanced mesh. */
   debris: InstancedMesh;
   chunks: Chunk[];
   nextChunk: number;
@@ -102,6 +103,8 @@ interface Fx {
   calm: boolean;
   shake: number;
   beat: number;
+  /** What is left to spend on the dust of things that fall. */
+  dust: number;
   missiles: Map<number, { x: number; z: number }>;
   trails: Map<string, Trail>;
   lastTick: number;
@@ -109,22 +112,25 @@ interface Fx {
 }
 
 function createFx(): Fx {
-  const smoke = createParticles(300, "smoke");
+  const smoke = createParticles(450, "smoke");
   const fire = createParticles(420, "fire");
   const marks = createStreetMarks(360);
-  const metal = new MeshLambertMaterial({ color: "#2b2d30" });
+  const metal = new MeshLambertMaterial();
   const debris = new InstancedMesh(new BoxGeometry(1, 0.35, 1.5), metal, DEBRIS_COUNT);
   debris.instanceMatrix.setUsage(DynamicDrawUsage);
+  debris.instanceColor = new InstancedBufferAttribute(new Float32Array(DEBRIS_COUNT * 3), 3);
+  debris.instanceColor.setUsage(DynamicDrawUsage);
   debris.frustumCulled = false;
   debris.count = 0;
   return {
     smoke, fire, marks, debris,
-    chunks: Array.from({ length: DEBRIS_COUNT }, () => ({ life: 0, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, turn: 0, spin: 0, size: 0 })),
+    chunks: Array.from({ length: DEBRIS_COUNT }, () => ({ life: 0, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, turn: 0, spin: 0, size: 0, long: 1, r: 0, g: 0, b: 0 })),
     nextChunk: 0,
     rand: lcg(20261124),
     calm: wantsCalm(),
     shake: 0,
     beat: 0,
+    dust: DUST_AT_ONCE,
     missiles: new Map(),
     trails: new Map(),
     lastTick: 0,
@@ -143,6 +149,9 @@ function wipe(fx: Fx): void {
 }
 
 const between = (fx: Fx, low: number, high: number): number => low + fx.rand() * (high - low);
+
+const METAL = new Color("#2b2d30");
+const throwChunk = (fx: Fx, chunk: Chunk): void => { Object.assign(fx.chunks[fx.nextChunk++ % fx.chunks.length]!, chunk); };
 
 /** Hot metal thrown off a hit, drawn as streaks along its flight. */
 function sparks(fx: Fx, x: number, y: number, z: number, count: number, speed: number): void {
@@ -174,10 +183,9 @@ function explode(fx: Fx, x: number, z: number, big: boolean, own = false): void 
   }
   sparks(fx, x, 1.2, z, big ? 26 : 14, big ? 15 : 11);
   for (let i = 0; i < (big ? 16 : 5); i += 1) {
-    const chunk = fx.chunks[fx.nextChunk++ % fx.chunks.length]!;
     const a = fx.rand() * Math.PI * 2;
     const s = between(fx, 2, 9);
-    Object.assign(chunk, { life: between(fx, 2, 4), x, y: 1.2, z, vx: Math.cos(a) * s, vy: between(fx, 4, 10), vz: Math.sin(a) * s, turn: a, spin: between(fx, -12, 12), size: between(fx, 0.12, big ? 0.5 : 0.28) });
+    throwChunk(fx, { life: between(fx, 2, 4), x, y: 1.2, z, vx: Math.cos(a) * s, vy: between(fx, 4, 10), vz: Math.sin(a) * s, turn: a, spin: between(fx, -12, 12), size: between(fx, 0.12, big ? 0.5 : 0.28), long: 1, r: METAL.r, g: METAL.g, b: METAL.b });
   }
   fx.marks.scorch(x, z, (big ? 5.2 : 3.6) * between(fx, 0.85, 1.1), between(fx, 0, Math.PI * 2));
 }
@@ -193,6 +201,44 @@ function emit(fx: Fx, effect: Effect): void {
     fx.smoke.spawn({ life: 0.45, x: toX, y: 1.2, z: toZ, vy: 1.2, size: 0.25, grow: 1.4, r: 0.26, g: 0.23, b: 0.2, a: 0.32 });
   } else if (effect.kind === "sparks") sparks(fx, effect.x, 1.2, effect.z, 9, 9);
   else explode(fx, effect.x, effect.z, effect.big === true, effect.own === true);
+}
+
+/** Dust starts at least this far beside the middle of the car, where the car does not cover it. */
+const DUST_ASIDE_M = 1.6;
+
+/**
+ * What a piece throws as a car knocks it over: dust that rolls out to both sides of the car, bits that fly ahead of
+ * it, and more dust where the piece lands. A cloud right behind the car would hide it, so none is put there.
+ */
+function crumble(fx: Fx, crash: Crash): void {
+  const { dust, dustColour, bits, bitColour, bitLong, sparks: hot } = CRASH_THROWS[CRASH_MATERIAL[crash.kind]];
+  const push = Math.min(9, crash.speed * 0.35);
+  const own = crash.playerId === PLAYER_ID;
+  /** A spot on the piece, and how far it lies to the car's left. */
+  const spot = (): { x: number; z: number; aside: number } => {
+    const u = between(fx, -0.5, 0.5) * crash.long;
+    const [x, z] = [crash.x + Math.cos(crash.turn) * u, crash.z - Math.sin(crash.turn) * u];
+    return { x, z, aside: (x - crash.carX) * crash.goZ - (z - crash.carZ) * crash.goX };
+  };
+  for (let i = 0; i < dust; i += 1) {
+    const { x, z, aside } = spot();
+    const side = Math.abs(aside) > 0.4 ? Math.sign(aside) : i % 2 ? 1 : -1;
+    const out = side * Math.max(0, DUST_ASIDE_M - side * aside);
+    const away = side * between(fx, 3, 7);
+    // Every third cloud rises where the piece comes down.
+    const lands = i % 3 === 2;
+    const far = lands ? crash.height * 0.8 : 0;
+    const shade = between(fx, 0.85, 1.1);
+    fx.smoke.spawn({ life: between(fx, 0.7, 1.2), delay: lands && !fx.calm ? 0.34 : 0, x: x + crash.goZ * out + crash.fallX * far, y: lands ? 0.3 : between(fx, 0.25, 0.7) * crash.height, z: z - crash.goX * out + crash.fallZ * far, vx: crash.goX * push * 0.7 + crash.goZ * away, vy: between(fx, 0.5, 1.4), vz: crash.goZ * push * 0.7 - crash.goX * away, drag: 2.2, size: between(fx, 0.4, 0.75), grow: 1.7, r: dustColour[0] * shade, g: dustColour[1] * shade, b: dustColour[2] * shade, a: 0.55, own });
+  }
+  for (let i = 0; i < bits; i += 1) {
+    const { x, z } = spot();
+    const shade = between(fx, 0.6, 1.4);
+    const away = (i % 2 ? 1 : -1) * between(fx, 2, 6);
+throwChunk(fx, { life: between(fx, 0.7, 1.3), x, y: between(fx, 0.4, 1) * crash.height, z, vx: crash.goX * push + crash.goZ * away, vy: between(fx, 3, 7), vz: crash.goZ * push - crash.goX * away, turn: away, spin: between(fx, -14, 14), size: between(fx, 0.12, 0.26), long: bitLong, r: bitColour[0] * shade, g: bitColour[1] * shade, b: bitColour[2] * shade });
+  }
+  // Metal scrapes along both sides of the car.
+  for (const side of hot > 0 ? [-DUST_ASIDE_M, DUST_ASIDE_M] : []) sparks(fx, crash.carX + crash.goX * 2 + crash.goZ * side, 0.7, crash.carZ + crash.goZ * 2 - crash.goX * side, hot / 2, 6 + push * 0.5);
 }
 
 const rearWheel = (car: Spot, side: number): [number, number] => {
@@ -268,7 +314,12 @@ function carEffects(fx: Fx, car: CombatVehicleState, tick: number, onBeat: boole
  * use a positive useFrame priority: that would take over rendering from R3F. It reads the newest snapshot each
  * frame and drains `bus` for events.
  */
-export function CombatEffects({ live, bus }: { live: MutableRefObject<CombatSnapshot>; bus: MutableRefObject<EventBus> }) {
+export function CombatEffects({ live, bus, crashes, onCrash }: {
+  live: MutableRefObject<CombatSnapshot>; bus: MutableRefObject<EventBus>;
+  /** What the cars knocked over, drained every frame like the bus. */
+  crashes?: MutableRefObject<Crash[]>;
+  onCrash?: ((crashes: readonly Crash[]) => void) | undefined;
+}) {
   const camera = useThree((s) => s.camera);
   const fx = useMemo(createFx, []);
   const dummy = useMemo(() => new Object3D(), []);
@@ -291,6 +342,18 @@ export function CombatEffects({ live, bus }: { live: MutableRefObject<CombatSnap
       if (effect.kind === "explosion") placed.push(effect);
     }
     if (!fx.calm) fx.shake = Math.max(fx.shake, shakeFromEvents(events));
+
+    fx.dust = Math.min(DUST_AT_ONCE, fx.dust + DUST_A_SECOND * dt);
+    if (crashes && crashes.current.length > 0) {
+      const fallen = crashes.current.splice(0);
+      onCrash?.(fallen);
+      for (const crash of fallen) {
+        const cost = crashCost(crash);
+        if (cost === 0 || cost > fx.dust || Math.hypot(crash.x - camera.position.x, crash.z - camera.position.z) > DUST_SEEN_M) continue;
+        fx.dust -= cost;
+        crumble(fx, crash);
+      }
+    }
 
     // A missile fired into a wall right in front of the car is gone before it can be drawn: burst at the car's nose.
     for (const event of events) {
@@ -341,11 +404,14 @@ export function CombatEffects({ live, bus }: { live: MutableRefObject<CombatSnap
       dummy.rotation.set(chunk.turn, chunk.turn * 0.7, 0);
       const hides = seen ? cloudInTheWay(camera.position, seen, chunk) : 0;
       dummy.scale.setScalar(chunk.size * Math.min(1, Math.max(0, chunk.life) * 2) * (1 - DEBRIS_THIN * hides));
+      dummy.scale.z *= chunk.long;
       dummy.updateMatrix();
-      fx.debris.setMatrixAt(count++, dummy.matrix);
+      fx.debris.setMatrixAt(count, dummy.matrix);
+      fx.debris.instanceColor!.setXYZ(count, chunk.r, chunk.g, chunk.b);
+      count += 1;
     }
     fx.debris.count = count;
-    if (count > 0) fx.debris.instanceMatrix.needsUpdate = true;
+    if (count > 0) { fx.debris.instanceMatrix.needsUpdate = true; fx.debris.instanceColor!.needsUpdate = true; }
 
     // Camera jolt: a decaying random offset applied after the chase camera has placed the view.
     if (fx.shake > 0.005) {
