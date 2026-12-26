@@ -14,6 +14,8 @@ const WATER_Y = 0.013;
 /** Above the lawns, so a square in a park is seen, and below the streets. */
 const GROUND_Y = 0.015;
 const WATER_TILE_M = 14;
+/** Grass and wet earth. */
+const STREAM_BANK = "#5c6b3e";
 const BANK_STONE = "#b3aa9a";
 const BANK_M = 0.8;
 const POOL_EDGE_M = 0.45;
@@ -198,7 +200,10 @@ export function addScenery(city: CityData, solid: MeshBuilder, grass: MeshBuilde
   if (!scenery) return { water, flats, foam, decks, spray };
   for (const [ring, ...holes] of scenery.water) water.polygon(ring!, WATER_Y, WATER_TILE_M, holes);
   for (const [ring, ...holes] of scenery.decks) decks.polygon(ring!, DECK_Y, 4, holes);
-  // First, so the dry sand is drawn over it.
+  // First, so a pitch or a car park is drawn over the bank of a stream, and dry sand over wet.
+  flats.paint(new Color(STREAM_BANK));
+  for (const [ring, ...holes] of scenery.streams?.rims ?? []) flats.polygon(ring!, GROUND_Y, GRAIN_TILE_M, holes);
+  for (const [ring, ...holes] of scenery.streams?.water ?? []) water.polygon(ring!, WATER_Y, WATER_TILE_M, holes);
   flats.paint(new Color(WET_SAND));
   for (const [ring, ...holes] of scenery.shore?.wet ?? []) flats.polygon(ring!, GROUND_Y, GRAIN_TILE_M, holes);
   for (const { kind, polygons } of scenery.ground ?? []) for (const [ring, ...holes] of polygons) {

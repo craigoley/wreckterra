@@ -23,8 +23,8 @@ const PLACES = {
   "Gateway of India": [18.922, 72.8347], Nairobi: [-1.2864, 36.8172], "Senso-ji": [35.7148, 139.7967], "Oak Park": [41.885, -87.7845],
   "Bibury village": [51.7589, -1.8354], "Port of Hamburg": [53.5436, 9.9886], "Las Vegas Strip": [36.1127, -115.1728], "Tahrir Square": [30.0444, 31.2357],
 };
-/** The map tiles hold these too, and the game draws them from there (src/maps/build-tile-city.ts). */
-const FROM_MAP_TILES = /^(water\/(?!physical)|land_use\/park\/|land\/forest\/).*\(area\)$|^infrastructure\/(bridge\/bridge|pier\/pier) \(line\)$/;
+/** The map tiles hold these too, and the game draws them from there (src/maps/build-tile-city.ts). Water in a pipe is not drawn. */
+const FROM_MAP_TILES = /^(water\/(?!physical)|land_use\/park\/|land\/forest\/).*\(area\)$|^infrastructure\/(bridge\/bridge|pier\/pier) \(line\)$|^water\/(river|canal|stream)\/.* \(line\)$/;
 const SHAPES = ["?", "point", "line", "area"];
 
 /** Whether any of a shape lies in the square: a corner of it, a line that crosses it, or an area that holds it whole. */

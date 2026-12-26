@@ -5,6 +5,8 @@ import { PLAYER_ID } from "../sim/combat";
 import { TICK_RATE, type CombatSnapshot, type CombatVehicleState, type SimEvent } from "../sim/contracts";
 import type { EventBus } from "../sim/world";
 import { CRASH_MATERIAL, CRASH_THROWS, crashCost, DUST_A_SECOND, crashSpend, DUST_AT_ONCE, DUST_SEEN_M, type Crash } from "./crashes";
+import { createFords, SPLASH_DROPS, SPLASH_SPEED, SPRAY_DROPS } from "./splash";
+import type { Vec2 } from "../maps/city-compiler";
 import { hasLanded, hasRelaunched, landingDust, landingShake } from "./landing";
 import { createParticles, type ParticleLayer } from "./particles";
 import { cloudInTheWay } from "./sightline";
@@ -89,7 +91,7 @@ function lcg(seed: number): () => number {
 interface Chunk { life: number; x: number; y: number; z: number; vx: number; vy: number; vz: number; turn: number; spin: number; size: number; long: number; r: number; g: number; b: number }
 interface Spot { x: number; z: number; heading: number }
 /** Where a car was at the last tick that was drawn, and where its newest length of rubber begins. */
-interface Trail extends Spot { rubber: Spot | null; tick: number; airborne: number }
+interface Trail extends Spot { rubber: Spot | null; tick: number; airborne: number; wet: boolean }
 
 interface Fx {
   smoke: ParticleLayer;
@@ -245,6 +247,22 @@ function crumble(fx: Fx, crash: Crash, share: number): number {
   return dust + bits + hot;
 }
 
+/** Water that a car throws up on both sides. It comes out of the same purse as dust, so eight cars in a stream cost a phone no more. */
+function splash(fx: Fx, car: CombatVehicleState, drops: number): void {
+  const own = car.playerId === PLAYER_ID;
+  const spend = crashSpend(drops, fx.dust, own);
+  fx.dust -= spend;
+  const [goX, goZ] = [Math.sin(car.heading), Math.cos(car.heading)];
+  const push = Math.min(12, Math.abs(car.speed) * 0.45);
+  for (let i = 0; i < spend; i += 1) {
+    const side = i % 2 ? 1 : -1;
+    const along = between(fx, -1.5, 1.9);
+    const away = side * between(fx, 1.5, 2 + push * 0.4);
+    const shade = between(fx, 0.8, 1.1);
+    fx.smoke.spawn({ life: between(fx, 0.45, 0.75), x: car.x + goX * along + goZ * side * 1.2, y: 0.25, z: car.z + goZ * along - goX * side * 1.2, vx: goX * push * 0.6 + goZ * away, vy: between(fx, 2, 3 + push * 0.35), vz: goZ * push * 0.6 - goX * away, gravity: 14, size: between(fx, 0.22, 0.5), grow: 0.9, r: 0.27 * shade, g: 0.36 * shade, b: 0.4 * shade, a: 0.5, own });
+  }
+}
+
 const rearWheel = (car: Spot, side: number): [number, number] => {
   const s = Math.sin(car.heading);
   const c = Math.cos(car.heading);
@@ -252,7 +270,7 @@ const rearWheel = (car: Spot, side: number): [number, number] => {
 };
 
 /** What a car gives off as it goes: smoke when it is hurt, fire when it is wrecked, a boost flame, tyre smoke and rubber in a slide. */
-function carEffects(fx: Fx, car: CombatVehicleState, tick: number, onBeat: boolean): void {
+function carEffects(fx: Fx, car: CombatVehicleState, tick: number, onBeat: boolean, inFord: (x: number, z: number) => boolean): void {
   const fx0 = Math.sin(car.heading);
   const fz0 = Math.cos(car.heading);
   const own = car.playerId === PLAYER_ID;
@@ -278,6 +296,9 @@ function carEffects(fx: Fx, car: CombatVehicleState, tick: number, onBeat: boole
       }
       fx.shake = Math.max(fx.shake, landingShake(car, PLAYER_ID, fx.calm));
     }
+    // The middle of the way since the last frame counts too, or a fast car on a slow phone would jump a ditch.
+    const wet = car.airborne <= 0 && Math.abs(car.speed) > SPLASH_SPEED && (inFord(car.x, car.z) || (was !== undefined && inFord((car.x + was.x) / 2, (car.z + was.z) / 2)));
+    if (wet && was) splash(fx, car, was.wet ? (onBeat ? SPRAY_DROPS : 0) : SPLASH_DROPS);
     let rubber = was?.rubber ?? null;
     if (was) {
       const here: Spot = { x: car.x, z: car.z, heading: car.heading };
@@ -299,7 +320,7 @@ function carEffects(fx: Fx, car: CombatVehicleState, tick: number, onBeat: boole
         }
       }
     }
-    fx.trails.set(car.playerId, { x: car.x, z: car.z, heading: car.heading, rubber, tick, airborne: car.airborne });
+    fx.trails.set(car.playerId, { x: car.x, z: car.z, heading: car.heading, rubber, tick, airborne: car.airborne, wet });
     return;
   }
   if (car.wreckedTick === null || !onBeat) return;
@@ -318,15 +339,18 @@ function carEffects(fx: Fx, car: CombatVehicleState, tick: number, onBeat: boole
  * use a positive useFrame priority: that would take over rendering from R3F. It reads the newest snapshot each
  * frame and drains `bus` for events.
  */
-export function CombatEffects({ live, bus, crashes, onCrash }: {
+export function CombatEffects({ live, bus, crashes, onCrash, fords }: {
   live: MutableRefObject<CombatSnapshot>; bus: MutableRefObject<EventBus>;
   /** What the cars knocked over, drained every frame like the bus. */
   crashes?: MutableRefObject<Crash[]>;
   onCrash?: ((crashes: readonly Crash[]) => void) | undefined;
+  /** The streams a car splashes through. */
+  fords?: readonly Vec2[][][] | undefined;
 }) {
   const camera = useThree((s) => s.camera);
   const fx = useMemo(createFx, []);
   const dummy = useMemo(() => new Object3D(), []);
+  const inFord = useMemo(() => createFords(fords), [fords]);
   useEffect(() => () => fx.dispose(), [fx]);
 
   useFrame((_, delta) => {
@@ -388,7 +412,7 @@ export function CombatEffects({ live, bus, crashes, onCrash }: {
     fx.beat += dt;
     const onBeat = fx.beat >= 0.05;
     if (onBeat) fx.beat %= 0.05;
-    for (const car of snapshot.vehicles) carEffects(fx, car, snapshot.tick, onBeat);
+    for (const car of snapshot.vehicles) carEffects(fx, car, snapshot.tick, onBeat, inFord);
 
     // What stands in front of the player's car gives way. Once that car is a wreck there is nothing left to drive.
     const seen = me?.alive ? me : undefined;

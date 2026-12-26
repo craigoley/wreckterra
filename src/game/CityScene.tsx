@@ -1007,7 +1007,7 @@ export function CityScene({ city, match, shift, bus, colors, maxSpeed, onCrash }
             <Mines live={live} paints={paints} />
             <LockReticle live={live} />
             <ChaseCamera car={pose} maxSpeed={maxSpeed} rebase={rebase} />
-            <CombatEffects live={live} bus={bus} crashes={crashes} onCrash={onCrash} />
+            <CombatEffects live={live} bus={bus} crashes={crashes} onCrash={onCrash} fords={city.scenery?.streams?.water} />
             <QualityGovernor level={level} onLevel={setLevel} />
           </Canvas>
         )}

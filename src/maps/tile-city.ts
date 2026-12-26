@@ -30,7 +30,7 @@ const METRES_PER_DEGREE = 111_320;
 /** [longitude, latitude] in degrees. */
 export type LonLat = [number, number];
 
-export type TileLayerName = "building" | "transportation" | "park" | "landcover" | "water" | "poi";
+export type TileLayerName = "building" | "transportation" | "park" | "landcover" | "water" | "waterway" | "poi";
 export type TileProperties = Record<string, string | number | boolean>;
 
 /** One decoded vector-tile feature. Polygons keep their outer rings only; lines keep each part. */
@@ -168,11 +168,11 @@ export type LiveCityOutcome = LiveCitySuccess | (Omit<LiveCityFailure, "kind"> &
 const RETRY_DETAIL_MS = 24 * 60 * 60 * 1000;
 
 /**
- * A kept place stays as it is once it has all its detail. One from before there was scenery or street things, or whose detail came too
+ * A kept place stays as it is once it has all its detail. One from before there was scenery, street things or streams, or whose detail came too
  * late, is built again; one whose detail could not be had is asked for again after a day.
  */
 function isSettled({ source, scenery }: CityData, now: number): boolean {
-  if (!source.credits || source.unfinished || !scenery?.things) return false;
+  if (!source.credits || source.unfinished || !scenery?.things || !scenery.streams) return false;
   return Boolean(scenery.full && source.credits.length > 0) || now - Date.parse(source.retrievedAt) < RETRY_DETAIL_MS;
 }
 
