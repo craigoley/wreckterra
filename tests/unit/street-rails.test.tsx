@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { createRoot, extend } from "@react-three/fiber";
 import { act, render } from "@testing-library/react";
@@ -100,6 +101,15 @@ function replay(city: CityData) {
 }
 
 it("WRECK-T73: Downtown San Francisco carries its real cable-car tracks along Powell Street", () => {
+  // Exercise the compile producer too: street rails are data in the city, but the CLI's
+  // established summary reports only elevated railways and must not grow a new count.
+  const compile = spawnSync(process.execPath, ["scripts/acquire-city.mjs", "sf-downtown", "--compile-only"], {
+    cwd: process.cwd(), encoding: "utf8", timeout: 60_000,
+  });
+  expect(compile.status, compile.stderr).toBe(0);
+  expect(compile.stdout).toMatch(/^compiled .* buildings, .* roads, .* spawns(?:, .* elevated railways)?; rejected .*$/m);
+  expect(compile.stdout).not.toContain("street rails");
+
   const { elements, wreckterra } = JSON.parse(readMap("sf-downtown", "railways.osm.json")) as OsmSnapshot;
   expect(wreckterra.kind).toBe("openstreetmap");
   expect(createHash("sha256").update(JSON.stringify(elements)).digest("hex")).toBe(wreckterra.sha256);
