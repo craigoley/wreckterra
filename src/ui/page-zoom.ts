@@ -7,7 +7,7 @@
  * `refusePagePinch` says it to Safari on a phone. The browser's own text size still makes everything larger.
  *
  * A page can still arrive enlarged, and the keyboard covers its bottom. While either holds, the Play bar follows the
- * part of the page that can be seen, at its normal size, and an enlarged page can be pinched back.
+ * part of the page that can be seen, at its normal size, and an enlarged page can be pinched smaller but not larger.
  */
 import { useLayoutEffect, useState, type CSSProperties } from "react";
 
@@ -26,11 +26,38 @@ export function barOnScreen(view: Pick<VisualViewport, "pageLeft" | "pageTop" | 
   };
 }
 
-/** Safari on a phone reports a pinch as a gesture of its own, and enlarges the page unless that is refused. */
+/** How far two fingers are apart. */
+function apart({ touches }: TouchEvent): number {
+  const [a, b] = [touches[0]!, touches[1]!];
+  return Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+}
+
+/**
+ * Refuse every pinch that would enlarge the page. On an enlarged page `touch-action` has to allow a pinch, so that the
+ * player can make it smaller; there the first movement of the two fingers says which way they go.
+ */
 export function refusePagePinch(page: Document): () => void {
-  const refuse = (event: Event) => { if (!isEnlarged()) event.preventDefault(); };
-  page.addEventListener("gesturestart", refuse, { passive: false });
-  return () => page.removeEventListener("gesturestart", refuse);
+  // Safari on a phone reports a pinch as a gesture of its own, and enlarges the page unless that is refused.
+  const gesture = (event: Event) => {
+    const larger = "scale" in event && typeof event.scale === "number" && event.scale > 1;
+    if (!isEnlarged() || larger) event.preventDefault();
+  };
+  let start = 0;
+  const down = (event: TouchEvent) => { if (event.touches.length === 2) start = apart(event); };
+  const move = (event: TouchEvent) => {
+    if (event.touches.length === 2 && event.cancelable && isEnlarged() && apart(event) > start) event.preventDefault();
+  };
+  const active = { passive: false };
+  page.addEventListener("gesturestart", gesture, active);
+  page.addEventListener("gesturechange", gesture, active);
+  page.addEventListener("touchstart", down, { passive: true });
+  page.addEventListener("touchmove", move, active);
+  return () => {
+    page.removeEventListener("gesturestart", gesture);
+    page.removeEventListener("gesturechange", gesture);
+    page.removeEventListener("touchstart", down);
+    page.removeEventListener("touchmove", move);
+  };
 }
 
 /** The style that keeps the Play bar on the screen, or undefined while it lies at the bottom of the page as usual. */

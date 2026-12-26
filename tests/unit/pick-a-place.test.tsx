@@ -12,13 +12,16 @@ const PITTSBURGH: Place = { name: "Pittsburgh, Pennsylvania", lat: 40.4417, lon:
 const PITTSBURG: Place = { name: "Pittsburg, Kansas", lat: 37.41, lon: -94.7 };
 
 /** A stand-in for MapLibre's own classes: it records the camera and lets a test tap and move the map. */
-const gl = vi.hoisted(() => ({ handlers: new Map<string, (event?: unknown) => void>(), flyTo: vi.fn(), inView: true, zoom: 11 }));
+const gl = vi.hoisted(() => ({ handlers: new Map<string, (event?: unknown) => void>(), flyTo: vi.fn(), inView: true, zoom: 11, options: {} as Record<string, unknown>, still: vi.fn() }));
 vi.mock("maplibre-gl/dist/maplibre-gl-worker.mjs?url", () => ({ default: "" }));
 vi.mock("maplibre-gl", () => ({
   setWorkerUrl: () => undefined,
   NavigationControl: class {},
   Marker: class { setLngLat() { return this; } addTo() { return this; } remove() { return this; } },
   Map: class {
+    touchZoomRotate = { disableRotation: () => gl.still("touch") };
+    keyboard = { disableRotation: () => gl.still("keys") };
+    constructor(options: Record<string, unknown>) { gl.options = options; }
     on(name: string, run: (event?: unknown) => void) { gl.handlers.set(name, run); }
     addControl() { return this; }
     flyTo(camera: unknown) { gl.flyTo(camera); }
@@ -49,7 +52,7 @@ async function open(answer: () => Promise<PlaceSearchResult> = async () => ({ ok
   render(<App createMap={createMap} loadCity={loadCity} search={search} />);
   await waitFor(() => expect(show).toHaveBeenCalled());
   show.mockClear();
-  return { show, loadCity, tap: (point: LatLon) => act(() => options.onPick(point)), pinInView: (inView: boolean) => act(() => options.onPinInView!(inView)) };
+  return { show, loadCity, tap: (point: LatLon) => act(() => options.onPick(point)), touch: () => act(() => options.onTap!()), pinInView: (inView: boolean) => act(() => options.onPinInView!(inView)) };
 }
 
 const box = () => screen.getByLabelText<HTMLInputElement>("Search for a place");
@@ -76,11 +79,37 @@ it("goes to the best match of a search at once, brings the map into view and put
   expect(loadCity.mock.calls.length).toBe(0);
 });
 
+it("goes to a place that was found before the map had loaded", async () => {
+  const show = vi.fn();
+  let loaded: () => void = () => undefined;
+  const createMap: MapFactory = () => new Promise((resolve) => { loaded = () => resolve({ show, destroy: () => undefined }); });
+  render(<App createMap={createMap} loadCity={() => new Promise(() => undefined)} search={{ attribution: "", search: async () => ({ ok: true, places: [PITTSBURGH] }) }} />);
+  look("Pittsburgh");
+  await waitFor(() => expect(selected()).toContain(PITTSBURGH.name));
+  await act(async () => loaded());
+  expect(show.mock.calls).toEqual([[PITTSBURGH, true]]);
+});
+
 it("keeps the place a player picked while the search was still running", async () => {
   let answer: (result: PlaceSearchResult) => void = () => undefined;
-  const { tap } = await open(() => new Promise((resolve) => { answer = resolve; }));
+  const { tap, touch } = await open(() => new Promise((resolve) => { answer = resolve; }));
+  // The first result again, picked while a second search runs.
+  look("Pittsburgh");
+  await act(async () => answer({ ok: true, places: [PITTSBURGH] }));
+  look("Pittsburg");
+  fireEvent.click(screen.getByRole("button", { name: PITTSBURGH.name }));
+  await act(async () => answer({ ok: true, places: [PITTSBURG] }));
+  expect(selected()).toContain(PITTSBURGH.name);
+
+  // A tap on the map whose pin is still on its way.
+  look("Pittsburg");
+  touch();
+  await act(async () => answer({ ok: true, places: [PITTSBURG] }));
+  expect(selected()).toContain(PITTSBURGH.name);
+
   look("Pittsburgh");
   tap({ lat: 51.5, lon: -0.12 });
+  touch();
   await act(async () => answer({ ok: true, places: [PITTSBURGH] }));
   expect(selected()).toContain("51.5000, -0.1200");
   expect(screen.getByRole("button", { name: PITTSBURGH.name }).getAttribute("aria-pressed")).toBe("false");
@@ -88,7 +117,10 @@ it("keeps the place a player picked while the search was still running", async (
 
 it("never shows one place on the map while another is selected: a favourite covers the map until the player shows it", async () => {
   localStorage.setItem("wreckterra.favourite-places.v1", JSON.stringify([PITTSBURG]));
-  const { show } = await open();
+  const { show, tap } = await open();
+  // Even a spot beside the favourite is another place.
+  tap({ lat: PITTSBURG.lat + 0.0005, lon: PITTSBURG.lon });
+  show.mockClear();
   fireEvent.click(screen.getByRole("button", { name: PITTSBURG.name }));
   expect(screen.getByRole("application", { hidden: true }).hasAttribute("inert")).toBe(true);
   expect(show).not.toHaveBeenCalled();
@@ -111,6 +143,9 @@ it("drops a pin on a tap, none on a double tap, and comes neither too far nor to
   const onPick = vi.fn();
   const onPinInView = vi.fn();
   const map = await createMapLibreMap(document.createElement("div"), { center: PITTSBURGH, onPick, onPinInView, onProblem: () => undefined });
+  // Only a map that never turns can tell from its edges whether the pin is in view.
+  expect(gl.options).toMatchObject({ dragRotate: false, touchPitch: false });
+  expect(gl.still.mock.calls).toEqual([["touch"], ["keys"]]);
   const tap = () => gl.handlers.get("click")!({ lngLat: { lat: 1, lng: 2 } });
   tap();
   vi.advanceTimersByTime(1000);
@@ -118,6 +153,7 @@ it("drops a pin on a tap, none on a double tap, and comes neither too far nor to
 
   // The second tap of two starts the zoom, before or after its own click arrives.
   tap();
+  vi.advanceTimersByTime(499);
   gl.handlers.get("zoomstart")!();
   tap();
   vi.advanceTimersByTime(1000);
@@ -168,6 +204,14 @@ it("never lets a pinch enlarge the page, and lets one shrink a page that is enla
   expect(pinch()).toBe(true);
   view.scale = 2;
   expect(pinch()).toBe(false);
+  const change = (scale: number) => !fireEvent(document.body, Object.assign(new Event("gesturechange", { bubbles: true, cancelable: true }), { scale }));
+  expect(change(1.1)).toBe(true);
+  expect(change(0.9)).toBe(false);
+  // The same with two fingers on a phone that has no such gesture event.
+  const fingers = (gap: number) => ({ touches: [{ clientX: 100, clientY: 100 }, { clientX: 100, clientY: 100 + gap }] });
+  fireEvent.touchStart(document.body, fingers(50));
+  expect(fireEvent.touchMove(document.body, fingers(60))).toBe(false);
+  expect(fireEvent.touchMove(document.body, fingers(40))).toBe(true);
 
   const css = readFileSync("src/styles.css", "utf8");
   expect(css).toMatch(/^html, body \{ touch-action: pan-x pan-y; \}$/m);

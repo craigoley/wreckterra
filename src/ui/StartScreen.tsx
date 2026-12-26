@@ -8,7 +8,7 @@
  * `useStartFlow` owns the flow (start -> loading -> playing, or refused) so `App` can drive it; the
  * map is created through the `MapFactory` seam so tests (and devices without WebGL) can replace it.
  */
-import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type RefObject } from "react";
 import { VehicleScene, VEHICLES, type Vehicle } from "../game/VehicleScene";
 import type { LatLon } from "../maps/city-cache";
 import type { CityData } from "../maps/city-compiler";
@@ -331,15 +331,15 @@ export function useStartFlow(deps: StartFlowDeps): StartFlow {
 /** How close the map comes to a place it goes to: near enough to see the play area, far enough to see what is around it. */
 const NEAR_ZOOM = 13;
 const NEAREST_ZOOM = 15;
-/** A second tap within this time makes a double tap, which zooms the map and drops no pin. */
-const DOUBLE_TAP_MS = 280;
+/** MapLibre takes two taps within 500 ms for a double tap, which zooms the map. A single tap waits that long before it drops a pin. */
+const DOUBLE_TAP_MS = 520;
 
 export interface PickerMap {
   /** Move the pin and the preview square to a point; `fly` also pans the map there. */
   show(point: LatLon, fly: boolean): void;
   destroy(): void;
 }
-export interface MapOptions { center: LatLon; onPick(point: LatLon): void; onProblem(message: string): void; /** The pin came into view, or left it. */ onPinInView?(inView: boolean): void }
+export interface MapOptions { center: LatLon; onPick(point: LatLon): void; onProblem(message: string): void; /** The map was tapped. The pin follows a moment later, or not at all when the tap was half of a double tap. */ onTap?(): void; /** The pin came into view, or left it. */ onPinInView?(inView: boolean): void }
 export type MapFactory = (element: HTMLElement, options: MapOptions) => Promise<PickerMap>;
 
 function webglAvailable(): boolean {
@@ -362,7 +362,12 @@ export const createMapLibreMap: MapFactory = async (element, options) => {
     center: [options.center.lon, options.center.lat],
     zoom: 11,
     attributionControl: { compact: true },
+    // North stays up and the view stays straight down: a pinch to zoom must not turn the map by accident.
+    dragRotate: false,
+    touchPitch: false,
   });
+  map.touchZoomRotate.disableRotation();
+  map.keyboard.disableRotation();
   map.addControl(new NavigationControl({ showCompass: false }), "top-right");
   const marker = new Marker({ color: "#e88b43" });
   let ready = false;
@@ -389,6 +394,7 @@ export const createMapLibreMap: MapFactory = async (element, options) => {
   map.on("click", (event: { lngLat: { lat: number; lng: number } }) => {
     clearTimeout(tapped);
     if (performance.now() - zoomedAt < DOUBLE_TAP_MS) return;
+    options.onTap?.();
     const point = normalisePoint({ lat: event.lngLat.lat, lon: event.lngLat.lng });
     tapped = window.setTimeout(() => options.onPick(point), DOUBLE_TAP_MS);
   });
@@ -408,11 +414,12 @@ export const createMapLibreMap: MapFactory = async (element, options) => {
   };
 };
 
-function PlacePicker({ picked, unshown, onShow, onPick, createMap }: {
+function PlacePicker({ picked, unshown, onShow, onTap, onPick, createMap }: {
   picked: PickedPlace;
   /** The selected favourite, while the map still shows the place before it: a saved spot reaches the map only when the player asks. */
   unshown: Place | null;
   onShow: () => void;
+  onTap: () => void;
   onPick: (point: LatLon) => void;
   createMap: MapFactory | null;
 }) {
@@ -422,6 +429,8 @@ function PlacePicker({ picked, unshown, onShow, onPick, createMap }: {
   const handle = useRef<PickerMap | null>(null);
   const onPickRef = useRef(onPick);
   onPickRef.current = onPick;
+  const onTapRef = useRef(onTap);
+  onTapRef.current = onTap;
   const latest = useRef(picked);
   latest.current = picked;
   const [problem, setProblem] = useState<string | null>(createMap ? null : "The world map needs WebGL, which this device does not offer. Pick a suggested place or search by name.");
@@ -429,11 +438,13 @@ function PlacePicker({ picked, unshown, onShow, onPick, createMap }: {
   useEffect(() => {
     if (!createMap || !host.current) return undefined;
     let gone = false;
-    createMap(host.current, { center: latest.current.place, onPick: (point) => onPickRef.current(point), onProblem: setProblem, onPinInView: setPinInView })
+    const center = latest.current.place;
+    createMap(host.current, { center, onTap: () => onTapRef.current(), onPick: (point) => onPickRef.current(point), onProblem: setProblem, onPinInView: setPinInView })
       .then((map) => {
         if (gone) { map.destroy(); return; }
         handle.current = map;
-        map.show(latest.current.place, false);
+        // The player may have picked another place while the map was still loading.
+        map.show(latest.current.place, latest.current.place !== center);
       }, (error: unknown) => { if (!gone) setProblem(`The world map could not start (${error instanceof Error ? error.message : String(error)}). Pick a suggested place or search by name.`); });
     return () => { gone = true; handle.current?.destroy(); handle.current = null; };
   }, [createMap]);
@@ -479,9 +490,13 @@ function ControlsCard({ mode }: { mode: Mode }) {
   </section>;
 }
 
-function PlaceSearchBox({ search, picked, onPick }: { search: PlaceSearch; picked: Place; onPick: (place: Place) => void }) {
-  const latest = useRef(picked);
-  latest.current = picked;
+function PlaceSearchBox({ search, picked, picks, onPick }: {
+  search: PlaceSearch;
+  picked: Place;
+  /** How often the player has picked a place, the same one again included. */
+  picks: RefObject<number>;
+  onPick: (place: Place) => void;
+}) {
   const input = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
   const [busy, setBusy] = useState(false);
@@ -495,7 +510,7 @@ function PlaceSearchBox({ search, picked, onPick }: { search: PlaceSearch; picke
     setMessage(null);
     // The answer belongs on the map, so the keyboard makes room for it.
     if (query.trim()) input.current?.blur();
-    const before = latest.current;
+    const before = picks.current;
     search.search(query).then((result) => {
       setBusy(false);
       if (result.ok) {
@@ -503,7 +518,7 @@ function PlaceSearchBox({ search, picked, onPick }: { search: PlaceSearch; picke
         setMessage(null);
         // Go to the best match at once, unless the player picked something else while the search ran.
         const best = result.places[0];
-        if (best && latest.current === before) onPick(best);
+        if (best && picks.current === before) onPick(best);
       } else { setPlaces([]); setMessage(result.reason); }
     }, (error: unknown) => {
       setBusy(false);
@@ -562,6 +577,7 @@ export function StartScreen({ flow, search, selected, onSelectVehicle, createMap
   const [factory] = useState<MapFactory | null>(() => createMap ?? (webglAvailable() ? createMapLibreMap : null));
   const { phase, picked } = flow;
   const bar = useBarOnScreen();
+  const picks = useRef(0);
   const panel = useRef<HTMLElement>(null);
   const panelHeading = useRef<HTMLHeadingElement>(null);
   const panelPhase = phase.name === "loading" || phase.name === "refused" ? phase.name : null;
@@ -595,7 +611,9 @@ export function StartScreen({ flow, search, selected, onSelectVehicle, createMap
     </section>;
   }
 
-  const choose = (place: Place) => flow.pick(place, true);
+  const choose = (place: Place) => { picks.current += 1; flow.pick(place, true); };
+  const { lat, lon } = flow.mapPicked.place;
+  const onMap = picked.place.lat === lat && picked.place.lon === lon;
   const isFavourite = flow.favourites.some((place) => samePlace(place, picked.place));
   const level = DIFFICULTIES.find(({ id }) => id === flow.difficulty)?.label;
   return <section className="start" aria-label="Start screen">
@@ -609,8 +627,8 @@ export function StartScreen({ flow, search, selected, onSelectVehicle, createMap
     </div>
     <section className="place-picker" aria-label="Choose a place" onFocusCapture={onSeekPlace} onPointerDownCapture={onSeekPlace}>
       <h2>Where to?</h2>
-      <PlaceSearchBox search={search} picked={picked.place} onPick={choose} />
-      <PlacePicker picked={flow.mapPicked} unshown={samePlace(picked.place, flow.mapPicked.place) ? null : picked.place} onShow={flow.showPicked} createMap={factory} onPick={(point) => flow.pick({ ...point, name: describePoint(point) }, false)} />
+      <PlaceSearchBox search={search} picks={picks} picked={picked.place} onPick={choose} />
+      <PlacePicker picked={flow.mapPicked} unshown={onMap ? null : picked.place} onShow={flow.showPicked} onTap={() => { picks.current += 1; }} createMap={factory} onPick={(point) => flow.pick({ ...point, name: describePoint(point) }, false)} />
       <div className="place-more"><div className="place-selection">
         <p className="picked" aria-live="polite">Selected place: <strong>{picked.place.name}</strong></p>
         <button type="button" className="favourite-star" aria-label="Favourite selected place" aria-pressed={isFavourite}
@@ -618,7 +636,7 @@ export function StartScreen({ flow, search, selected, onSelectVehicle, createMap
       </div>
       <div className="place-chips" role="group" aria-label="Suggested places">{SUGGESTED_PLACES.map((place) => <button key={place.name} type="button" onClick={() => choose(place)}>{place.name}</button>)}</div>
       {flow.recent.length > 0 ? <div className="place-chips" role="group" aria-label="Recent places">{flow.recent.map((place) => <button key={`${place.lat},${place.lon}`} type="button" onClick={() => choose(place)}>{place.name}</button>)}</div> : null}
-      <FavouritePlaces places={flow.favourites} onPick={flow.pickFavourite} />
+      <FavouritePlaces places={flow.favourites} onPick={(place) => { picks.current += 1; flow.pickFavourite(place); }} />
       </div>
     </section>
     <section className="garage" aria-label="Vehicle garage"><VehicleScene vehicle={vehicle} />
