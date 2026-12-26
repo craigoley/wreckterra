@@ -43,7 +43,8 @@ html, body { touch-action: pan-x pan-y; }
 /* The search, the map and the selected place fit on one screen together, above the Play bar. */
 .picker-frame { position: relative; height: clamp(200px, 100vh - 22rem, 420px); height: clamp(200px, 100svh - 22rem, 420px); border: 2px solid #47604c; border-radius: 12px; overflow: hidden; scroll-margin: 7.5rem 0 8.5rem; }
 .picker-map { width: 100%; height: 100%; touch-action: none; }
-html.page-enlarged, .page-enlarged body, .page-enlarged .picker-frame * { touch-action: auto !important; }
+.page-enlarged .picker-frame * { touch-action: pan-x pan-y !important; }
+html.page-pinch, .page-pinch body, .page-pinch .picker-frame * { touch-action: auto !important; }
 .page-enlarged .picker-map { pointer-events: none; }
 .picker-frame .maplibregl-ctrl-group button { width: 44px; height: 44px; min-height: 0; padding: 0; }
 .picker-back { position: absolute; z-index: 3; top: .6rem; left: .6rem; min-height: 2.75rem; padding: .5rem .9rem; font-weight: 700; }

@@ -52,7 +52,7 @@ async function open(answer: () => Promise<PlaceSearchResult> = async () => ({ ok
   render(<App createMap={createMap} loadCity={loadCity} search={search} />);
   await waitFor(() => expect(show).toHaveBeenCalled());
   show.mockClear();
-  return { show, loadCity, tap: (point: LatLon) => act(() => options.onPick(point)), touch: () => act(() => options.onTap!()), pinInView: (inView: boolean) => act(() => options.onPinInView!(inView)) };
+  return { show, loadCity, tap: (point: LatLon) => act(() => options.onPick(point)), touch: (open: boolean) => act(async () => options.onTap!(open)), pinInView: (inView: boolean) => act(() => options.onPinInView!(inView)) };
 }
 
 const box = () => screen.getByLabelText<HTMLInputElement>("Search for a place");
@@ -101,15 +101,24 @@ it("keeps the place a player picked while the search was still running", async (
   await act(async () => answer({ ok: true, places: [PITTSBURG] }));
   expect(selected()).toContain(PITTSBURGH.name);
 
-  // A tap on the map whose pin is still on its way.
+  // A tap on the map whose pin is still on its way: the answer waits, and gives way once the pin drops.
   look("Pittsburg");
-  touch();
+  await touch(true);
   await act(async () => answer({ ok: true, places: [PITTSBURG] }));
-  expect(selected()).toContain(PITTSBURGH.name);
+  tap({ lat: 48.85, lon: 2.35 });
+  await touch(false);
+  expect(selected()).toContain("48.8500, 2.3500");
+
+  // The tap was half of a double tap, so it picked nothing.
+  look("Pittsburg");
+  await touch(true);
+  await act(async () => answer({ ok: true, places: [PITTSBURG] }));
+  expect(selected()).toContain("48.8500, 2.3500");
+  await touch(false);
+  expect(selected()).toContain(PITTSBURG.name);
 
   look("Pittsburgh");
   tap({ lat: 51.5, lon: -0.12 });
-  touch();
   await act(async () => answer({ ok: true, places: [PITTSBURGH] }));
   expect(selected()).toContain("51.5000, -0.1200");
   expect(screen.getByRole("button", { name: PITTSBURGH.name }).getAttribute("aria-pressed")).toBe("false");
@@ -142,22 +151,38 @@ it("drops a pin on a tap, none on a double tap, and comes neither too far nor to
   vi.useFakeTimers();
   const onPick = vi.fn();
   const onPinInView = vi.fn();
-  const map = await createMapLibreMap(document.createElement("div"), { center: PITTSBURGH, onPick, onPinInView, onProblem: () => undefined });
+  const onTap = vi.fn();
+  const map = await createMapLibreMap(document.createElement("div"), { center: PITTSBURGH, onPick, onTap, onPinInView, onProblem: () => undefined });
   // Only a map that never turns can tell from its edges whether the pin is in view.
   expect(gl.options).toMatchObject({ dragRotate: false, touchPitch: false });
   expect(gl.still.mock.calls).toEqual([["touch"], ["keys"]]);
-  const tap = () => gl.handlers.get("click")!({ lngLat: { lat: 1, lng: 2 } });
+  const tap = (x = 50) => gl.handlers.get("click")!({ lngLat: { lat: 1, lng: 2 }, point: { x, y: 50 } });
   tap();
+  expect(onTap.mock.calls).toEqual([[true]]);
   vi.advanceTimersByTime(1000);
   expect(onPick.mock.calls).toEqual([[{ lat: 1, lon: 2 }]]);
+  expect(onTap.mock.calls).toEqual([[true], [false]]);
 
-  // The second tap of two starts the zoom, before or after its own click arrives.
+  // A slow double tap. Zoomed all the way in, the map does not even start to zoom.
   tap();
   vi.advanceTimersByTime(499);
-  gl.handlers.get("zoomstart")!();
   tap();
   vi.advanceTimersByTime(1000);
+  // One whose second tap slides, so that it is no click.
+  tap();
+  vi.advanceTimersByTime(300);
+  gl.handlers.get("zoomstart")!({ originalEvent: new Event("touchend") });
+  vi.advanceTimersByTime(1000);
   expect(onPick).toHaveBeenCalledTimes(1);
+  expect(onTap).toHaveBeenLastCalledWith(false);
+
+  // Two taps in different spots are two taps, and the wheel right after a click leaves its pin alone.
+  tap();
+  vi.advanceTimersByTime(300);
+  tap(200);
+  gl.handlers.get("zoomstart")!({ originalEvent: new Event("wheel") });
+  vi.advanceTimersByTime(1000);
+  expect(onPick).toHaveBeenCalledTimes(2);
 
   for (const [zoom, closer] of [[3, 13], [14, 14], [20, 15]] as const) {
     gl.zoom = zoom;
@@ -205,13 +230,27 @@ it("never lets a pinch enlarge the page, and lets one shrink a page that is enla
   view.scale = 2;
   expect(pinch()).toBe(false);
   const change = (scale: number) => !fireEvent(document.body, Object.assign(new Event("gesturechange", { bubbles: true, cancelable: true }), { scale }));
-  expect(change(1.1)).toBe(true);
-  expect(change(0.9)).toBe(false);
-  // The same with two fingers on a phone that has no such gesture event.
+  // Safari: only fingers that keep coming closer.
+  expect([1.1, 0.9, 0.7, 0.85, 0.7, 0.6].map(change)).toEqual([true, false, false, true, false, false]);
+
+  // Elsewhere a pinch can't be stopped halfway, so none begins, and fingers that come closer reset the page at once.
+  vi.useFakeTimers();
+  const meta = document.head.appendChild(document.createElement("meta"));
+  meta.name = "viewport";
+  meta.content = "width=device-width,initial-scale=1";
   const fingers = (gap: number) => ({ touches: [{ clientX: 100, clientY: 100 }, { clientX: 100, clientY: 100 + gap }] });
-  fireEvent.touchStart(document.body, fingers(50));
-  expect(fireEvent.touchMove(document.body, fingers(60))).toBe(false);
-  expect(fireEvent.touchMove(document.body, fingers(40))).toBe(true);
+  fireEvent.touchStart(document.body, fingers(100));
+  for (const gap of [90, 150, 200]) fireEvent.touchMove(document.body, fingers(gap));
+  expect(meta.content).toBe("width=device-width,initial-scale=1");
+  fireEvent.touchMove(document.body, fingers(70));
+  expect(meta.content).toBe("width=1,initial-scale=1,maximum-scale=1");
+  fireEvent.touchMove(document.body, fingers(60));
+  vi.advanceTimersByTime(200);
+  expect(meta.content).toBe("width=device-width,initial-scale=1");
+  view.scale = 1;
+  fireEvent.touchMove(document.body, fingers(10));
+  expect(meta.content).toBe("width=device-width,initial-scale=1");
+  meta.remove();
 
   const css = readFileSync("src/styles.css", "utf8");
   expect(css).toMatch(/^html, body \{ touch-action: pan-x pan-y; \}$/m);
