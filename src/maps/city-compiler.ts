@@ -18,6 +18,7 @@ export const LEVEL_HEIGHT_M = 3.2;
 export const DEFAULT_BUILDING_HEIGHT_M = 15;
 export const MAX_BUILDING_HEIGHT_M = 500;
 export const SIDEWALK_WIDTH_M = 3.8;
+export const DECK_CLEARANCE_M = 6.5;
 const EARTH_RADIUS_M = 6371008.8;
 const FOOT_M = 0.3048;
 
@@ -73,6 +74,7 @@ export interface GraphEdge { from: number; to: number; length: number; roadId: n
 export interface Spawn { x: number; z: number; heading: number }
 /** Kerb position, road heading in radians and arm reach in metres. */
 export interface TrafficSignal { x: number; z: number; heading: number; reach: number }
+export interface Railway { id: number; points: Vec2[]; width: number; clearance: number; columns: Vec2[] }
 export interface Bounds { minX: number; maxX: number; minZ: number; maxZ: number }
 export interface RejectedWay { id: number; reason: string }
 
@@ -95,6 +97,7 @@ export interface CityData {
   trees: Vec2[];
   lamps: Vec2[];
   signals?: TrafficSignal[];
+  railways?: Railway[];
   graph: { nodes: GraphNode[]; edges: GraphEdge[] };
   spawns: Spawn[];
   /** Water, bridges, fountains and statues of a live place. The built-in cities have none. */
@@ -109,6 +112,7 @@ export interface CompileOptions {
   maxSpawns?: number;
   /** Measured heights in metres by OpenStreetMap id, for buildings whose own height the map does not state (heights.json). */
   heights?: Readonly<Record<string, number>>;
+  railways?: readonly unknown[];
   /** Also start cars on short stretches of street. Map tiles cut streets into more pieces than the full map does. */
   shortStreets?: boolean;
 }
@@ -493,6 +497,86 @@ function compileSignals(ways: OsmWay[], roads: Road[], nodes: Map<number, OsmNod
   return signals;
 }
 
+const TRACK_WIDTH_M = 3.4;
+const COLUMN_SPACING_M = 15;
+const PARALLEL_COS = Math.cos(25 * Math.PI / 180);
+
+interface Carriageway { a: Vec2; b: Vec2; dx: number; dz: number; halfWidth: number }
+
+function columnAt(point: Vec2, dx: number, dz: number, side: number, streets: Carriageway[]): Vec2 | null {
+  const halfTrack = TRACK_WIDTH_M / 2;
+  const at: Vec2 = [point[0] - dz * side * halfTrack, point[1] + dx * side * halfTrack];
+  let nearest = Infinity;
+  let placed = at;
+  for (const street of streets) {
+    const { a, b, dx: sx, dz: sz, halfWidth } = street;
+    const [x, z] = closestOnSegment(at, a, b);
+    const distance = Math.hypot(at[0] - x, at[1] - z);
+    if (distance >= halfWidth) continue;
+    const alignment = dx * sx + dz * sz;
+    if (Math.abs(alignment) < PARALLEL_COS) return null;
+    if (distance >= nearest) continue;
+    nearest = distance;
+    const kerb = side * Math.sign(alignment) * (halfWidth + 0.4);
+    const offset = (at[0] - x) * -sz + (at[1] - z) * sx;
+    placed = [at[0] - sz * (kerb - offset), at[1] + sx * (kerb - offset)];
+  }
+  const rounded: Vec2 = [round2(placed[0]), round2(placed[1])];
+  if (streets.some(({ a, b, halfWidth }) => {
+    const [x, z] = closestOnSegment(rounded, a, b);
+    return Math.hypot(rounded[0] - x, rounded[1] - z) < halfWidth;
+  })) return null;
+  return rounded;
+}
+
+function compileRailways(elements: readonly unknown[], roads: Road[], origin: CityData["origin"], options: CompileOptions, rejected: RejectedWay[]): Railway[] {
+  const nodes = readNodes(elements);
+  const streets = roads.flatMap(({ points, width }) => points.slice(1).flatMap((b, i): Carriageway[] => {
+    const a = points[i]!;
+    const x = b[0] - a[0];
+    const z = b[1] - a[1];
+    const length = Math.hypot(x, z);
+    return length ? [{ a, b, dx: x / length, dz: z / length, halfWidth: width / 2 }] : [];
+  }));
+  const placed: Vec2[] = [];
+  const railways: Railway[] = [];
+  for (const way of readWays(elements)) {
+    const { railway = "", bridge, tunnel, layer } = way.tags ?? {};
+    if (!/^(rail|subway|light_rail|monorail)$/.test(railway) || tunnel !== undefined || Number(layer) < 0) continue;
+    if (bridge !== "yes" && bridge !== "viaduct" && !(Number(layer) >= 1)) continue;
+    const path = way.nodes.map((id) => nodes.get(id));
+    if (path.length < 2 || path.some((node) => !node)) {
+      bad(options, rejected, way.id, "railway has fewer than two points or a missing node");
+      continue;
+    }
+    const points = path.map((node) => project(node!.lat, node!.lon, origin));
+    const columns: Vec2[] = [];
+    let next = 0;
+    for (let i = 1; i < points.length; i += 1) {
+      const a = points[i - 1]!;
+      const b = points[i]!;
+      const x = b[0] - a[0];
+      const z = b[1] - a[1];
+      const length = Math.hypot(x, z);
+      if (length === 0) continue;
+      const dx = x / length;
+      const dz = z / length;
+      for (; next < length; next += COLUMN_SPACING_M) {
+        const point: Vec2 = [a[0] + dx * next, a[1] + dz * next];
+        for (const side of [1, -1]) {
+          const column = columnAt(point, dx, dz, side, streets);
+          if (!column || placed.some(([x, z]) => Math.hypot(column[0] - x, column[1] - z) < 2)) continue;
+          columns.push(column);
+          placed.push(column);
+        }
+      }
+      next -= length;
+    }
+    railways.push({ id: way.id, points, width: TRACK_WIDTH_M, clearance: DECK_CLEARANCE_M, columns });
+  }
+  return railways;
+}
+
 export function compileCity(snapshot: OsmSnapshot, options: CompileOptions = {}): CityData {
   const receipt = snapshot?.wreckterra;
   if (!receipt || !Array.isArray(snapshot.elements)) throw new CityCompileError("snapshot has no receipt or elements");
@@ -688,6 +772,7 @@ export function compileCity(snapshot: OsmSnapshot, options: CompileOptions = {})
     trees,
     lamps,
     signals: compileSignals(ways, roads, nodes, origin),
+    ...(options.railways === undefined ? {} : { railways: compileRailways(options.railways, roads, origin, options, rejected) }),
     graph: { nodes: graphNodes, edges },
     spawns,
     rejected,

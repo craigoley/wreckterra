@@ -58,8 +58,16 @@ export function parseCity(raw: unknown): CityData {
       if (!signal || ![signal.x, signal.z, signal.heading, signal.reach].every(Number.isFinite)) fail(`signal ${i} is malformed`);
     }
   }
+  if (city.railways !== undefined) {
+    if (!Array.isArray(city.railways)) fail("railway 0 is malformed");
+    for (const [i, railway] of city.railways.entries()) {
+      if (!railway || !Array.isArray(railway.points) || railway.points.length < 2 || !railway.points.every(isPair)
+        || !Number.isFinite(railway.width) || !Number.isFinite(railway.clearance)
+        || !Array.isArray(railway.columns) || !railway.columns.every(isPair)) fail(`railway ${i} is malformed`);
+    }
+  }
   // The collision code relies on one winding order.
-  return { ...city, signals: city.signals ?? [], buildings: city.buildings.map((b) => (signedArea(b.footprint) > 0 ? b : { ...b, footprint: [...b.footprint].reverse() })) };
+  return { ...city, signals: city.signals ?? [], railways: city.railways ?? [], buildings: city.buildings.map((b) => (signedArea(b.footprint) > 0 ? b : { ...b, footprint: [...b.footprint].reverse() })) };
 }
 
 export async function loadCity(url: string = CITY_URL, fetchImpl: typeof fetch = fetch): Promise<CityData> {

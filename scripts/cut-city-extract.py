@@ -10,16 +10,21 @@ and node of those, and natural=tree nodes inside it. A way touches the square wh
 or one of its segments crosses it, which is Overpass's own rule. Nodes and ways pulled in only as members
 carry no tags. Nothing is invented, moved or simplified. Feed the result to
 `node scripts/acquire-city.mjs <id> --from-extract <out.json>`.
+Pass --railways to select railway ways and their nodes instead, then use --railways-from-extract.
 """
+import argparse
 import hashlib
 import json
-import sys
 
 import osmium
 
 
 def wanted(tags):
     return "building" in tags or "building:part" in tags or "highway" in tags or tags.get("leisure") == "park"
+
+
+def wanted_railway(tags):
+    return tags.get("railway") in {"rail", "subway", "light_rail", "monorail"}
 
 
 def crosses(a, b, box):
@@ -38,14 +43,15 @@ def crosses(a, b, box):
     return True
 
 
-def cut(path, box):
+def cut(path, box, railways=False):
     south, west, north, east = box
     # A margin of about 5 km keeps the node table small; a way that touches the square and has a node
     # outside the margin is completed by the second pass.
     margin = 0.05
     near, trees, ways, members = {}, {}, {}, {}
+    select_way = wanted_railway if railways else wanted
     # Relations stand after the ways in a file, so the shapes made of several ways are looked up first.
-    shapes = {
+    shapes = {} if railways else {
         obj.id: ([(m.type, m.ref, m.role) for m in obj.members], dict(obj.tags))
         for obj in osmium.FileProcessor(path, osmium.osm.RELATION)
         if "building" in obj.tags and obj.tags.get("type") == "multipolygon"
@@ -56,13 +62,13 @@ def cut(path, box):
             lat, lon = round(obj.location.lat, 7), round(obj.location.lon, 7)
             if south - margin <= lat <= north + margin and west - margin <= lon <= east + margin:
                 near[obj.id] = (lat, lon)
-                if obj.tags.get("natural") == "tree" and south <= lat <= north and west <= lon <= east:
+                if not railways and obj.tags.get("natural") == "tree" and south <= lat <= north and west <= lon <= east:
                     trees[obj.id] = dict(obj.tags)
-        elif wanted(obj.tags) or obj.id in parts_of_shapes:
+        elif select_way(obj.tags) or obj.id in parts_of_shapes:
             refs = [n.ref for n in obj.nodes]
             points = [near.get(ref) for ref in refs]
             touches = any(a and b and crosses(a, b, box) for a, b in zip(points, points[1:]))
-            if touches and wanted(obj.tags):
+            if touches and select_way(obj.tags):
                 ways[obj.id] = (refs, dict(obj.tags))
             if obj.id in parts_of_shapes:
                 members[obj.id] = (refs, touches)
@@ -94,12 +100,20 @@ def cut(path, box):
 
 
 def main():
-    path, box_text, url, retrieved, out = sys.argv[1:6]
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("path")
+    parser.add_argument("box_text")
+    parser.add_argument("url")
+    parser.add_argument("retrieved")
+    parser.add_argument("out")
+    parser.add_argument("--railways", action="store_true")
+    args = parser.parse_args()
+    path, box_text, url, retrieved, out = args.path, args.box_text, args.url, args.retrieved, args.out
     box = tuple(float(part) for part in box_text.split(","))
     with open(path, "rb") as handle:
         digest = hashlib.file_digest(handle, "sha256").hexdigest()
     header = osmium.io.Reader(path, osmium.osm.NOTHING).header()
-    elements = cut(path, box)
+    elements = cut(path, box, args.railways)
     source = {"url": url, "retrievedAt": retrieved, "extractSha256": digest,
               "dataTimestamp": header.get("osmosis_replication_timestamp") or "unknown",
               "bbox": dict(zip(("south", "west", "north", "east"), box))}
