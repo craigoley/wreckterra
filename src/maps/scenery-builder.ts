@@ -413,8 +413,8 @@ export function buildScenery(input: SceneryInput): { scenery: Scenery; trees: Ve
     const length = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
     return !onWetSand([(a[0] + b[0]) / 2 + ((b[1] - a[1]) / length) * WADE_M / 2, (a[1] + b[1]) / 2 - ((b[0] - a[0]) / length) * WADE_M / 2]);
   });
-  const wetGround = [...water, ...streams.rims];
-  const inWater = (p: Vec2): boolean => wetGround.some((polygon) => pointInRing(p, polygon[0]!) && !polygon.slice(1).some((hole) => pointInRing(p, hole)));
+  const inOne = (polygons: readonly Vec2[][][], p: Vec2): boolean => polygons.some((polygon) => pointInRing(p, polygon[0]!) && !polygon.slice(1).some((hole) => pointInRing(p, hole)));
+  const inWater = (p: Vec2): boolean => inOne(water, p) || inOne(streams.rims, p);
 
   /* ---- what stands above a bridge's deck */
   const spans: Span[] = [];
@@ -450,12 +450,13 @@ export function buildScenery(input: SceneryInput): { scenery: Scenery; trees: Ve
   const fountains = basins.map((b): Fountain => ({ x: cm(b.x), z: cm(b.z), jet: cm(Math.min(30, Math.max(1.6, b.r * 1.3))) }));
 
   const usual: Record<StatueKind, number> = { statue: 4.4, bust: 2.4, sculpture: 3.6, obelisk: 9 };
+  // A stream's width is only the usual one, so a statue on its bank, or in the middle of it, stays.
   const statues = things.flatMap((f): Statue[] => {
     if (f.kind !== "statue") return [];
     const p = local([f.at])[0]!;
     // A height on the map is often that of the figure alone; it is taken as the whole.
     const statue: Statue = { x: p[0], z: p[1], type: f.type, height: Math.min(40, Math.max(1.6, f.height ?? usual[f.type])), turn: 0 };
-    if (!inPlay(p) || built(p, statueHalf(statue)) || onStreet(p, statueHalf(statue) + 0.6) || inWater(p)) return [];
+    if (!inPlay(p) || built(p, statueHalf(statue)) || onStreet(p, statueHalf(statue) + 0.6) || inOne(water, p)) return [];
     return [statue];
   }).sort((a, b) => Math.hypot(a.x, a.z) - Math.hypot(b.x, b.z)).slice(0, MAX_STATUES);
   const toStreet = ([x, z]: Vec2): number => {

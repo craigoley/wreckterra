@@ -125,15 +125,17 @@ describe("water that the map holds only as a line", () => {
     expect(within([0, 60], joined.water) && within([0, 141], joined.water) && within([15, 200], joined.water)).toBe(true);
   });
 
-  it("keeps houses, trees and fences out of the water", () => {
+  it("keeps houses, trees and fences out of the water, and a statue on the bank of a stream", () => {
     const line = northToSouth(-80);
     const mapped: MappedScenery[] = [
       { kind: "tree", id: "in it", at: ll([-80, 100]) }, { kind: "tree", id: "beside it", at: ll([-70, 100]) },
+      { kind: "statue", id: "on the bank", at: ll([-78.2, 120]), type: "statue" }, { kind: "statue", id: "in the canal", at: ll([219, -100]), type: "statue" },
       { kind: "barrier", id: "across", type: "fence", lines: [[[-120, 60], [-40, 60]].map((p) => ll(p as Vec2))] },
     ];
     const city = build([water("stream", line), water("canal", [[219, -200], [219, 200]]), shape("building", box(-80, 200, 10, 10), { render_height: 9 })], mapped);
     const { streams, water: open, things } = city.scenery!;
     expect(city.trees).toHaveLength(1);
+    expect(city.scenery!.statues.map((s) => Math.round(s.z))).toEqual([120]);
     expect(things!.length).toBeGreaterThan(20);
     // From end to end, and clear of the soft bank.
     for (const t of things!) expect(Math.abs(t.x + 80) - ("long" in t ? t.long / 2 : 0)).toBeGreaterThan(2.2);
