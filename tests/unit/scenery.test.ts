@@ -254,7 +254,7 @@ describe("scenery from the map", () => {
     } as never, { version: 2, extent: 4096 });
     const found = decodeScenery(bytes, { z: 13, x: 2442, y: 2976 });
     expect(found.map((f) => `${f.kind} ${f.id}`)).toEqual([
-      "statue a", "fountain c", "lamp lamp", "light light", "ground car park", "bridge f", "tree g", "row row", "ground beach", "ground square", "ground lawn", "ground tennis", "ground football", "ground volleyball",
+      "statue a", "fountain c", "bench e", "lamp lamp", "light light", "ground car park", "bridge f", "tree g", "row row", "ground beach", "ground square", "ground lawn", "ground tennis", "ground football", "ground volleyball",
     ]);
     expect(found.flatMap((f) => (f.kind === "ground" ? [f.surface] : []))).toEqual(["parking", "sand", "paving", "grass", "court", "turf", "sand"]);
     // The hole in a square is kept, for the lawn in it.

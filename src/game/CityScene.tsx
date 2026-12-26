@@ -2,6 +2,7 @@ import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject, type RefObject } from "react";
 import { BackSide, BufferGeometry, CanvasTexture, Color, DirectionalLight, Float32BufferAttribute, Group, IcosahedronGeometry, InstancedMesh, Mesh, MeshBasicMaterial, MeshLambertMaterial, MeshStandardMaterial, Object3D, PMREMGenerator, RepeatWrapping, Scene, SphereGeometry, SRGBColorSpace, Vector3, type Material, type PerspectiveCamera, type Texture } from "three";
 import type { CityData, Road, TrafficSignal, Vec2 } from "../maps/city-compiler";
+import type { StreetThing } from "../maps/scenery";
 import { CITY_PAD_RADIUS, MAX_BOTS, MINE_MAX_LIVE, MINE_TRIGGER_RADIUS, RAMP_AIR_TICKS } from "../sim/combat";
 import type { CombatAuthority, CombatSnapshot, Ramp, VehicleKind } from "../sim/contracts";
 import type { EventBus } from "../sim/world";
@@ -18,6 +19,7 @@ import { MeshBuilder, type V2, type V3 } from "./meshBuilder";
 import { barScale, hidesPlayer } from "./sightline";
 import { FRAME_WINDOW, nextQuality, QUALITY_LEVELS, renderPixelRatio, sustainedFrameTime, type QualityLevel } from "./quality";
 import { createSignalHeadGeometry, createSignalPostGeometry, signalLit, SIGNAL_POST_HEIGHT, type SignalStyle } from "./trafficSignals";
+import { createStreetThings } from "./streetThings";
 import type { Held } from "./TouchControls";
 
 const clamp = (value: number, most: number): number => Math.max(-most, Math.min(most, value));
@@ -365,6 +367,38 @@ const CityMeshes = memo(function CityMeshes({ city, materials, pose, signalStyle
     </group>
   );
 });
+
+const NOTHING: readonly StreetThing[] = [];
+
+/** Fences, walls, hedges, benches and bus stops. They fall over under any car and stand again in the next match. */
+export function StreetThings({ things = NOTHING, match, live, shift, material }: {
+  things?: readonly StreetThing[]; match: CombatAuthority; live: RefObject<CombatSnapshot>; shift?: FrameShift | null; material: Material;
+}) {
+  const pieces = useMemo(() => createStreetThings(things), [things]);
+  useEffect(() => () => pieces.dispose(), [pieces]);
+  const calm = useMemo(wantsCalm, []);
+  const before = useRef({ match, pieces });
+  const tick = useRef(-1);
+  useLayoutEffect(() => {
+    const last = before.current;
+    before.current = { match, pieces };
+    if (last.match === match) return;
+    // The next match has a clock of its own.
+    tick.current = -1;
+    // A drive goes on into the next square, where part of this one is seen again.
+    if (shift) last.pieces.carryTo(pieces, shift);
+    else pieces.stand();
+  }, [match, pieces, shift]);
+  useFrame((_, delta) => {
+    const now = live.current;
+    // A restart keeps the match and winds its clock back.
+    if (now.tick < tick.current) pieces.stand();
+    tick.current = now.tick;
+    pieces.update(now.vehicles, Math.min(delta, 0.1), calm);
+  });
+  if (!pieces.geometry) return null;
+  return <mesh geometry={pieces.geometry} material={material} castShadow receiveShadow dispose={null} />;
+}
 
 /* ---------------------------------------------------------------- the cars */
 
@@ -924,6 +958,7 @@ export function CityScene({ city, match, shift, bus, colors, maxSpeed }: CitySce
             <Reflections skyTop={look.skyTop} onReady={setSheen} />
             <SkyDome materials={materials} />
             <CityMeshes city={city} materials={materials} pose={pose} signalStyle={look.signal} />
+            <StreetThings things={city.scenery?.things} match={match} live={live} shift={shift} material={materials.things} />
             <Hub match={match} live={live} pose={pose} shift={shift} rebase={rebase} />
             {fleet.map((entry) => <Fighter key={entry.id} live={live} entry={entry} color={paints[entry.id]!} sheen={sheen} contact={materials.contact} />)}
             <Pickups match={match} live={live} />
