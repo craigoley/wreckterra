@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { compileCity, serializeCity, type OsmSnapshot } from "../../src/maps/city-compiler";
@@ -13,6 +13,10 @@ const TOUR = PINNED_CITIES.filter((c) => c.id !== "midtown");
 const file = (id: string, name: string) => resolve(process.cwd(), "public/maps", id, name);
 const snapshotOf = (id: string) => JSON.parse(readFileSync(file(id, "source.osm.json"), "utf8")) as OsmSnapshot;
 const surveyOf = (id: string) => JSON.parse(readFileSync(file(id, "heights.json"), "utf8")) as { source: { url: string; retrievedAt: string; note: string }; heights: Record<string, number> };
+/** The city's pinned railways, or nothing for a city without elevated track. */
+const railwaysOf = (id: string) => existsSync(file(id, "railways.osm.json"))
+  ? { railways: (JSON.parse(readFileSync(file(id, "railways.osm.json"), "utf8")) as OsmSnapshot).elements }
+  : {};
 const MAX_CITY_BYTES = 4 * 1024 * 1024;
 
 describe("pinned tour cities", () => {
@@ -27,7 +31,7 @@ describe("pinned tour cities", () => {
       // OpenStreetMap ids are positive; the synthetic stand-in's are negative.
       expect(snapshot.elements.every((e) => (e as { id: number }).id > 0)).toBe(true);
       expect(receipt.bbox).toEqual(squareBox(entry, LIVE_HALF_SIZE_M));
-      expect(serializeCity(limitToPlaySquare(compileCity(snapshot, { invalid: "skip", heights: surveyOf(entry.id).heights })))).toBe(readFileSync(file(entry.id, "city.json"), "utf8"));
+      expect(serializeCity(limitToPlaySquare(compileCity(snapshot, { invalid: "skip", heights: surveyOf(entry.id).heights, ...railwaysOf(entry.id) })))).toBe(readFileSync(file(entry.id, "city.json"), "utf8"));
       expect(statSync(file(entry.id, "city.json")).size).toBeLessThan(MAX_CITY_BYTES);
       const notice = readFileSync(file(entry.id, "NOTICE.txt"), "utf8");
       expect(notice).toContain("OpenStreetMap contributors");

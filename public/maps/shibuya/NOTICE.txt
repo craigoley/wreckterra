@@ -6,8 +6,9 @@ What this folder holds
 source.osm.json  The pinned map snapshot the city is compiled from. Its "wreckterra" header records
                  where it came from (URL), when it was retrieved, the selection, and a SHA-256 of
                  the "elements" array, which a test re-computes.
-city.json        The game's city file, compiled from source.osm.json by src/maps/city-compiler.ts.
-                 It is deterministic: the same snapshot always gives the same bytes.
+railways.osm.json  The pinned railway ways and their referenced nodes, with a separate source receipt.
+city.json        The game's city file, compiled from the pinned inputs by src/maps/city-compiler.ts.
+                 The same inputs always give the same bytes.
 
 Source and licence
 ------------------
@@ -25,13 +26,26 @@ OpenStreetMap extract https://download.bbbike.org/osm/bbbike/Tokyo/Tokyo.osm.pbf
 cca4f1abd01cf94fe55c03180047a7ed0117d9fb9b43059bddd52de8163e4f63). It holds the buildings with their
 pieces and the landmarks drawn as relations, the streets, parks and trees: 9511 elements, SHA-256 of the
 elements array caf4a147e8a10b4678c98615669fac8eb324f90d18166f47e9a76fd1e0ac4475. city.json compiles to
-804 buildings, 308 roads, 16 spawns and 37 traffic lights, with 1 rejected way.
+804 buildings, 308 roads, 16 spawns, 37 traffic lights and 20 elevated railways, with 1 rejected way.
 
 Heights
 -------
 heights.json holds the heights of buildings that OpenStreetMap gives none. A height that the map states
 is never replaced. The one building in it is Miyashita Park: its designers give the
 height of its roof, 17 m, in https://nikkenren.com/kenchiku/sb/pdf/644/13-066.pdf (read on 2026-12-25).
+
+Railways
+--------
+railways.osm.json was cut with scripts/cut-city-extract.py --railways from an OpenStreetMap API export
+archived on 2026-09-08 and retrieved on 2026-12-26 from
+https://raw.githubusercontent.com/kesusugar/shibuya-scene/121741290adfd7ad3330c981301fdc85eeebf289/data-source/shibuya.osm.gz
+(archive SHA-256 2747592a3d9ccde0858d4c8b7d06178c6780e9af988b74c2418dd9cc3e10b2fd). The export covers
+the station and its approaches. Its requested bounds stop about 5 m inside the north and south edges
+of the play square. It supplies 96 railway ways and all their nodes, including the Ginza Line and JR
+Yamanote viaducts. The pinned elements array SHA-256 is
+834d9e198246b97524be1d31b962816aa7e3c2239d4c8dad85aaf7e4e29e67b5.
+To refresh just the railways, add `--railways` for Overpass or `--railways-from-extract <cut.json>`
+for a local cut.
 
 To refresh it, run on a networked machine:
 

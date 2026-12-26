@@ -18,6 +18,7 @@ import { createCityMaterials, createSkyGeometry, ROAD_TILE_M, type CityMaterials
 import { MeshBuilder, type V2, type V3 } from "./meshBuilder";
 import { barScale, hidesPlayer } from "./sightline";
 import { FRAME_WINDOW, nextQuality, QUALITY_LEVELS, renderPixelRatio, sustainedFrameTime, type QualityLevel } from "./quality";
+import { createRailwayColumnGeometry, createRailwayDeckGeometry } from "./railways";
 import { createSignalHeadGeometry, createSignalPostGeometry, signalLit, SIGNAL_POST_HEIGHT, type SignalStyle } from "./trafficSignals";
 import { createStreetThings } from "./streetThings";
 import type { Held } from "./TouchControls";
@@ -197,11 +198,12 @@ export function buildCityGeometry(city: CityData, look: CityLook = cityLook(city
 
 /* ---------------------------------------------------------------- instanced props */
 
-function Instanced<T>({ points, build, children, shadows = true }: {
+function Instanced<T>({ points, build, children, shadows = true, name }: {
   points: readonly T[];
   build: (i: number, p: T, dummy: Object3D, color: Color) => void;
   children: React.ReactNode;
   shadows?: boolean;
+  name?: string;
 }) {
   const mesh = useRef<InstancedMesh>(null);
   useLayoutEffect(() => {
@@ -221,7 +223,7 @@ function Instanced<T>({ points, build, children, shadows = true }: {
     m.computeBoundingSphere();
   }, [points, build]);
   if (points.length === 0) return null;
-  return <instancedMesh ref={mesh} args={[undefined, undefined, points.length]} castShadow={shadows} receiveShadow={shadows}>{children}</instancedMesh>;
+  return <instancedMesh name={name} ref={mesh} args={[undefined, undefined, points.length]} castShadow={shadows} receiveShadow={shadows}>{children}</instancedMesh>;
 }
 
 const treeSize = (i: number): number => 0.8 + ((i * 37) % 11) / 18;
@@ -283,6 +285,31 @@ function createCanopyGeometry(): BufferGeometry {
  * layers do not write depth (cityMaterials.ts) and are drawn in this order, before everything that stands on them.
  */
 const GROUND_LAYER = { base: -9, lawns: -8, paved: -7, water: -6, foam: -5 } as const;
+
+type RailwayColumn = { point: Vec2; clearance: number };
+const placeRailwayColumn = (_: number, { point: [x, z], clearance }: RailwayColumn, column: Object3D, color: Color) => {
+  column.position.set(x, 0, z);
+  column.scale.y = clearance;
+  color.set("#ffffff");
+};
+
+/** The deck changes with the map square. The post geometry and steel material belong to the scene. */
+const ElevatedRailways = memo(function ElevatedRailways({ city }: { city: CityData }) {
+  const [steel] = useState(() => new MeshStandardMaterial({ vertexColors: true, roughness: 0.78 }));
+  const [column] = useState(createRailwayColumnGeometry);
+  const deck = useMemo(() => createRailwayDeckGeometry(city.railways ?? []), [city.railways]);
+  const columns = useMemo(() => (city.railways ?? []).flatMap(({ columns, clearance }) => columns.map((point) => ({ point, clearance }))), [city.railways]);
+  useEffect(() => () => { steel.dispose(); column.dispose(); }, [steel, column]);
+  useEffect(() => () => deck?.dispose(), [deck]);
+  if (!deck) return null;
+  return <>
+    <mesh name="railway-deck" geometry={deck} material={steel} receiveShadow dispose={null} />
+    <Instanced name="railway-columns" points={columns} build={placeRailwayColumn} shadows={false}>
+      <primitive object={column} attach="geometry" dispose={null} />
+      <primitive object={steel} attach="material" dispose={null} />
+    </Instanced>
+  </>;
+});
 
 const CityMeshes = memo(function CityMeshes({ city, materials, pose, signalStyle }: {
   city: CityData; materials: CityMaterials; pose: RefObject<ChaseTarget>; signalStyle: SignalStyle;
@@ -958,6 +985,7 @@ export function CityScene({ city, match, shift, bus, colors, maxSpeed }: CitySce
             <Reflections skyTop={look.skyTop} onReady={setSheen} />
             <SkyDome materials={materials} />
             <CityMeshes city={city} materials={materials} pose={pose} signalStyle={look.signal} />
+            <ElevatedRailways city={city} />
             <StreetThings things={city.scenery?.things} match={match} live={live} shift={shift} material={materials.things} />
             <Hub match={match} live={live} pose={pose} shift={shift} rebase={rebase} />
             {fleet.map((entry) => <Fighter key={entry.id} live={live} entry={entry} color={paints[entry.id]!} sheen={sheen} contact={materials.contact} />)}

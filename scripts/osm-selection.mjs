@@ -22,6 +22,12 @@ out body;
 >;
 out skel qt;`;
 
+export const railSelection = (area) => `[out:json][timeout:90];
+way["railway"~"^(rail|subway|light_rail|monorail)$"](${area});
+out body;
+>;
+out skel qt;`;
+
 const ORDER = ["node", "way", "relation"];
 
 /** Nodes, ways and relations by id, each once. An element can come back as a match and as a member; the match has its tags. */
@@ -47,7 +53,8 @@ export async function askOverpass(server, query) {
   const body = await response.json();
   // A query that ran out of time or memory still answers 200, with part of the data and a remark.
   if (body.remark) throw new Error(`Overpass did not finish: ${body.remark}`);
-  return { elements: tidy(body.elements ?? []), note: `Overpass osm3s timestamp: ${body.osm3s?.timestamp_osm_base ?? "unknown"}` };
+  if (!Array.isArray(body.elements)) throw new Error("Overpass returned no elements array");
+  return { elements: tidy(body.elements), note: `Overpass osm3s timestamp: ${body.osm3s?.timestamp_osm_base ?? "unknown"}` };
 }
 
 /** The elements and receipt of a cut made by scripts/cut-city-extract.py for exactly this box. */
