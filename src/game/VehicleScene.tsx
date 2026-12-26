@@ -8,6 +8,7 @@ import type { CombatAuthority } from "../sim/contracts";
 import type { EventBus, LoopHandle } from "../sim/world";
 import { bindDrivingInput, createDrivingControls, type DrivingControls } from "./input";
 import { bindPageLifecycle, createAudioPort, type LifecycleState, type PageLifecycle } from "./lifecycle";
+import type { Crash } from "./crashes";
 import { createMatchSound } from "./sound";
 
 export const VEHICLES = [
@@ -35,6 +36,8 @@ export interface MatchRuntime {
 
 export interface MatchRuntimeHandle extends PageLifecycle {
   sound: ReturnType<typeof createMatchSound>;
+  /** Let the player hear what the cars knocked over. */
+  crash(crashes: readonly Crash[]): void;
 }
 
 /**
@@ -72,6 +75,7 @@ export function bindMatchRuntime({ controls, match, loop, surface, onChange, mut
   return {
     ...lifecycle,
     sound,
+    crash: (crashes) => sound.crash(crashes, match.snapshot().vehicles[0]!),
     dispose() {
       surface?.removeEventListener("pointerdown", activateAudio, true);
       surface?.removeEventListener("pointerup", activateAudio, true);
@@ -145,6 +149,8 @@ export interface CityBattleProps {
   page: LifecycleState;
   onRendererFailed: () => void;
   onRetry: () => void;
+  /** Told what the cars knocked over in a frame, so it can be heard. */
+  onCrash?: (crashes: readonly Crash[]) => void;
 }
 
 /**
@@ -152,7 +158,7 @@ export interface CityBattleProps {
  * this only draws it, loading the 3D code on demand. When the view cannot be drawn it offers a retry,
  * which builds a fresh renderer over the same match.
  */
-export function CityBattle({ city, match, shift, bus, vehicle, page, onRendererFailed, onRetry }: CityBattleProps) {
+export function CityBattle({ city, match, shift, bus, vehicle, page, onRendererFailed, onRetry, onCrash }: CityBattleProps) {
   const { renderer } = page;
   // Each retry asks the browser again and loads the 3D code afresh.
   const webgl = useMemo(webglAvailable, [renderer]);
@@ -161,7 +167,7 @@ export function CityBattle({ city, match, shift, bus, vehicle, page, onRendererF
   const maxSpeed = VEHICLE_SPECS[vehicle.id].maxSpeed * CITY_SPEED_SCALE;
   return <div className="city-battle" style={stageStyle}>
     {webgl && <SceneBoundary key={renderer} onFailed={onRendererFailed}><Suspense fallback={<p role="status" style={noteStyle}>Loading the 3D view…</p>}>
-      <CityScene key={vehicle.id} city={city} match={match} shift={shift} bus={bus} colors={COLORS} maxSpeed={maxSpeed} />
+      <CityScene key={vehicle.id} city={city} match={match} shift={shift} bus={bus} colors={COLORS} maxSpeed={maxSpeed} onCrash={onCrash} />
     </Suspense></SceneBoundary>}
     {page.graphics === "unavailable" && <div className="graphics-fallback" role="alertdialog" aria-labelledby="graphics-fallback-title" aria-describedby="graphics-fallback-text">
       <p id="graphics-fallback-title">The 3D view is not available</p>

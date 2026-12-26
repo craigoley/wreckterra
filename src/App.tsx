@@ -7,6 +7,7 @@ import { NO_TRAINING_DONE, trainingComplete, trainingSteps, type TrainingDone } 
 import type { DrivingControls } from "./game/input";
 import { RUNNING, type GraphicsState, type LifecycleState } from "./game/lifecycle";
 import { usePauseKeys } from "./game/pause";
+import type { Crash } from "./game/crashes";
 import { cuesFor, readSoundMuted, saveSoundMuted } from "./game/sound";
 import { minesOut, TouchControls } from "./game/TouchControls";
 import { bindMatchRuntime, CityBattle, useDriverControls, VEHICLES, type MatchRuntimeHandle, type Vehicle } from "./game/VehicleScene";
@@ -333,6 +334,7 @@ function CombatSurface({ city, place, vehicle, difficulty, training, challenge, 
 
   const rendererFailed = useCallback(() => runtimeRef.current?.rendererFailed(), []);
   const retryRenderer = useCallback(() => runtimeRef.current?.retry(), []);
+  const hearCrash = useCallback((crashes: readonly Crash[]) => runtimeRef.current?.crash(crashes), []);
   // A finished match has nothing to hold. The runtime refuses the rest: a held match, or a view that is lost.
   const pause = () => { if (match?.snapshot().match.status === "running") runtimeRef.current?.hold(); };
   const resume = () => { runtimeRef.current?.resume(); };
@@ -368,7 +370,7 @@ function CombatSurface({ city, place, vehicle, difficulty, training, challenge, 
   return <section className="drive" aria-label="Combat city">
     {snapshot && <Hud snapshot={snapshot} fight={fight} onRestart={() => restartRef.current()} muted={muted} onToggleSound={toggleSound} onPause={page.paused || result ? undefined : pause} training={training ? trained : undefined} ramps={match?.layout.ramps} />}
     <div ref={stageRef} className="drive-stage">
-      {scene && <Battle city={scene.city} match={scene.match} bus={bus} vehicle={vehicle} page={page} onRendererFailed={rendererFailed} onRetry={retryRenderer} />}
+      {scene && <Battle city={scene.city} match={scene.match} bus={bus} vehicle={vehicle} page={page} onRendererFailed={rendererFailed} onRetry={retryRenderer} onCrash={hearCrash} />}
       <div aria-hidden="true" style={{ position: "absolute", inset: 0, zIndex: 1, pointerEvents: "none", boxShadow: hurt ? "inset 0 0 70px 18px rgba(232,60,40,0.55)" : "inset 0 0 0 0 rgba(232,60,40,0)", transition: "box-shadow 120ms ease-out" }} />
       <TouchControls controls={controls} car={player} mines={minesOut(snapshot)} />
       {result && !lastCall && <div className={`results results-${training ? "training" : won ? "won" : "lost"}`} role="dialog" aria-label="Match results">
