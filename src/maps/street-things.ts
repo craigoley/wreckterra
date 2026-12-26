@@ -23,8 +23,8 @@ export interface Surroundings {
   inPlay(p: Vec2, margin: number): boolean;
   /** Whether the strip along a line of a few metres, `beside` wide on both sides, is clear of every street, building and water. */
   clear(a: Vec2, b: Vec2, beside: number): boolean;
-  /** The spot at the kerb nearest to a point; null when there is no street beside it or no room. */
-  atKerb(p: Vec2): Vec2 | null;
+  /** The spot at the kerb nearest to a point, and the way from there to its street, in radians; null when there is no street beside it or no room. */
+  atKerb(p: Vec2): { at: Vec2; turn: number } | null;
   /** The way to the nearest street, in radians. */
   toStreet(p: Vec2): number;
 }
@@ -104,9 +104,9 @@ export function placeStreetThings(mapped: readonly MappedStreetThing[], around: 
     if (f.kind !== "stop" || !once(f.id)) return [];
     const p = local([f.at])[0]!;
     if (!inPlay(p, THINGS_VIEW_M)) return [];
-    const kerb = atKerb(p);
-    if (!kerb) return [];
-    const turn = toStreet(kerb);
+    const spot = atKerb(p);
+    if (!spot) return [];
+    const { at: kerb, turn } = spot;
     const pole: StreetThing = { kind: "stop", x: kerb[0], z: kerb[1], turn: cm(turn) };
     if (!f.shelter) return [pole];
     // The open side of a shelter faces the street. Where it has no room, the pole alone stands.

@@ -100,6 +100,17 @@ describe("fences, walls, benches and bus stops from the map", () => {
       expect(Math.abs(stop!.z) - width / 2).toBeCloseTo(0.7, 1);
       expect(Math.abs(roof!.z) - width / 2).toBeLessThan(3);
     }
+    // A lane behind the pavement is nearer than the middle of the wide street, but the shelter still looks at its own street.
+    const wide: TileFeature = { ...street([[-300, 0], [200, 0]]), properties: { class: "motorway" } };
+    const lane: TileFeature = { ...street([[-300, 15], [200, 15]]), properties: { class: "service" } };
+    const both = buildTileCity({ ...tiles([{ kind: "stop", id: "p", at: ll([60, 9]), shelter: true }]), features: [wide, lane, town[1]!] }, center);
+    if (!both.ok) throw new Error(both.reason);
+    for (const t of both.city.scenery!.things!) {
+      expect(t.z).toBeGreaterThan(8);
+      expect(t.z).toBeLessThan(12);
+      expect(Math.cos(t.turn)).toBeCloseTo(-1, 1);
+    }
+    expect(both.city.scenery!.things).toHaveLength(2);
     expect(thingsOf([{ kind: "stop", id: "far", at: ll([60, 60]), shelter: true }])).toEqual([]);
     // Its front looks at the street, which runs along z = 0.
     expect(Math.cos(shelter.turn) * Math.sign(shelter.z)).toBeCloseTo(-1, 1);
@@ -146,6 +157,13 @@ describe("fences, walls, benches and bus stops from the map", () => {
     if (!kept.ok) throw new Error(kept.reason);
     expect(kept.from).toBe("cache");
     expect((await kept.fuller)?.scenery?.things?.length).toBeGreaterThan(0);
+    // When the source of the detail does not answer this time, the kept place is not replaced by a plainer one.
+    for (const record of records.values()) if (record.kind === "city") delete record.city.scenery!.things;
+    const before = JSON.stringify([...records]);
+    const without = await loadLiveCity(center, { cache, fetchTiles: async () => ({ ...tiles([]), scenery: null as never }) });
+    if (!without.ok) throw new Error(without.reason);
+    expect(await without.fuller).toBeNull();
+    expect(JSON.stringify([...records])).toBe(before);
   });
 });
 

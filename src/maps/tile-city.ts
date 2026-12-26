@@ -222,6 +222,8 @@ export async function loadLiveCity(point: LatLon, deps: LiveCityDeps): Promise<L
     if (!built.ok) return settle(fail(built.kind, built.reason));
     // A live place's traffic lights are in `scenery.lights`; `signals` are those of the built-in cities.
     const city: CityData = { ...built.city, signals: [] as TrafficSignal[] };
+    // The detail comes from a source of its own. Without it this time, what is kept from before is the better place.
+    if ((kept?.scenery?.full && !city.scenery?.full) || (kept?.source.credits?.length && !city.source.credits?.length)) return settle(fail("retryable", "The kept place has more detail than the map gave this time."));
 
     if (deps.cache) {
       try {

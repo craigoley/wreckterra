@@ -488,16 +488,23 @@ export function buildScenery(input: SceneryInput): { scenery: Scenery; trees: Ve
       && !shoresNear(middle).some((edge) => reaches(edge.a, edge.b, beside)) && !inWater(a) && !onWetSand(a);
   };
   /** The nearest kerb with room for a bus stop. Between two carriageways the nearest one can lie on the other street. */
-  const stopAt = (p: Vec2): Vec2 | null => {
+  const stopAt = (p: Vec2): { at: Vec2; turn: number } | null => {
     const kerbs = segments.flatMap((g) => {
       const c = closestOnSegment(p, g.a, g.b);
       const d = Math.hypot(p[0] - c[0], p[1] - c[1]);
       if (d - g.half > STOP_REACH_M) return [];
       const [out, length] = [g.half + KERB_M, Math.hypot(g.b[0] - g.a[0], g.b[1] - g.a[1]) || 1];
-      return [1, -1].map((side): Vec2 => round2([c[0] - ((g.b[1] - g.a[1]) / length) * side * out, c[1] + ((g.b[0] - g.a[0]) / length) * side * out]));
-    }).map((at) => ({ at, d: Math.hypot(at[0] - p[0], at[1] - p[1]) })).sort((a, b) => a.d - b.d);
-    // In the middle of a crossing the kerb is round the corner.
-    return kerbs.find(({ at }) => free(at))?.at ?? (onStreet(p, 0) ? atKerb(p)?.at ?? null : null);
+      const [nx, nz] = [-(g.b[1] - g.a[1]) / length, (g.b[0] - g.a[0]) / length];
+      return [1, -1].map((side) => ({ at: round2([c[0] + nx * side * out, c[1] + nz * side * out]), turn: Math.atan2(-nx * side, -nz * side) }));
+    }).map(({ at, turn }) => ({ at, turn, d: Math.hypot(at[0] - p[0], at[1] - p[1]) })).sort((a, b) => a.d - b.d);
+    const beside = kerbs.find(({ at }) => free(at));
+    if (beside) return beside;
+    // In the middle of a crossing the kerb is round the corner. The point is on the street there, so that is where it looks.
+    const corner = onStreet(p, 0) ? atKerb(p) : null;
+    if (!corner) return null;
+    const [ax, az] = [Math.cos(corner.turn), -Math.sin(corner.turn)];
+    const side = (p[0] - corner.at[0]) * ax + (p[1] - corner.at[1]) * az >= 0 ? 1 : -1;
+    return { at: corner.at, turn: Math.atan2(ax * side, az * side) };
   };
   const small = placeStreetThings(street, { local, inPlay, clear, toStreet, atKerb: stopAt });
 
