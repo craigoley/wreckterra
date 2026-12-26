@@ -197,6 +197,11 @@ it("drops a pin on a tap, none on a double tap, and comes neither too far nor to
   expect(onPinInView).toHaveBeenLastCalledWith(false);
   map.show(PITTSBURG, true);
   expect(onPinInView).toHaveBeenLastCalledWith(true);
+  // A tap on a spot in view, after the last pin had left it.
+  gl.handlers.get("moveend")!();
+  gl.inView = true;
+  map.show(PITTSBURGH, false);
+  expect(onPinInView).toHaveBeenLastCalledWith(true);
 });
 
 it("keeps Play on the screen while the keyboard is open or the page is enlarged", async () => {

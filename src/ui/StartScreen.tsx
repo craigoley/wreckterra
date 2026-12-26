@@ -415,14 +415,18 @@ export const createMapLibreMap: MapFactory = async (element, options) => {
   // second touch itself tells; for a mouse, the double click does.
   map.on("touchstart", ({ point }: { point: { x: number; y: number } }) => { if (again(point)) settle(); });
   map.on("dblclick", settle);
-  map.on("moveend", () => { if (latest) options.onPinInView?.(map.getBounds().contains([latest.lon, latest.lat])); });
+  const lookForPin = () => { if (latest) options.onPinInView?.(map.getBounds().contains([latest.lon, latest.lat])); };
+  map.on("moveend", lookForPin);
   map.on("error", () => { if (!ready) options.onProblem("The map style could not be loaded. You can still pick a suggested place or search by name."); });
   return {
     show(point, fly) {
       settle();
       latest = point;
       draw();
-      if (!fly) return;
+      if (!fly) {
+        lookForPin();
+        return;
+      }
       map.flyTo({ center: [point.lon, point.lat], zoom: Math.min(NEAREST_ZOOM, Math.max(map.getZoom(), NEAR_ZOOM)) });
       options.onPinInView?.(true);
     },
