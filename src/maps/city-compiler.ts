@@ -70,6 +70,8 @@ export interface GraphNode { id: number; x: number; z: number }
 /** A directed drivable edge between two graph node indices. */
 export interface GraphEdge { from: number; to: number; length: number; roadId: number; width: number }
 export interface Spawn { x: number; z: number; heading: number }
+/** Kerb position, road heading in radians and arm reach in metres. */
+export interface TrafficSignal { x: number; z: number; heading: number; reach: number }
 export interface Bounds { minX: number; maxX: number; minZ: number; maxZ: number }
 export interface RejectedWay { id: number; reason: string }
 
@@ -89,6 +91,7 @@ export interface CityData {
   parks: Park[];
   trees: Vec2[];
   lamps: Vec2[];
+  signals?: TrafficSignal[];
   graph: { nodes: GraphNode[]; edges: GraphEdge[] };
   spawns: Spawn[];
   /** Ways dropped in `invalid: "skip"` mode; always empty in the default strict mode. */
@@ -439,6 +442,46 @@ function offsetSegment(a: Vec2, b: Vec2, offset: number): [Vec2, Vec2] | null {
   return [[a[0] + nx * offset, a[1] + nz * offset], [b[0] + nx * offset, b[1] + nz * offset]];
 }
 
+function compileSignals(ways: OsmWay[], roads: Road[], nodes: Map<number, OsmNode>, origin: CityData["origin"]): TrafficSignal[] {
+  const crossings = ways.filter(({ tags }) => tags?.crossing === "traffic_signals" && (tags.highway === "footway" || tags.highway === "path"));
+  if (crossings.length === 0) return [];
+  const segments = roads.flatMap(({ points, nodeIds, width }) => points.slice(1).map((b, i) => ({
+    a: points[i]!, b, from: nodeIds[i]!, to: nodeIds[i + 1]!, width,
+  }))).filter(({ a, b }) => a[0] !== b[0] || a[1] !== b[1]);
+
+  const signals: TrafficSignal[] = [];
+  for (const crossing of crossings) {
+    const path = crossing.nodes.map((id) => nodes.get(id));
+    if (path.length < 2 || !path.every((node) => node !== undefined)) continue;
+    const points = path.map((node) => project(node.lat, node.lon, origin));
+    const ends = points.slice(1);
+    const ids = new Set(crossing.nodes);
+    const street = segments.find(({ from, to }) => ids.has(from) || ids.has(to))
+      ?? segments.find(({ a, b }) => ends.some((end, i) => segmentsIntersect(a, b, points[i]!, end)));
+    if (!street) continue;
+
+    const { a, b, width } = street;
+    const dx = b[0] - a[0];
+    const dz = b[1] - a[1];
+    const length = Math.hypot(dx, dz);
+    const rightX = -dz / length;
+    const rightZ = dx / length;
+    const rightOfStreet = ([x, z]: Vec2) => (x - a[0]) * rightX + (z - a[1]) * rightZ;
+    const start = points[0]!;
+    const end = points[points.length - 1]!;
+    const kerb = rightOfStreet(start) >= rightOfStreet(end) ? start : end;
+    const offset = rightOfStreet(kerb);
+    // Allow a centimetre for coordinate rounding when moving the pole out to the kerb.
+    const push = offset < width / 2 + 0.6 ? width / 2 + 0.61 - offset : 0;
+    const x = round2(kerb[0] + rightX * push);
+    const z = round2(kerb[1] + rightZ * push);
+    if (signals.some((signal) => Math.hypot(x - signal.x, z - signal.z) < 4)) continue;
+    const reach = round2(Math.max(1.5, Math.min(6, rightOfStreet([x, z]) - 0.8)));
+    signals.push({ x, z, heading: round3(Math.atan2(dx, dz)), reach });
+  }
+  return signals;
+}
+
 export function compileCity(snapshot: OsmSnapshot, options: CompileOptions = {}): CityData {
   const receipt = snapshot?.wreckterra;
   if (!receipt || !Array.isArray(snapshot.elements)) throw new CityCompileError("snapshot has no receipt or elements");
@@ -633,6 +676,7 @@ export function compileCity(snapshot: OsmSnapshot, options: CompileOptions = {})
     parks,
     trees,
     lamps,
+    signals: compileSignals(ways, roads, nodes, origin),
     graph: { nodes: graphNodes, edges },
     spawns,
     rejected,

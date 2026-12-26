@@ -25,6 +25,7 @@ import {
   type OsmSnapshot,
   type OsmWay,
   type SnapshotReceipt,
+  type TrafficSignal,
   type Vec2,
 } from "./city-compiler";
 import { cityCacheKey, readCachedCity, roundPoint, writeCachedCity, type CityStore, type LatLon } from "./city-cache";
@@ -385,9 +386,10 @@ export function buildTileCity(tiles: TileSet, center: LatLon, options: { halfSiz
   const credits = detailed ? ["Overture Maps Foundation", ...[...sources].sort()] : [];
   const city: CityData = {
     ...square,
-    // The compiler scatters trees and lamps by rule; no tile carries them, so a live city has none.
+    // No tile carries trees, lamps or crossing signal tags, so a live city has none.
     trees: [] as Vec2[],
     lamps: [] as Vec2[],
+    signals: [] as TrafficSignal[],
     source: {
       ...compiled.source,
       attribution: [OPENMAPTILES_ATTRIBUTION, ...credits].join(", "),
