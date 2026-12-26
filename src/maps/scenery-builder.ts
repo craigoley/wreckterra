@@ -70,8 +70,12 @@ const MEDIAN_M = 24;
 const PUDDLE_M2 = MEDIAN_M * LINE_WIDTH_M.canal;
 /** Measured from street to street between points of a line in steps, each up to a step in from the edge. */
 const GAP_M = MEDIAN_M + 2 * LINE_STEP_M;
-/** A canal that lies in the open for more than this many times the way straight across does not cross a boulevard, but runs along in the middle of it. */
+/** A canal that lies in the open for longer than this from one carriageway to the other does not cross the boulevard, but runs along in the middle of it. */
+const CROSSING_M = 120;
+/** Between two lanes that are no carriageways it does so sooner: from this many times the way straight across. */
 const SKEW = 3;
+/** Two of these side by side are the carriageways of one street, and so are two one-way streets of one kind. */
+const MAIN_STREETS = new Set(["motorway", "trunk", "primary", "secondary"]);
 /** A house of this size still stands dry in the middle of a canal. */
 const MIN_HOUSE_M2 = 0.25;
 /** Left-overs beside a street or a house that are narrower than twice this are not worth a bank. */
@@ -292,7 +296,7 @@ export function buildScenery(input: SceneryInput): { scenery: Scenery; trees: Ve
     if (pointInRing([x, z], b.footprint)) return true;
     return margin > 0 && b.footprint.some((a, k) => { const c = closestOnSegment([x, z], a, b.footprint[(k + 1) % b.footprint.length]!); return Math.hypot(c[0] - x, c[1] - z) < margin; });
   });
-  const segments = roads.flatMap((r) => r.points.slice(1).map((b, i) => ({ a: r.points[i]!, b, half: r.width / 2 })));
+  const segments = roads.flatMap((r) => r.points.slice(1).map((b, i) => ({ a: r.points[i]!, b, half: r.width / 2, highway: r.highway, oneway: r.oneway })));
   const streetsNear = nearBoxes(segments, ({ a, b, half: h }) => [Math.min(a[0], b[0]) - h, Math.min(a[1], b[1]) - h, Math.max(a[0], b[0]) + h, Math.max(a[1], b[1]) + h]);
   const onStreet = ([x, z]: Vec2, margin: number): boolean => streetsNear([x, z]).some((s) => {
     const reach = s.half + margin;
@@ -340,7 +344,7 @@ export function buildScenery(input: SceneryInput): { scenery: Scenery; trees: Ve
       let gone = 0;
       for (let k = i + 1; k < run.length; k += 1) {
         gone += Math.hypot(run[k]![0] - run[k - 1]![0], run[k]![1] - run[k - 1]![1]);
-        if (gone >= SKEW * GAP_M) return;
+        if (gone >= CROSSING_M) return;
         const [dx, dz] = [run[k]![0] - run[i]![0], run[k]![1] - run[i]![1]];
         const met = under[k]!.filter((s) => !under[k - 1]!.includes(s));
         const boulevard = met.some((t) => left.some((s) => {
@@ -348,7 +352,8 @@ export function buildScenery(input: SceneryInput): { scenery: Scenery; trees: Ve
           const [fx, fz] = [t.b[0] - t.a[0], t.b[1] - t.a[1]];
           if (Math.abs(ex * fx + ez * fz) < ALONG_COS * Math.hypot(ex, ez) * Math.hypot(fx, fz)) return false;
           const straight = Math.abs(dx * ez - dz * ex) / Math.hypot(ex, ez);
-          return straight < GAP_M && straight * SKEW >= gone;
+          // Nearer than that it is the same street again.
+          return straight < GAP_M && straight > 2 * LINE_STEP_M && (straight * SKEW >= gone || (s.highway === t.highway && (MAIN_STREETS.has(s.highway) || (s.oneway && t.oneway))));
         }));
         if (boulevard || (met.length > 0 && gone < GAP_M)) out.push([i + 1, k]);
       }

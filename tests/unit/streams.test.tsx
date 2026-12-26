@@ -201,18 +201,23 @@ describe("water that the map holds only as a line", () => {
     // Between the carriageways of a boulevard a walled puddle would be left over, whatever the angle and wherever a side street ends or leads over.
     const wide = street.width + 2 * SIDEWALK_WIDTH_M;
     const side = (points: Vec2[]): TileFeature => way(points, { class: "tertiary" });
-    for (const median of [1, 10, 17.7, 22]) for (const degrees of [25, 33, 60, 90]) {
+    for (const median of [1, 10, 17.7, 22]) for (const degrees of [18, 33, 60, 90]) {
       const beside = wide + median;
+      const far = degrees < 30 ? 90 : 250;
       const slope = Math.tan((degrees * Math.PI) / 180);
       const at = (z: number): number => (z - beside / 2) / slope;
       const sides = degrees === 90 ? [0] : [-20, 0, 8];
       for (const x of sides) for (const more of [[], [side([[at(0) + x, 0], [at(0) + x, -90]])], [side([[at(beside) + x, beside], [at(beside) + x + 30, beside + 90]])], [side([[at(beside / 2) + x + 25, 0], [at(beside / 2) + x + 25, beside]])]]) {
-        const { water: open } = build([way([[-300, beside], [300, beside]], { class: "secondary" }), ...more, water("canal", [[at(-250), -250], [at(250), 250]])]).scenery!;
+        const { water: open } = build([way([[-300, beside], [300, beside]], { class: "secondary" }), ...more, water("canal", [[at(-far), -far], [at(beside + far), beside + far]])]).scenery!;
         const where = `a median of ${median} m, ${degrees} degrees, a side street at ${x}`;
         expect(open.length, where).toBeGreaterThanOrEqual(2);
         for (const p of open.flat(2)) expect(p[1] < 0 || p[1] > beside, `${where}: ${p.join()}`).toBe(true);
       }
     }
+    // A canal between two lanes, with a path on each side, is there to be seen. It is no median.
+    const lanes = [0, 26].map((z) => way([[-300, z + 60], [300, z + 60]], { class: "minor" }));
+    const path = build([...lanes, water("canal", [[-200, 40], [-50, 60], [-44, 73], [40, 73], [46, 86], [200, 110]])]).scenery!.water;
+    expect(within([0, 73], path)).toBe(true);
     // Nor is one left where two streets that do not run side by side cut a short piece out of a canal, and no bridge without water.
     for (const apart of [14, 20, 26, 34]) {
       const z = wide + apart;
