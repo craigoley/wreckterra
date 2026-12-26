@@ -50,6 +50,8 @@ function tagsOf(value: unknown): Record<string, unknown> {
 }
 
 const BARRIERS: Record<string, Barrier> = { fence: "fence", wall: "wall", retaining_wall: "wall", hedge: "hedge" };
+/** Where a mapper says that a thing is, when that is not outdoors on the ground. */
+const OFF_THE_STREET = /roof|under|indoor|inside|bridge|tunnel/i;
 /** Boards instead of bars. */
 const WOODEN = /wood|panel|board|picket|bamboo/;
 const WALL_COLOURS: Record<string, string> = { brick: "#94584a", concrete: "#a8a7a2", stone: "#a39a8a", sandstone: "#bfa67f", limestone: "#c9c0aa", granite: "#8d8b8a" };
@@ -71,7 +73,7 @@ function headingOf(direction: unknown): number | undefined {
 /** Read one feature of the map's infrastructure, or null when it is none of these things or not at street level. */
 function readStreetThing(id: string, kind: unknown, p: Record<string, unknown>, tags: Record<string, unknown>, at: LonLat | null, lines: () => LonLat[][]): MappedStreetThing | null {
   if ([p.level, tags.level, tags.layer].some((level) => level !== undefined && Number(level) !== 0)) return null;
-  if (["tunnel", "indoor"].some((key) => (tags[key] ?? "no") !== "no") || tags.location === "underground") return null;
+  if (["tunnel", "indoor", "bridge"].some((key) => (tags[key] ?? "no") !== "no") || OFF_THE_STREET.test(String(tags.location))) return null;
   if (at) {
     if (kind === "bench") { const turn = headingOf(tags.direction); return { kind, id, at, ...(turn === undefined ? {} : { turn }) }; }
     return kind === "bus_stop" ? { kind: "stop", id, at, shelter: tags.shelter === "yes" || tags.covered === "yes" } : null;

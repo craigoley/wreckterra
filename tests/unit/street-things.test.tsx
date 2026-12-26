@@ -4,6 +4,7 @@ import { act } from "react";
 import * as THREE from "three";
 import { describe, expect, it } from "vitest";
 import { StreetThings } from "../../src/game/CityScene";
+import { carReach, carScale, createCarGeometry } from "../../src/game/carModel";
 import { createStreetThings } from "../../src/game/streetThings";
 import { buildTileCity } from "../../src/maps/build-tile-city";
 import type { CacheRecord } from "../../src/maps/city-cache";
@@ -14,7 +15,7 @@ import { decodeScenery } from "../../src/maps/scenery-tiles";
 import { MAX_BARRIERS } from "../../src/maps/street-things";
 import { loadLiveCity, type LonLat, type TileFeature, type TileSet } from "../../src/maps/tile-city";
 import { createCityMatch, PLAYER_ID } from "../../src/sim/combat";
-import { CONTRACT_VERSION, TICK_SECONDS, type CombatSnapshot } from "../../src/sim/contracts";
+import { CONTRACT_VERSION, TICK_SECONDS, type CombatSnapshot, type VehicleKind } from "../../src/sim/contracts";
 
 const center = { lat: 44.465, lon: -72.687 };
 const unit = project(center.lat - 0.001, center.lon + 0.001, center);
@@ -51,6 +52,21 @@ describe("fences, walls, benches and bus stops from the map", () => {
       expect(pointInRing([x, z], box(-100, 100, 10, 10))).toBe(false);
       expect(x).toBeLessThan(240.1);
     }
+    // Between two pieces' ends and middles too: a corner that only just reaches into the line.
+    const grazed = (what: TileFeature[]): Piece[] => {
+      const built = buildTileCity({ ...tiles([barrier("w", [[20, 40], [60, 40]], { type: "wall" })]), features: [...town, ...what] }, center);
+      return built.ok ? (built.city.scenery!.things as Piece[]) : [];
+    };
+    const whole = grazed([]).length;
+    for (const x of [31, 31.7, 32.4, 33.1]) {
+      const corner: Vec2[] = [[x, 39.7], [x + 5, 50], [x - 5, 50], [x, 39.7]];
+      for (const what of [area("water", corner, { class: "lake" }), area("building", corner, { render_height: 8 })]) {
+        const left = grazed([what]);
+        expect(left.length).toBeLessThan(whole);
+        expect(left.length).toBeGreaterThan(whole - 4);
+        for (const t of left) expect(Math.abs(t.x - x) - t.long / 2).toBeGreaterThan(0);
+      }
+    }
     expect(pieces.some((t) => Math.abs(t.z - 100) < 0.1)).toBe(true);
     expect(pieces.some((t) => Math.abs(t.z - 60) < 0.1)).toBe(true);
   });
@@ -77,6 +93,14 @@ describe("fences, walls, benches and bus stops from the map", () => {
     expect(Math.abs(pole.z)).toBeLessThan(width / 2 + 1.5);
     expect(Math.abs(shelter.z) - SHELTER_DEEP_M / 2).toBeGreaterThan(width / 2);
     expect(Math.hypot(shelter.x - pole.x, shelter.z - pole.z)).toBeLessThan(SHELTER_LONG_M);
+    // On the pavement, and at the far side of a wide one, it still stands at the kerb. Far from any street there is none.
+    for (const off of [width / 2 + 2, width / 2 + 7, -width / 2 - 2]) {
+      const [stop, roof] = ["stop", "shelter"].map((kind) => thingsOf([{ kind: "stop", id: "p", at: ll([60, off]), shelter: true }]).find((t) => t.kind === kind)!);
+      expect(Math.sign(stop!.z)).toBe(Math.sign(off));
+      expect(Math.abs(stop!.z) - width / 2).toBeCloseTo(0.7, 1);
+      expect(Math.abs(roof!.z) - width / 2).toBeLessThan(3);
+    }
+    expect(thingsOf([{ kind: "stop", id: "far", at: ll([60, 60]), shelter: true }])).toEqual([]);
     // Its front looks at the street, which runs along z = 0.
     expect(Math.cos(shelter.turn) * Math.sign(shelter.z)).toBeCloseTo(-1, 1);
   });
@@ -96,6 +120,7 @@ describe("fences, walls, benches and bus stops from the map", () => {
       line("iron", "fence", { "fence:colour": "black", height: "1.5" }), line("planks", "fence", { fence_type: "wood" }), line("brick", "wall", { material: "brick" }),
       line("slope", "retaining_wall"), line("green", "hedge", { height: "4'0\"" }), point("seat", "bench", { direction: "E" }), point("stop", "bus_stop", { shelter: "yes" }), point("pole", "bus_stop", { shelter: "no" }),
       line("on a roof", "fence", {}, { level: 1 }), line("on a bridge", "wall", { layer: "1" }), point("in a station", "bench", { indoor: "yes" }), line("in a tunnel", "wall", { tunnel: "yes" }),
+      point("on top", "bench", { location: "roof" }), point("rooftop", "bench", { location: "rooftop" }), line("over the river", "fence", { bridge: "yes" }), point("below", "bench", { location: "underground" }),
       line("wire", "power_line"), point("bin", "waste_basket"),
     ] } } as never, { version: 2, extent: 4096 });
     const found = decodeScenery(bytes, { z: 13, x: 2442, y: 2976 });
@@ -125,7 +150,7 @@ describe("fences, walls, benches and bus stops from the map", () => {
 });
 
 const fence = (x: number, z: number, turn = 0): StreetThing => ({ kind: "fence", x, z, turn, long: 2.6, height: 1.3 });
-const car = (x: number, z: number, more = {}) => ({ x, z, heading: 0, speed: 20, airborne: 0, ...more });
+const car = (x: number, z: number, more = {}) => ({ kind: "switchback" as VehicleKind, x, z, heading: 0, speed: 20, airborne: 0, ...more });
 /** The highest corner of a mesh between two places along x. */
 function heightAt(geometry: THREE.BufferGeometry, x0: number, x1: number): number {
   const p = geometry.getAttribute("position");
@@ -152,6 +177,26 @@ describe("a car against a fence", () => {
     row.stand();
     expect(heightAt(row.geometry!, -1.2, 1.2)).toBeGreaterThan(1.2);
     row.dispose();
+  });
+
+  it("falls when any car's bumper meets it, and not before", () => {
+    for (const kind of ["switchback", "rivet", "voltage"] as const) for (const role of [undefined, "rammer"] as const) {
+      const { body, dispose } = createCarGeometry(kind, "#ffffff", "#000000", role === "rammer");
+      body.computeBoundingBox();
+      const { min, max } = body.boundingBox!;
+      const [wide, , long] = carScale(kind);
+      const reach = carReach(kind, role === "rammer");
+      expect(Math.abs(reach.ahead - max.z * long)).toBeLessThan(0.03);
+      expect(Math.abs(reach.behind + min.z * long)).toBeLessThan(0.03);
+      expect(Math.abs(reach.side - max.x * wide)).toBeLessThan(0.03);
+      dispose();
+      const touches = (z: number, heading: number): number => createStreetThings([fence(0, z)]).update([car(0, 0, { kind, role, heading, speed: 0 })], 1 / 60);
+      expect([touches(max.z * long, 0), touches(max.z * long + 0.15, 0)]).toEqual([1, 0]);
+      expect([touches(min.z * long, 0), touches(min.z * long - 0.15, 0)]).toEqual([1, 0]);
+      expect([touches(max.x * wide, Math.PI / 2), touches(max.x * wide + 0.15, Math.PI / 2)]).toEqual([1, 0]);
+    }
+    // Between the car and the middle of a hedge are its leaves.
+    expect(createStreetThings([{ ...fence(0, 3.25), kind: "hedge" } as StreetThing]).update([car(0, 0)], 1 / 60)).toBe(1);
   });
 
   it("falls backwards for a car in reverse, at once for a player who wants less motion, and not under a jumping car", () => {
@@ -216,16 +261,28 @@ describe("a car against a fence", () => {
       expect(top()).toBeGreaterThan(1.2);
       await frames(1);
       expect(top()).toBeLessThan(0.4);
+      // Restart keeps the match and winds its clock back.
+      live.current = { ...live.current, tick: 900, vehicles: [{ ...live.current.vehicles[0]!, x: 100 }] };
+      await frames(2);
+      expect(top()).toBeLessThan(0.4);
+      live.current = { ...live.current, tick: 0 };
+      await frames(3);
+      expect(top()).toBeGreaterThan(1.2);
+      live.current = { ...live.current, tick: 60, vehicles: [{ ...live.current.vehicles[0]!, x: 0 }] };
+      await frames(4);
+      expect(top()).toBeLessThan(0.4);
       // A new match, with the car elsewhere.
       live.current = { ...live.current, vehicles: [{ ...live.current.vehicles[0]!, x: 100 }] };
       await show(here, second);
       expect(top()).toBeGreaterThan(1.2);
       live.current = { ...live.current, vehicles: [{ ...live.current.vehicles[0]!, x: 0 }] };
-      await frames(3);
+      await frames(5);
       expect(top()).toBeLessThan(0.4);
       // The next square of a drive counts from another middle.
-      live.current = { ...live.current, vehicles: [{ ...live.current.vehicles[0]!, x: 100 }] };
+      live.current = { ...live.current, vehicles: [{ ...live.current.vehicles[0]!, x: 100 }], tick: 0 };
       await show([fence(-300, 10)], third, { x: -300, z: 0 });
+      expect(top()).toBeLessThan(0.4);
+      await frames(6);
       expect(top()).toBeLessThan(0.4);
     } finally {
       await act(async () => { root.unmount(); });

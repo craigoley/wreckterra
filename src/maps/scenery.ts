@@ -37,6 +37,10 @@ export type StreetThing =
   | { kind: Barrier; x: number; z: number; turn: number; long: number; height: number; colour?: string }
   | { kind: "bench" | "stop" | "shelter"; x: number; z: number; turn: number };
 
+export const BENCH_LONG_M = 1.7;
+/** How deep each of them is, from its front to its back. */
+export const DEEP_M: Record<StreetThing["kind"], number> = { fence: 0.08, boards: 0.08, wall: 0.42, hedge: 0.76, bench: 0.56, stop: 0.12, shelter: SHELTER_DEEP_M };
+
 export interface Scenery {
   /** Open water as polygons, outer ring first and islands after it, without the strips where a way crosses. */
   water: Vec2[][][];

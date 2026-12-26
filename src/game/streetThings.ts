@@ -6,13 +6,11 @@
  */
 import { Color, type BufferAttribute, type BufferGeometry } from "three";
 import type { CombatVehicleState } from "../sim/contracts";
-import { SHELTER_DEEP_M, SHELTER_LONG_M, type StreetThing } from "../maps/scenery";
+import { BENCH_LONG_M, DEEP_M, SHELTER_LONG_M, type StreetThing } from "../maps/scenery";
 import { soften } from "./buildingStyle";
+import { carReach } from "./carModel";
 import { MeshBuilder, type V3 } from "./meshBuilder";
 
-/** Half a car's width and length, with a little to spare, so a piece falls when the bumper meets it. */
-const CAR_HALF_WIDE_M = 1.15;
-const CAR_HALF_LONG_M = 2.3;
 const FALL_SECONDS = 0.4;
 /** A piece is thrown this far for each metre a second, and at most so far. */
 const THROW_SECONDS = 0.07;
@@ -20,13 +18,13 @@ const MAX_THROW_M = 2.2;
 /** How high a fallen piece lies: above the pavement, low enough for a car to drive over. */
 const LYING_M = 0.22;
 const CELL_M = 8;
-/** The longest piece reaches less than this from its middle. */
-const REACH_M = 2.5;
+/** The longest piece and the longest car together reach less than this from their middles. */
+const REACH_M = 6;
 
 const USUAL: Record<StreetThing["kind"], string> = { fence: "#3b4146", boards: "#8d6b48", wall: "#a59d8f", hedge: "#3f6b34", bench: "#7a5a3c", stop: "#5d666e", shelter: "#59636b" };
 const SIGN = "#2468b0";
 const GLASS = "#a9c0c8";
-const longOf = (thing: StreetThing): number => ("long" in thing ? thing.long : thing.kind === "shelter" ? SHELTER_LONG_M : thing.kind === "bench" ? 1.7 : 0.4);
+const longOf = (thing: StreetThing): number => ("long" in thing ? thing.long : thing.kind === "shelter" ? SHELTER_LONG_M : thing.kind === "bench" ? BENCH_LONG_M : 0.4);
 
 /** Draw one piece. `u` runs along it, `v` is out of its front, both from its middle. */
 function addThing(thing: StreetThing, index: number, out: MeshBuilder): void {
@@ -82,7 +80,7 @@ function addThing(thing: StreetThing, index: number, out: MeshBuilder): void {
     out.paint(new Color("#eef1f2"));
     for (const v of [-0.06, 0.06]) strip(-0.2, 0.2, 2.42, 2.54, v);
   } else {
-    const [u, v] = [SHELTER_LONG_M / 2, SHELTER_DEEP_M / 2];
+    const [u, v] = [SHELTER_LONG_M / 2, DEEP_M.shelter / 2];
     box(-u, u, 2.3, 2.4, -v, v);
     for (const side of [-u + 0.05, u - 0.05]) for (const end of [-v + 0.05, v - 0.05]) box(side - 0.05, side + 0.05, 0, 2.3, end - 0.05, end + 0.05);
     box(-u + 0.4, u - 0.4, 0.42, 0.5, -v + 0.12, -v + 0.5);
@@ -91,7 +89,7 @@ function addThing(thing: StreetThing, index: number, out: MeshBuilder): void {
   }
 }
 
-type Car = Pick<CombatVehicleState, "x" | "z" | "heading" | "speed" | "airborne">;
+type Car = Pick<CombatVehicleState, "kind" | "role" | "x" | "z" | "heading" | "speed" | "airborne">;
 /** A piece on its way down, or lying there. `x` and `z` say which way it fell, `far` how far it was thrown. */
 interface Fall { x: number; z: number; far: number; seconds: number }
 
@@ -157,17 +155,19 @@ export function createStreetThings(things: readonly StreetThing[]): StreetThings
     }
   };
 
-  /** Whether a piece's middle line lies under a car. */
+  /** Whether a car touches a piece: its bumper, not only its middle. */
   const hit = (thing: StreetThing, car: Car): boolean => {
     const [sin, cos] = [Math.sin(car.heading), Math.cos(car.heading)];
     const half = longOf(thing) / 2;
     const [ux, uz] = [Math.cos(thing.turn) * half, -Math.sin(thing.turn) * half];
     const [dx, dz] = [thing.x - car.x, thing.z - car.z];
-    // Clip the line against the car's sides, in the car's own frame.
+    const { ahead, behind, side } = carReach(car.kind, car.role === "rammer");
+    const thick = DEEP_M[thing.kind] / 2;
+    // Clip the piece's middle line against the car's sides, in the car's own frame.
     let [near, far] = [-1, 1];
-    for (const [middle, reach, most] of [[dx * sin + dz * cos, ux * sin + uz * cos, CAR_HALF_LONG_M], [dx * cos - dz * sin, ux * cos - uz * sin, CAR_HALF_WIDE_M]] as const) {
-      if (Math.abs(reach) < 1e-9) { if (Math.abs(middle) > most) return false; continue; }
-      const [p, q] = [(-most - middle) / reach, (most - middle) / reach];
+    for (const [middle, reach, least, most] of [[dx * sin + dz * cos, ux * sin + uz * cos, -behind - thick, ahead + thick], [dx * cos - dz * sin, ux * cos - uz * sin, -side - thick, side + thick]] as const) {
+      if (Math.abs(reach) < 1e-9) { if (middle < least || middle > most) return false; continue; }
+      const [p, q] = [(least - middle) / reach, (most - middle) / reach];
       near = Math.max(near, Math.min(p, q));
       far = Math.min(far, Math.max(p, q));
     }
@@ -180,7 +180,7 @@ export function createStreetThings(things: readonly StreetThing[]): StreetThings
       let hits = 0;
       for (const car of cars) {
         if (car.airborne > 0) continue;
-        for (const i of nearby(car.x, car.z, CAR_HALF_LONG_M + REACH_M)) {
+        for (const i of nearby(car.x, car.z, REACH_M)) {
           const thing = things[i]!;
           if (falls.has(i) || !hit(thing, car)) continue;
           // The way the car goes; a long piece can only fall over its front or its back.

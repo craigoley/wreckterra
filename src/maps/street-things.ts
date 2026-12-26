@@ -7,7 +7,7 @@
  */
 import { simplifyPathsD } from "clipper2-ts";
 import { closestOnSegment, type Vec2 } from "./city-compiler";
-import { SHELTER_DEEP_M, SHELTER_LONG_M, type Barrier, type StreetThing } from "./scenery";
+import { BENCH_LONG_M, DEEP_M, SHELTER_LONG_M, type Barrier, type StreetThing } from "./scenery";
 import type { LonLat } from "./tile-city";
 
 /** A fence, wall or hedge along its lines, or a bench or bus stop at its point, in degrees. */
@@ -17,15 +17,14 @@ export type MappedStreetThing =
   | { kind: "bench"; id: string; at: LonLat; turn?: number }
   | { kind: "stop"; id: string; at: LonLat; shelter: boolean };
 
-/** What is in the way around a point, asked with a margin in metres. */
+/** What is in the way. */
 export interface Surroundings {
   local(points: readonly LonLat[]): Vec2[];
   inPlay(p: Vec2, margin: number): boolean;
-  onStreet(p: Vec2, margin: number): boolean;
-  built(p: Vec2, margin: number): boolean;
-  wet(p: Vec2): boolean;
-  /** The spot at the kerb nearest to a point. */
-  atKerb(p: Vec2): { at: Vec2 } | null;
+  /** Whether the strip along a line of a few metres, `beside` wide on both sides, is clear of every street, building and water. */
+  clear(a: Vec2, b: Vec2, beside: number): boolean;
+  /** The spot at the kerb nearest to a point; null when there is no street beside it or no room. */
+  atKerb(p: Vec2): Vec2 | null;
   /** The way to the nearest street, in radians. */
   toStreet(p: Vec2): number;
 }
@@ -49,6 +48,9 @@ const USUAL_HEIGHT_M: Record<Barrier, number> = { fence: 1.3, boards: 1.6, wall:
 /** A shelter stands this far behind the kerb. */
 const SHELTER_BACK_M = 1.3;
 
+/** Clear ground around everything. It covers what rounding to a centimetre moves. */
+const SPARE_M = 0.05;
+
 const cm = (v: number): number => Math.round(v * 100) / 100;
 const nearest = <T extends { x: number; z: number }>(found: T[], most: number): T[] => found.map((t) => ({ t, d: Math.hypot(t.x, t.z) })).sort((a, b) => a.d - b.d).slice(0, most).map(({ t }) => t);
 
@@ -57,8 +59,12 @@ const straighten = (line: readonly Vec2[]): Vec2[] => (line.length < 3 ? [...lin
 
 /** Cut and place everything on open ground, clear of streets, buildings and water. */
 export function placeStreetThings(mapped: readonly MappedStreetThing[], around: Surroundings): StreetThing[] {
-  const { local, inPlay, onStreet, built, wet, atKerb, toStreet } = around;
-  const free = (p: Vec2, margin: number): boolean => inPlay(p, THINGS_VIEW_M) && !onStreet(p, margin) && !built(p, margin) && !wet(p);
+  const { local, inPlay, clear, atKerb, toStreet } = around;
+  /** Whether there is room for a thing of this length and depth, turned as it stands. */
+  const room = ([x, z]: Vec2, turn: number, long: number, deep: number): boolean => {
+    const [ux, uz] = [(Math.cos(turn) * long) / 2, (-Math.sin(turn) * long) / 2];
+    return inPlay([x, z], THINGS_VIEW_M) && clear([x - ux, z - uz], [x + ux, z + uz], deep / 2 + SPARE_M);
+  };
 
   const barriers: StreetThing[] = [];
   // A fence at a tile's edge is in both tiles, each time cut a little past the edge.
@@ -76,7 +82,7 @@ export function placeStreetThings(mapped: readonly MappedStreetThing[], around: 
       const at = (k: number): Vec2 => [p[0] + ((q[0] - p[0]) * k) / count, p[1] + ((q[1] - p[1]) * k) / count];
       for (let k = 0; k < count; k += 1) {
         const [a, middle, b] = [at(k), at(k + 0.5), at(k + 1)];
-        if (![a, middle, b].every((point) => free(point, 0.1))) continue;
+        if (!inPlay(middle, THINGS_VIEW_M) || !clear(a, b, DEEP_M[f.type] / 2 + SPARE_M)) continue;
         if (before.some((other) => { const c = closestOnSegment(middle, other.a, other.b); return Math.hypot(c[0] - middle[0], c[1] - middle[1]) < 0.3; })) continue;
         now.push({ a, b });
         barriers.push({ kind: f.type, x: cm(middle[0]), z: cm(middle[1]), turn: cm(Math.atan2(-(b[1] - a[1]), b[0] - a[0])), long: cm(length / count), height, ...(f.colour ? { colour: f.colour } : {}) });
@@ -90,23 +96,24 @@ export function placeStreetThings(mapped: readonly MappedStreetThing[], around: 
   const benches = mapped.flatMap((f): StreetThing[] => {
     if (f.kind !== "bench" || !once(f.id)) return [];
     const p = local([f.at])[0]!;
-    return free(p, 0.5) ? [{ kind: "bench", x: p[0], z: p[1], turn: cm(f.turn ?? toStreet(p)) }] : [];
+    if (!inPlay(p, THINGS_VIEW_M)) return [];
+    const turn = cm(f.turn ?? toStreet(p));
+    return room(p, turn, BENCH_LONG_M, DEEP_M.bench) ? [{ kind: "bench", x: p[0], z: p[1], turn }] : [];
   });
   const stops = mapped.flatMap((f): StreetThing[] => {
     if (f.kind !== "stop" || !once(f.id)) return [];
     const p = local([f.at])[0]!;
     if (!inPlay(p, THINGS_VIEW_M)) return [];
-    const kerb = atKerb(p)?.at;
+    const kerb = atKerb(p);
     if (!kerb) return [];
     const turn = toStreet(kerb);
     const pole: StreetThing = { kind: "stop", x: kerb[0], z: kerb[1], turn: cm(turn) };
     if (!f.shelter) return [pole];
     // The open side of a shelter faces the street. Where it has no room, the pole alone stands.
     const [ox, oz] = [Math.sin(turn), Math.cos(turn)];
-    const spot = (along: number, back: number): Vec2 => [kerb[0] + oz * along - ox * back, kerb[1] - ox * along - oz * back];
-    const middle = spot(SHELTER_LONG_M / 2 + 0.6, SHELTER_BACK_M);
-    const corners = [-1, 1].flatMap((side) => [-1, 1].map((end) => spot(SHELTER_LONG_M / 2 + 0.6 + (end * SHELTER_LONG_M) / 2, SHELTER_BACK_M + (side * SHELTER_DEEP_M) / 2)));
-    return [middle, ...corners].every((q) => free(q, 0)) ? [pole, { kind: "shelter", x: cm(middle[0]), z: cm(middle[1]), turn: cm(turn) }] : [pole];
+    const [along, back] = [SHELTER_LONG_M / 2 + 0.6, SHELTER_BACK_M];
+    const middle: Vec2 = [cm(kerb[0] + oz * along - ox * back), cm(kerb[1] - ox * along - oz * back)];
+    return room(middle, cm(turn), SHELTER_LONG_M, DEEP_M.shelter) ? [pole, { kind: "shelter", x: middle[0], z: middle[1], turn: cm(turn) }] : [pole];
   });
   return [...nearest(barriers, MAX_BARRIERS), ...nearest(benches, MAX_BENCHES), ...nearest(stops, MAX_STOPS)];
 }

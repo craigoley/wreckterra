@@ -60,6 +60,8 @@ const MAX_LIGHTS = 120;
 /** Lights nearer to each other than this belong to one crossing. */
 const LIGHTS_APART_M = 6;
 const KERB_M = 0.7;
+/** A bus stop is mapped on the pavement, up to this far from the street as the game draws it. */
+const STOP_REACH_M = 10;
 /** The corner of a crossing is no farther than this from its middle. */
 const CORNER_M = 24;
 /** How far past the play square open ground is drawn. */
@@ -193,6 +195,14 @@ function nearBoxes<T>(items: readonly T[], box: (item: T) => readonly [number, n
     }
   }
   return ([x, z]) => cells.get(`${cell(x)},${cell(z)}`) ?? [];
+}
+
+/** How near two straight lines come to each other; 0 where they cross. */
+function apart(a: Vec2, b: Vec2, c: Vec2, d: Vec2): number {
+  const side = (p: Vec2, q: Vec2, r: Vec2): number => Math.sign((q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]));
+  if (side(a, b, c) * side(a, b, d) < 0 && side(c, d, a) * side(c, d, b) < 0) return 0;
+  const to = (p: Vec2, q: Vec2, r: Vec2): number => { const on = closestOnSegment(p, q, r); return Math.hypot(on[0] - p[0], on[1] - p[1]); };
+  return Math.min(to(a, c, d), to(b, c, d), to(c, a, b), to(d, a, b));
 }
 
 /** The middle line of a bridge's outline, along its longest wall. */
@@ -419,6 +429,7 @@ export function buildScenery(input: SceneryInput): { scenery: Scenery; trees: Ve
   }
 
   /* ---- lamps and traffic lights, at the kerb */
+  const free = (q: Vec2): boolean => inPlay(q, 60) && !onStreet(q, KERB_M - 0.1) && !built(q, 0.2) && !inWater(q);
   const atKerb = (p: Vec2): { at: Vec2; turn: number } | null => {
     let near = Infinity, at = p, turn = 0;
     for (const g of segments) {
@@ -434,7 +445,6 @@ export function buildScenery(input: SceneryInput): { scenery: Scenery; trees: Ve
       at = d - g.half < KERB_M ? round2([c[0] - uz * side * out, c[1] + ux * side * out]) : p;
       turn = cm(Math.atan2(ux, uz));
     }
-    const free = (q: Vec2): boolean => inPlay(q, 60) && !onStreet(q, KERB_M - 0.1) && !built(q, 0.2) && !inWater(q);
     if (free(at)) return { at, turn };
     // In the middle of a crossing the kerb of one street lies on the other: take the nearest corner.
     let corner: { at: Vec2; turn: number } | null = null;
@@ -468,7 +478,28 @@ export function buildScenery(input: SceneryInput): { scenery: Scenery; trees: Ve
 
   /* ---- fences, walls, benches and bus stops */
   const street = things.filter((f): f is MappedStreetThing => f.kind === "barrier" || f.kind === "bench" || f.kind === "stop");
-  const small = placeStreetThings(street, { local, inPlay, onStreet, built, atKerb, toStreet, wet: (p) => inWater(p) || onWetSand(p) });
+  const shoresNear = nearBoxes([...water, ...(shore?.wet ?? [])].flatMap((polygon) => polygon.flatMap((ring) => ring.map((a, i) => ({ a, b: ring[(i + 1) % ring.length]! })))), ({ a, b }) => boxOf([a, b]));
+  const clear = (a: Vec2, b: Vec2, beside: number): boolean => {
+    const middle: Vec2 = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+    const [x0, z0, x1, z1] = boxOf([a, b]);
+    const reaches = (c: Vec2, d: Vec2, by: number): boolean => Math.min(c[0], d[0]) < x1 + by && Math.max(c[0], d[0]) > x0 - by && Math.min(c[1], d[1]) < z1 + by && Math.max(c[1], d[1]) > z0 - by && apart(a, b, c, d) < by;
+    return !streetsNear(middle).some((s) => reaches(s.a, s.b, s.half + beside))
+      && !housesNear(middle).some(({ b: { footprint }, box }) => meets(box, [x0 - beside, z0 - beside, x1 + beside, z1 + beside]) && (pointInRing(a, footprint) || footprint.some((c, i) => reaches(c, footprint[(i + 1) % footprint.length]!, beside))))
+      && !shoresNear(middle).some((edge) => reaches(edge.a, edge.b, beside)) && !inWater(a) && !onWetSand(a);
+  };
+  /** The nearest kerb with room for a bus stop. Between two carriageways the nearest one can lie on the other street. */
+  const stopAt = (p: Vec2): Vec2 | null => {
+    const kerbs = segments.flatMap((g) => {
+      const c = closestOnSegment(p, g.a, g.b);
+      const d = Math.hypot(p[0] - c[0], p[1] - c[1]);
+      if (d - g.half > STOP_REACH_M) return [];
+      const [out, length] = [g.half + KERB_M, Math.hypot(g.b[0] - g.a[0], g.b[1] - g.a[1]) || 1];
+      return [1, -1].map((side): Vec2 => round2([c[0] - ((g.b[1] - g.a[1]) / length) * side * out, c[1] + ((g.b[0] - g.a[0]) / length) * side * out]));
+    }).map((at) => ({ at, d: Math.hypot(at[0] - p[0], at[1] - p[1]) })).sort((a, b) => a.d - b.d);
+    // In the middle of a crossing the kerb is round the corner.
+    return kerbs.find(({ at }) => free(at))?.at ?? (onStreet(p, 0) ? atKerb(p)?.at ?? null : null);
+  };
+  const small = placeStreetThings(street, { local, inPlay, clear, toStreet, atKerb: stopAt });
 
   /* ---- open ground, each kind clear of those on top of it */
   const ground: { kind: GroundKind; polygons: Vec2[][][] }[] = [];

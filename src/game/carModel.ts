@@ -22,6 +22,12 @@ export const WHEEL_RADIUS = 0.47;
 export const WHEEL_SPOTS: readonly [number, number][] = [[-1.02, 1.45], [1.02, 1.45], [-1.02, -1.45], [1.02, -1.45]];
 export const carScale = (kind: string): [number, number, number] => (kind === "voltage" ? [0.94, 0.9, 1.05] : kind === "rivet" ? [1.16, 1.14, 1] : [1, 1, 1]);
 
+/** How far a car reaches from its middle, in metres: ahead with its bumper or ram, behind, and to each side. */
+export function carReach(kind: string, rammer = false): { ahead: number; behind: number; side: number } {
+  const [wide, , long] = carScale(kind);
+  return { ahead: (kind === "rivet" && !rammer ? 2.98 : 2.95) * long, behind: 2.55 * long, side: (rammer ? 1.5 : 1.21) * wide };
+}
+
 /** Collects painted parts and merges them into one flat-shaded geometry. */
 class Painter {
   private readonly positions: number[] = [];

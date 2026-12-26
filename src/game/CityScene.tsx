@@ -378,15 +378,24 @@ export function StreetThings({ things = NOTHING, match, live, shift, material }:
   useEffect(() => () => pieces.dispose(), [pieces]);
   const calm = useMemo(wantsCalm, []);
   const before = useRef({ match, pieces });
+  const tick = useRef(-1);
   useLayoutEffect(() => {
     const last = before.current;
     before.current = { match, pieces };
     if (last.match === match) return;
+    // The next match has a clock of its own.
+    tick.current = -1;
     // A drive goes on into the next square, where part of this one is seen again.
     if (shift) last.pieces.carryTo(pieces, shift);
     else pieces.stand();
   }, [match, pieces, shift]);
-  useFrame((_, delta) => { pieces.update(live.current.vehicles, Math.min(delta, 0.1), calm); });
+  useFrame((_, delta) => {
+    const now = live.current;
+    // A restart keeps the match and winds its clock back.
+    if (now.tick < tick.current) pieces.stand();
+    tick.current = now.tick;
+    pieces.update(now.vehicles, Math.min(delta, 0.1), calm);
+  });
   if (!pieces.geometry) return null;
   return <mesh geometry={pieces.geometry} material={material} castShadow receiveShadow dispose={null} />;
 }
