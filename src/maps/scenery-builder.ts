@@ -66,7 +66,7 @@ const MIN_RUN_M = 12;
 const ALONG_COS = Math.cos(Math.PI / 6);
 /** Streets nearer to each other than this are the carriageways of one boulevard, and a canal runs under both and what is between them. */
 const MEDIAN_M = 24;
-/** A canal that shows for less than that, and runs into no mapped water, is a puddle with a wall around it. */
+/** A canal that shows for less than that between two streets, and runs into no mapped water, is a puddle with a wall around it. */
 const PUDDLE_M2 = MEDIAN_M * LINE_WIDTH_M.canal;
 /** Measured from street to street between points of a line in steps, each up to a step in from the edge. */
 const GAP_M = MEDIAN_M + 2 * LINE_STEP_M;
@@ -421,8 +421,9 @@ export function buildScenery(input: SceneryInput): { scenery: Scenery; trees: Ve
         // Only the mapped water that a line runs into is joined to it. All other mapped water stays just as it is without the lines.
         const joined = new Set(water.filter((polygon) => intersectD(toPaths(polygon), added, FillRule.NonZero, PRECISION).length > 0));
         const shores = toPaths([...joined].flat());
+        const meetsStreets = (outer: Vec2[]): number => ringsOf(intersectD(grow(toPaths([outer]), RIM_M), across, FillRule.NonZero, PRECISION)).filter((ring) => signedArea(ring) > 0).length;
         const fresh = polygonsOf(unionD([...shores, ...added], FillRule.NonZero, PRECISION), minHole)
-          .filter((polygon) => signedArea(polygon[0]!) >= PUDDLE_M2 || (shores.length > 0 && intersectD(toPaths(polygon), shores, FillRule.NonZero, PRECISION).length > 0));
+          .filter((polygon) => signedArea(polygon[0]!) >= PUDDLE_M2 || meetsStreets(polygon[0]!) < 2 || (shores.length > 0 && intersectD(toPaths(polygon), shores, FillRule.NonZero, PRECISION).length > 0));
         water = [...water.filter((polygon) => !joined.has(polygon)), ...fresh];
       }
       const all = toPaths(water.flat());

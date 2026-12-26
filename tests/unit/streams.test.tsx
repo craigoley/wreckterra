@@ -85,6 +85,16 @@ describe("water that the map holds only as a line", () => {
     }
   });
 
+  it("shows a short canal between two pipes on both sides of the street that crosses it, and it stops a car there", () => {
+    for (const kind of ["canal", "river"]) for (const reach of [20, 24, 30]) {
+      const city = build([water(kind, [[0, -300], [0, -reach]], { brunnel: "tunnel" }), water(kind, [[0, -reach], [0, reach]]), water(kind, [[0, reach], [0, 300]], { brunnel: "tunnel" })]);
+      const { water: open, decks } = city.scenery!;
+      expect(open, `${kind}, ${2 * reach} m`).toHaveLength(2);
+      expect(decks).toHaveLength(1);
+      expect(drive(city, reach - 5, 6).x, `${kind}, ${2 * reach} m`).toBeLessThan(0);
+    }
+  });
+
   it("lets a car through a stream, a ditch and a drain without slowing it, and gives them soft banks instead of walls", () => {
     const dry = drive(build([]), 100, 5);
     for (const kind of ["stream", "ditch", "drain"]) {
