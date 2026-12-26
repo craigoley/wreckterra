@@ -26,6 +26,7 @@
     - public/maps/shibuya/city.json
     - public/maps/shibuya/NOTICE.txt
     - tests/unit/elevated-railways.test.tsx
+    - tests/unit/pinned-cities.test.ts
   status: queued
   attempts: 0
   rationale: |
@@ -71,6 +72,7 @@
        - "WRECK-T72: an elevated railway on the map becomes a deck on columns at the kerbs": a hand-built snapshot with a two-way street, a cross street, and railways passed as options: a railway=subway way tagged bridge=viaduct, layer=2 along the street's centre line gives exactly one Railway with clearance 6.5, whose columns all stand at least width / 2 from the street's centre line and none inside the cross street's carriageway. The same way with tunnel=yes, with layer=-1, with no bridge and no layer, or tagged railway=platform or railway=abandoned gives none. A compile without options.railways has no `railways` key and serializes to the same bytes as before this task. Two compiles give the same bytes.
        - "WRECK-T72: The Loop and Shibuya carry their real elevated railways": each of public/maps/chicago-loop and public/maps/shibuya holds a railways.osm.json whose elements match its SHA-256 and whose NOTICE.txt names that SHA-256. parseCity of each committed city.json has at least one railway, and The Loop has one whose points lie within 15 m of, and run along, the road named Wabash Avenue. Midtown and Downtown San Francisco city.json parse to `railways: []`. A city file with a NaN railway point is refused. A seeded Loop match gives the same final snapshot with and without its railways.
        - "WRECK-T72: the city scene draws The Loop's elevated railway in two draw calls above the camera": rendering the city scene for the committed Chicago city.json adds exactly one deck Mesh and one column InstancedMesh whose count equals the sum of its railways' columns. The deck's lowest vertex is at least DECK_CLEARANCE_M, which is above CAMERA.upFar plus CAMERA.uprightReach. Rendering Midtown adds neither.
+    9. tests/unit/pinned-cities.test.ts: "WRECK-T19: every pinned tour city is a SHA-verified OpenStreetMap extract" compiles each city again and compares it with the committed city.json. Pass it the city's railways.osm.json when that file exists, as compile() does. Change nothing else in it: without this, step 2 makes it fail.
   acceptance:
     - claim: "invariant:pinned-city-bytes — every pinned tour city is still a SHA-verified extract whose city.json is exactly the compiler's output"
       kind: guard
