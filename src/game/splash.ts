@@ -10,8 +10,12 @@ export const SPLASH_SPEED = 3;
 export const SPLASH_DROPS = 16;
 export const SPRAY_DROPS = 4;
 
-/** Finds where a car that drove straight from `a` to `b` was in the water: at `b` if it is there still, or between where it went in and came out. */
-export type Fords = (a: Vec2, b: Vec2) => { at: Vec2; still: boolean } | null;
+/** One stretch of water on a car's way: its middle, whether the way began in it, and whether it ended there. */
+export interface Dip { at: Vec2; begun: boolean; still: boolean }
+/** The stretches of water on the straight way from `a` to `b`, in order. A slow phone draws so seldom that one way can lead through two ditches. */
+export type Fords = (a: Vec2, b: Vec2) => readonly Dip[];
+
+const DRY: readonly Dip[] = [];
 
 /** Built once for a place, and asked for every car in every frame. */
 export function createFords(water: readonly Vec2[][][] = []): Fords {
@@ -20,24 +24,30 @@ export function createFords(water: readonly Vec2[][][] = []): Fords {
     return { rings, minX: Math.min(...xs), maxX: Math.max(...xs), minZ: Math.min(...zs), maxZ: Math.max(...zs) };
   });
   return (a, b) => {
-    let [first, last] = [Infinity, -Infinity];
+    const near = shapes.filter(({ minX, maxX, minZ, maxZ }) => Math.max(a[0], b[0]) >= minX && Math.min(a[0], b[0]) <= maxX && Math.max(a[1], b[1]) >= minZ && Math.min(a[1], b[1]) <= maxZ);
+    if (near.length === 0) return DRY;
     const [dx, dz] = [b[0] - a[0], b[1] - a[1]];
-    for (const { rings, minX, maxX, minZ, maxZ } of shapes) {
-      if (Math.max(a[0], b[0]) < minX || Math.min(a[0], b[0]) > maxX || Math.max(a[1], b[1]) < minZ || Math.min(a[1], b[1]) > maxZ) continue;
-      if (pointInRing(b, rings[0]!) && !rings.slice(1).some((hole) => pointInRing(b, hole))) return { at: b, still: true };
-      for (const ring of rings) for (let i = 0; i < ring.length; i += 1) {
-        const [c, d] = [ring[i]!, ring[(i + 1) % ring.length]!];
-        const [ex, ez] = [d[0] - c[0], d[1] - c[1]];
-        const cross = dx * ez - dz * ex;
-        if (cross === 0) continue;
-        const t = ((c[0] - a[0]) * ez - (c[1] - a[1]) * ex) / cross;
-        const u = ((c[0] - a[0]) * dz - (c[1] - a[1]) * dx) / cross;
-        if (t < 0 || t > 1 || u < 0 || u > 1) continue;
-        first = Math.min(first, t);
-        last = Math.max(last, t);
-      }
+    const at = (t: number): Vec2 => [a[0] + dx * t, a[1] + dz * t];
+    const edges = [0, 1];
+    for (const { rings } of near) for (const ring of rings) for (let i = 0; i < ring.length; i += 1) {
+      const [c, d] = [ring[i]!, ring[(i + 1) % ring.length]!];
+      const [ex, ez] = [d[0] - c[0], d[1] - c[1]];
+      const cross = dx * ez - dz * ex;
+      if (cross === 0) continue;
+      const t = ((c[0] - a[0]) * ez - (c[1] - a[1]) * ex) / cross;
+      const u = ((c[0] - a[0]) * dz - (c[1] - a[1]) * dx) / cross;
+      if (t > 0 && t < 1 && u >= 0 && u <= 1) edges.push(t);
     }
-    const t = (first + last) / 2;
-    return last < 0 ? null : { at: [a[0] + dx * t, a[1] + dz * t], still: false };
+    edges.sort((p, q) => p - q);
+    // Between two edges the way is all wet or all dry.
+    const wet: [number, number][] = [];
+    for (let i = 1; i < edges.length; i += 1) {
+      const [from, to] = [edges[i - 1]!, edges[i]!];
+      const p = at((from + to) / 2);
+      if (from === to || !near.some(({ rings }) => pointInRing(p, rings[0]!) && !rings.slice(1).some((hole) => pointInRing(p, hole)))) continue;
+      const last = wet[wet.length - 1];
+      if (last && last[1] === from) last[1] = to; else wet.push([from, to]);
+    }
+    return wet.map(([from, to]) => ({ at: at((from + to) / 2), begun: from === 0, still: to === 1 }));
   };
 }

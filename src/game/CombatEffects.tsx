@@ -298,8 +298,11 @@ function carEffects(fx: Fx, car: CombatVehicleState, tick: number, onBeat: boole
     }
     // All of the way since the last frame counts, or a fast car on a slow phone would miss a ditch. In the air there is no water.
     const here: Vec2 = [car.x, car.z];
-    const ford = car.airborne <= 0 && Math.abs(car.speed) > SPLASH_SPEED ? fords(was && was.airborne <= 0 ? [was.x, was.z] : here, here) : null;
-    if (ford && was && !(was.wet && !ford.still)) splash(fx, car, ford.at, was.wet ? (onBeat ? SPRAY_DROPS : 0) : SPLASH_DROPS);
+    const dips = car.airborne <= 0 && Math.abs(car.speed) > SPLASH_SPEED ? fords(was && was.airborne <= 0 ? [was.x, was.z] : here, here) : [];
+    if (was) for (const dip of dips) {
+      if (!dip.begun || !was.wet) splash(fx, car, dip.at, SPLASH_DROPS);
+      else if (dip.still && onBeat) splash(fx, car, dip.at, SPRAY_DROPS);
+    }
     let rubber = was?.rubber ?? null;
     if (was) {
       const here: Spot = { x: car.x, z: car.z, heading: car.heading };
@@ -321,7 +324,7 @@ function carEffects(fx: Fx, car: CombatVehicleState, tick: number, onBeat: boole
         }
       }
     }
-    fx.trails.set(car.playerId, { x: car.x, z: car.z, heading: car.heading, rubber, tick, airborne: car.airborne, wet: ford?.still === true });
+    fx.trails.set(car.playerId, { x: car.x, z: car.z, heading: car.heading, rubber, tick, airborne: car.airborne, wet: dips.some((dip) => dip.still) });
     return;
   }
   if (car.wreckedTick === null || !onBeat) return;

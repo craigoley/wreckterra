@@ -123,6 +123,16 @@ describe("water that the map holds only as a line", () => {
     // Eight metres past the end is a gap in the map, not a stream.
     expect(build([river, water("river", [[3, -280], [3, -2]])]).scenery).toEqual(alone);
     const lake = shape("water", box(0, 200, 20, 60), { class: "lake" });
+    // Not even an island too small to show, when there is a ditch or a canal somewhere else.
+    const pond: TileFeature = { ...shape("water", box(-60, -150, 30, 30), { class: "pond" }), islands: [[box(-60, -150, 0.86, 0.86).map(ll)]] };
+    const { water: calm, banks: calmBanks } = build([pond]).scenery!;
+    expect(calm).toHaveLength(1);
+    const ditch = build([pond, water("ditch", northToSouth(80))]).scenery!;
+    expect(ditch.water).toEqual(calm);
+    expect(ditch.banks).toEqual(calmBanks);
+    const canal = build([pond, water("canal", northToSouth(80))]).scenery!;
+    expect(canal.water.find((polygon) => within([-60, -160], [polygon]))).toHaveLength(1);
+    expect(within([-60, -150], canal.water)).toBe(true);
     const joined = build([lake, water("canal", [[0, 40], [0, 200]])]).scenery!;
     expect(joined.water).toHaveLength(1);
     expect(within([0, 60], joined.water) && within([0, 141], joined.water) && within([15, 200], joined.water)).toBe(true);
@@ -179,7 +189,17 @@ describe("water that the map holds only as a line", () => {
       const { water: open } = build([way([[-300, beside], [300, beside]], { class: "secondary" }), water("canal", northToSouth(0))]).scenery!;
       expect(within([0, beside + 40], open) && within([0, -40], open)).toBe(true);
       expect(open, `a median of ${median} m`).toHaveLength(2);
+      // The same at a slant, down to 35 degrees.
+      for (const slope of [0.7, 1, 2]) {
+        const middle = beside / 2;
+        const slanted = build([way([[-300, beside], [300, beside]], { class: "secondary" }), water("canal", [[-(200 + middle) / slope, -200], [(200 - middle) / slope, 200]])]).scenery!.water;
+        expect(within([-(middle + 60) / slope, -60], slanted) && within([(60) / slope, middle + 60], slanted)).toBe(true);
+        for (const p of slanted.flat(2)) expect(p[1] < 0 || p[1] > beside, `a median of ${median} m at ${slope}: ${p.join()}`).toBe(true);
+      }
     }
+    // A block of houses is no median, and a canal beside a street is seen between two others.
+    const block = build([way([[-300, 70], [300, 70]], { class: "secondary" }), water("canal", northToSouth(0))]).scenery!.water;
+    expect(within([0, 35], block)).toBe(true);
   });
 
   it("reads the lines from the waterway layer of a map tile", () => {
@@ -240,11 +260,11 @@ describe("water that the map holds only as a line", () => {
 describe("the splash of a car in a stream", () => {
   const stream: Vec2[][][] = [[box(0, 0, 1.4, 50).slice(0, -1)]];
   const PLAYER = { playerId: PLAYER_ID, alive: true, health: 100, maxHealth: 100, boost: 0, airborne: 0, z: 0, heading: Math.PI / 2 };
-  function open(cars = 1) {
+  function open(cars = 1, fords = stream) {
     vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
     vi.spyOn(console, "error").mockImplementation(() => {}); // React does not know the names of three's own elements
     const live = { current: { tick: 0, vehicles: [], missiles: [], match: { status: "running" } } as unknown as CombatSnapshot };
-    render(<CombatEffects live={live} bus={{ current: { events: [] } }} fords={stream} />);
+    render(<CombatEffects live={live} bus={{ current: { events: [] } }} fords={fords} />);
     const [smoke] = made.particles.slice(-2) as ReturnType<typeof createParticles>[];
     const drops = vi.spyOn(smoke!, "spawn");
     let tick = 0;
@@ -286,6 +306,16 @@ describe("the splash of a car in a stream", () => {
     expect((() => { const { frame } = open(); frame(-3); return frame(0, 1); })()).toHaveLength(0);
   });
 
+  it("shows twice when one frame takes a car out of one ditch and through the next", () => {
+    const ditches = [0, 2.6].map((x) => [box(x, 0, 0.7, 50).slice(0, -1)]);
+    const { frame } = open(1, ditches);
+    frame(-2);
+    frame(0.3);
+    const drops = frame(4.1, 57.6, {}, 4);
+    expect(drops.length).toBeGreaterThan(8);
+    expect(Math.abs(drops.reduce((sum, d) => sum + d.x, 0) / drops.length - 2.6)).toBeLessThan(1);
+  });
+
   it("costs a phone no more than dust does, however many cars drive along a stream", () => {
     const { frame } = open(8);
     frame(-3);
@@ -298,8 +328,8 @@ describe("the splash of a car in a stream", () => {
   it("knows the islands in a stream, and a place without one", () => {
     const fords = createFords([[box(0, 0, 10, 10).slice(0, -1), box(0, 0, 2, 2).slice(0, -1)]]);
     const stand = (x: number, z: number) => fords([x, z], [x, z]);
-    expect([stand(5, 5), stand(0, 0), stand(20, 0)]).toEqual([{ at: [5, 5], still: true }, null, null]);
-    expect(fords([-12, 0], [12, 0])).toEqual({ at: [0, 0], still: false });
-    expect(createFords()([0, 0], [9, 9])).toBeNull();
+    expect([stand(5, 5), stand(0, 0), stand(20, 0)]).toEqual([[{ at: [5, 5], begun: true, still: true }], [], []]);
+    expect(fords([-12, 0], [12, 0])).toEqual([-6, 6].map((x) => ({ at: [expect.closeTo(x), 0], begun: false, still: false })));
+    expect(createFords()([0, 0], [9, 9])).toEqual([]);
   });
 });

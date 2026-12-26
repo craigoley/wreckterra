@@ -64,7 +64,9 @@ const LINE_STEP_M = 2;
 const MIN_RUN_M = 12;
 /** A line that keeps to within 30 degrees of the street it lies under runs along it, however short that is. Others cross it. */
 const ALONG_COS = Math.cos(Math.PI / 6);
-/** A canal that shows for less than this between two streets, as between the carriageways of a boulevard, runs under both. */
+/** So a line that does cross covers at most twice the way that is straight across. */
+const SKEW = 2;
+/** Streets nearer to each other than this are the carriageways of one boulevard, and a canal runs under both and what is between them. */
 const MEDIAN_M = 24;
 /** A house of this size still stands dry in the middle of a canal. */
 const MIN_HOUSE_M2 = 0.25;
@@ -324,6 +326,12 @@ export function buildScenery(input: SceneryInput): { scenery: Scenery; trees: Ve
       return Math.hypot(c[0] - p[0], c[1] - p[1]) < s.half + SIDEWALK_WIDTH_M;
     });
   }
+  /** How far it is straight across from the street that `a` lies on to the one that `b` lies on. */
+  function acrossStreets(a: Vec2, b: Vec2): number {
+    const [dx, dz] = [b[0] - a[0], b[1] - a[1]];
+    return Math.max(0, ...[a, b].flatMap((p) => streetsNear(p).filter((s) => { const c = closestOnSegment(p, s.a, s.b); return Math.hypot(c[0] - p[0], c[1] - p[1]) < s.half + SIDEWALK_WIDTH_M; })
+      .map((s) => Math.abs(dx * (s.b[1] - s.a[1]) - dz * (s.b[0] - s.a[0])) / (Math.hypot(s.b[0] - s.a[0], s.b[1] - s.a[1]) || 1))));
+  }
   /** The strips of the water that the map holds only as a line: where it lies in the open and not in `mapped` water. */
   function lineWater(mapped: readonly Vec2[][]): { deep: PathsD; ford: PathsD } {
     const ways: Record<WaterLine, Vec2[][]> = { river: [], canal: [], stream: [], ditch: [] };
@@ -343,7 +351,11 @@ export function buildScenery(input: SceneryInput): { scenery: Scenery; trees: Ve
         stretches(run, (p, i) => alongStreet(p, run[Math.max(0, i - 1)]!, run[Math.min(run.length - 1, i + 1)]!)).forEach(hide);
         if (kind === "canal" || kind === "river") {
           const streets = stretches(run, (p) => onStreet(p, SIDEWALK_WIDTH_M));
-          streets.slice(1).forEach(([next], i) => { const gap = [streets[i]![1], next] as const; if (lengthOf(run.slice(...gap)) < MEDIAN_M) hide(gap); });
+          streets.slice(1).forEach(([next], i) => {
+            const last = streets[i]![1] - 1;
+            // Both points lie on the streets, up to a step in from the edge.
+            if (lengthOf(run.slice(last, next + 1)) < SKEW * (MEDIAN_M + 2 * LINE_STEP_M) && acrossStreets(run[last]!, run[next]!) < MEDIAN_M + 2 * LINE_STEP_M) hide([last + 1, next]);
+          });
         }
         for (const [i, k] of stretches(run, (_, at) => !hidden.has(at))) if (k - i > 1) ways[kind].push(run.slice(i, k));
       }
@@ -387,8 +399,11 @@ export function buildScenery(input: SceneryInput): { scenery: Scenery; trees: Ve
       const open = (paths: PathsD, kind: "ford" | "deep"): PathsD => grow(grow(paths, -THIN_M[kind]), THIN_M[kind]);
       const pieces = (paths: PathsD, kind: "ford" | "deep"): PathsD => { const areas = ringsOf(paths).map(signedArea); return paths.filter((_, i) => areas[i]! < 0 || areas[i]! >= MIN_PIECE_M2[kind]); };
       const deep = clip(less(lines.deep, houses));
+      // Mapped water stays as it is without the lines. Only houses leave holes as small as `minHole`.
+      const mappedWater = wide.filter((path) => { const area = signedArea(path.map((p): Vec2 => [p.x, p.y])); return area > 0 || -area >= MIN_WATER_M2; });
       // Shrunk and grown again its corners are rounded, so it is cut once more where it would lie on a street.
-      const all = unionD([...wide, ...pieces(less(open(less(deep, across), "deep"), across, houses), "deep")], FillRule.NonZero, PRECISION);
+      const added = pieces(less(open(less(deep, across), "deep"), across, houses), "deep");
+      const all = added.length > 0 ? unionD([...mappedWater, ...added], FillRule.NonZero, PRECISION) : mappedWater;
       const ford = clip(less(lines.ford, houses));
       const narrow = pieces(less(open(less(ford, all, across), "ford"), all, across, houses), "ford");
       water = polygonsOf(all, minHole);
