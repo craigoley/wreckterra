@@ -5,7 +5,7 @@
 import { Color } from "three";
 import type { BuildingPart, RoofShape, Skin } from "../maps/building-look";
 import { pointInRing, type Building, type Vec2 } from "../maps/city-compiler";
-import { buildingStyle, footprintArea, type BuildingStyle, type regionStyle } from "./buildingStyle";
+import { buildingStyle, footprintArea, soften, type BuildingStyle, type regionStyle } from "./buildingStyle";
 import type { CityLook } from "./cityLook";
 import { BAY_WIDTH_M, DOOR_FLOOR_M, FLOOR_HEIGHT_M, GROUND_FLOOR_M, STREET_KINDS, WALL_KINDS } from "./cityMaterials";
 import { MeshBuilder, type V2, type V3 } from "./meshBuilder";
@@ -116,6 +116,8 @@ function riseOf(shape: RoofShape, body: number, across: number, mapped: number |
 
 /** A spot of bare wall in every wall texture. */
 const PLAIN: V2 = [0, 0.1];
+/** How much taller than usual the storeys of a public building are. */
+const LOFTY = 1.6;
 const PARAPET_M = 0.8;
 /** Walls shorter than this are corners and piers: they get wall, not a squeezed window. */
 const NARROW_M = 1.5;
@@ -168,7 +170,7 @@ function addBody({ ring, from, to, skin, id }: Body, style: BuildingStyle, out: 
   const base = atStreet ? Math.min(eave, from + band) : from;
   // Tall windows take two floors each, so those walls have an even number of them.
   const step = style.walls === "arched" ? 2 : 1;
-  const floors = step * Math.max(1, Math.round((eave - base) / (FLOOR_HEIGHT_M * step)));
+  const floors = step * Math.max(1, Math.round((eave - base) / (FLOOR_HEIGHT_M * step * (style.lofty ? LOFTY : 1))));
   // Whole bays and whole floors per front, so no window is cut by a corner or a cornice.
   const bays = windowBays(ring, style.walls === "arched" ? BAY_WIDTH_M * 0.8 : NARROW_M);
 
@@ -245,20 +247,62 @@ function addBody({ ring, from, to, skin, id }: Body, style: BuildingStyle, out: 
 
 const same = (part: BuildingPart): Skin => { const { ring: _ring, from: _from, to: _to, ...skin } = part; return skin; };
 
+const STOREY_MIN_M = 2.4;
+
+/** A dome that ends no higher than the block around it would never be seen. Mappers give it the block's height and mean the one on top. */
+function onTop(part: BuildingPart, parts: readonly BuildingPart[]): BuildingPart {
+  if (part.shape !== "dome" && part.shape !== "onion") return { ...part };
+  const under = parts.filter((p) => p !== part && p.shape !== part.shape && p.to >= part.to - 0.5 && pointInRing(middle(part.ring), p.ring)).reduce((top, p) => Math.max(top, p.to), 0);
+  if (under === 0) return { ...part };
+  const rise = Math.sqrt(footprintArea(part.ring) / Math.PI) * (part.shape === "onion" ? 1.6 : 0.9);
+  return { ...part, from: under, to: under + rise, rise };
+}
+
 /** Add one building to the shared meshes. */
 export function addBuilding(b: Building, look: CityLook, region: ReturnType<typeof regionStyle>, out: BuildingBuilders): void {
   const parts = b.look?.parts ?? [];
+  if (parts.length === 0 && b.look?.use === "monument" && addObelisk(b, out.roof[0]!)) return;
   const style = buildingStyle(b, look, region);
   if (!b.look?.whole) {
     addBody({ ring: b.footprint, from: 0, to: b.height, skin: b.look ?? {}, id: b.id }, style, out);
     if (style.shape === "flat" && b.height > 14 && parts.length === 0) addPlantRoom(b, style.roof, out.roof[0]!);
   }
-  for (const part of parts) {
+  // On a flat-topped body only what rises out of it is drawn, or two walls in one place would flicker.
+  const body = !b.look?.whole && style.shape === "flat" ? b.height : 0;
+  for (const mapped of parts) {
+    const part = onTop(mapped, parts);
+    if (part.to - Math.max(part.from, body) < 0.3) continue;
+    part.from = Math.max(part.from, body);
     const skin = same(part);
     // A piece with no colour of its own wears the building's.
     const its = buildingStyle(b, look, region, { ...(b.look?.glass && !skin.wall ? { glass: true as const } : {}), shape: "flat", ...skin }, { from: part.from, across: Math.sqrt(footprintArea(part.ring)) });
+    // Too low for a storey: a window squeezed in there would look like a row of slots.
+    if (part.to - part.from < STOREY_MIN_M) its.walls = "plain";
     addBody({ ring: part.ring, from: part.from, to: part.to, skin, id: b.id }, its, out);
   }
+}
+
+const OBELISK_SLENDER = 5;
+const OBELISK_STONE = "#d9d3c6";
+
+/** A monument many times taller than wide narrows towards a pointed top. False when this one is not that slender. */
+function addObelisk(b: Building, stone: MeshBuilder): boolean {
+  const frame = frameOf(b.footprint);
+  if (b.height < OBELISK_SLENDER * frame.along * 2 || frame.along > frame.across * 1.6) return false;
+  const centre = middle(b.footprint);
+  const shoulder = b.height * 0.9;
+  const ring = (scale: number, y: number): V3[] => b.footprint.map((p) => [centre[0] + (p[0] - centre[0]) * scale, y, centre[1] + (p[1] - centre[1]) * scale]);
+  stone.paint(soften(b.look?.wall ?? OBELISK_STONE));
+  const levels = [ring(1, 0), ring(0.63, shoulder), ring(0, b.height)];
+  for (let k = 1; k < levels.length; k += 1) {
+    const low = levels[k - 1]!, high = levels[k]!;
+    low.forEach((p, i) => {
+      const j = (i + 1) % low.length;
+      const corners = k === 2 ? [p, low[j]!, high[i]!] : [p, low[j]!, high[j]!, high[i]!];
+      stone.face(corners, slopeNormal(p, low[j]!, high[i]!));
+    });
+  }
+  return true;
 }
 
 /** A box for the lifts and tanks on a larger flat roof, when the middle of the footprint is inside it. */

@@ -2,9 +2,10 @@ import { fromGeojsonVt } from "@maplibre/vt-pbf";
 import { describe, expect, it, vi } from "vitest";
 import { cityCacheKey, createMemoryStore, writeCachedCity } from "../../src/maps/city-cache";
 import { pointInRing, project } from "../../src/maps/city-compiler";
-import { decodeDetail, DETAIL_CATALOG_URL, fetchBuildingDetail } from "../../src/maps/detail-tiles";
-import { DETAIL_GRACE_MS, fetchTileFeatures, TILEJSON_URL } from "../../src/maps/live-tiles";
-import { buildTileCity, lonLatToTile, loadLiveCity, OPENMAPTILES_ATTRIBUTION, tilePointToLonLat, type TileFeature, type TileSet } from "../../src/maps/tile-city";
+import { decodeDetail, DETAIL_CATALOG_URL, DETAIL_LISTING_URL, fetchBuildingDetail, openDetail } from "../../src/maps/detail-tiles";
+import { DETAIL_GRACE_MS, SIGHTS_GRACE_MS, fetchTileFeatures, TILEJSON_URL } from "../../src/maps/live-tiles";
+import { buildTileCity } from "../../src/maps/build-tile-city";
+import { lonLatToTile, loadLiveCity, OPENMAPTILES_ATTRIBUTION, tilePointToLonLat, type TileFeature, type TileSet } from "../../src/maps/tile-city";
 
 const EXTENT = 4096;
 const TILE = { z: 14, ...lonLatToTile(44.465, -72.687, 14) };
@@ -73,7 +74,7 @@ const detailFetch = (over: (url: string) => Response | Promise<Response> | null 
 
 const street: TileFeature = { layer: "transportation", geometry: "LineString", parts: [[tilePointToLonLat(TILE, 1700, 2000, EXTENT), tilePointToLonLat(TILE, 2400, 2000, EXTENT)]], properties: { class: "tertiary" } };
 const plainBuilding: TileFeature = { layer: "building", geometry: "Polygon", parts: [square(2100, 2100, 30).map(([x, y]) => tilePointToLonLat(TILE, x, y, EXTENT))], properties: { render_height: 18, colour: "#886644" } };
-const tiles = (detail?: TileSet["detail"], retrievedAt = "2026-12-25T00:00:00.000Z"): TileSet => ({ tileVersion: "v1", retrievedAt, tileUrl: "https://tiles.openfreemap.org/planet/v1/{z}/{x}/{y}.pbf", features: [street, plainBuilding], ...(detail ? { detail } : {}) });
+const tiles = (detail?: TileSet["detail"], retrievedAt = "2026-12-25T00:00:00.000Z"): TileSet => ({ tileVersion: "v1", retrievedAt, tileUrl: "https://tiles.openfreemap.org/planet/v1/{z}/{x}/{y}.pbf", features: [street, plainBuilding], ...(detail ? { detail, scenery: { release: detail.release, features: [] } } : {}) });
 
 describe("building detail for any place", () => {
   it("reads the newest Overture release and builds roofs, towers and houses from it", async () => {
@@ -126,6 +127,39 @@ describe("building detail for any place", () => {
     expect(arch[0]?.look?.parts).toHaveLength(3);
   });
 
+  it("looks up the files before a place is picked, so the place asks only for its own tiles", async () => {
+    const fetchImpl = detailFetch();
+    const calls = () => vi.mocked(fetchImpl).mock.calls.map(([url, init]) => `${String(url)} ${new Headers(init?.headers).get("Range") ?? ""}`);
+    await openDetail(["buildings", "base"], fetchImpl);
+    const opened = calls();
+    // One look at the release list, and the first bytes of each file. Nothing says where the player is going.
+    expect(opened.filter((call) => call.startsWith(DETAIL_CATALOG_URL))).toHaveLength(1);
+    expect(opened).toHaveLength(3);
+    expect(opened.slice(1).every((call) => call.endsWith(" bytes=0-16383"))).toBe(true);
+    expect((await fetchBuildingDetail(request, { fetchImpl }))?.features).toHaveLength(4);
+    expect(calls().slice(3).some((call) => opened.includes(call))).toBe(false);
+
+    // Files that cannot be opened early are no error, and the place asks again.
+    let down = true;
+    const flaky = detailFetch(() => (down ? new Response("", { status: 503 }) : null));
+    await openDetail(["buildings"], flaky);
+    down = false;
+    expect(await fetchBuildingDetail(request, { fetchImpl: flaky })).not.toBeNull();
+  });
+
+  it("drops the outlines of the rest of the city before any work, and builds the same place", async () => {
+    const detail = (await fetchBuildingDetail(request, { fetchImpl: detailFetch() }))!;
+    const far = Array.from({ length: 20_000 }, (_, i): TileFeature => ({
+      layer: "building", geometry: "Polygon", properties: { building: "yes", id: `far-${i}` },
+      parts: [square(9000 + (i % 200) * 30, 9000 + Math.floor(i / 200) * 30, 10).map(([x, y]) => tilePointToLonLat(TILE, x, y, EXTENT))],
+    }));
+    const near = buildTileCity(tiles(detail), center);
+    const whole = buildTileCity(tiles({ ...detail, features: [...far, ...detail.features] }), center);
+    if (!near.ok || !whole.ok) throw new Error("no city");
+    // The receipt's hash is part of the city, so it covers what the place was built from and nothing else.
+    expect(whole.city).toEqual(near.city);
+  });
+
   it("answers null, never an error, when the detail is missing, odd or slow", async () => {
     const failures: ((url: string) => Response | Promise<Response> | null)[] = [
       () => new Response("", { status: 503 }),
@@ -138,6 +172,10 @@ describe("building detail for any place", () => {
     const started = Date.now();
     expect(await fetchBuildingDetail(request, { fetchImpl: detailFetch(() => new Promise<Response>(() => {})), timeoutMs: 30 })).toBeNull();
     expect(Date.now() - started).toBeLessThan(2000);
+    // Without the release list, the file store says what it holds.
+    const listing = `<ListBucketResult><Prefix>tiles/</Prefix>${["2026-11-18.0", RELEASE, "notes"].map((name) => `<CommonPrefixes><Prefix>tiles/${name}/</Prefix></CommonPrefixes>`).join("")}</ListBucketResult>`;
+    const unlisted = detailFetch((url) => (url === DETAIL_CATALOG_URL ? new Response("", { status: 429 }) : url === DETAIL_LISTING_URL ? new Response(listing) : null));
+    expect(await fetchBuildingDetail(request, { fetchImpl: unlisted })).toMatchObject({ release: RELEASE });
     // One failure does not spoil the next place.
     expect(await fetchBuildingDetail(request, { fetchImpl: detailFetch() })).not.toBeNull();
   });
@@ -197,14 +235,14 @@ describe("building detail for any place", () => {
     expect(fetchTiles).toHaveBeenCalledTimes(2);
   });
 
-  it("gives a waiting player the place without its detail after a second, and asks for it again next time", async () => {
+  it("gives a waiting player the place without its detail after a moment, and asks for it again next time", async () => {
     const osm = (async (input: RequestInfo | URL) => String(input) === TILEJSON_URL
       ? Response.json({ tiles: ["https://tiles.example/planet/v1/{z}/{x}/{y}.pbf"] })
       : new Response(null, { status: 404 })) as typeof fetch;
     vi.useFakeTimers();
     try {
       let arrive!: (detail: { release: string; features: TileFeature[] }) => void;
-      const detail = () => new Promise<{ release: string; features: TileFeature[] }>((resolve) => { arrive = resolve; });
+      const detail = vi.fn(() => new Promise<{ release: string; features: TileFeature[] }>((resolve) => { arrive = resolve; }));
       const waited = fetchTileFeatures(request, { fetchImpl: osm, detail });
       await vi.advanceTimersByTimeAsync(DETAIL_GRACE_MS + 1);
       expect(await waited).toMatchObject({ detailLate: true });
@@ -214,15 +252,35 @@ describe("building detail for any place", () => {
       await vi.advanceTimersByTimeAsync(5 * DETAIL_GRACE_MS);
       arrive({ release: RELEASE, features: [] });
       expect((await ahead).detail).toEqual({ release: RELEASE, features: [] });
+      // The build behind the match took the read that the player had left running.
+      expect(detail).toHaveBeenCalledTimes(1);
 
       // Until the player presses Play.
       let press!: () => void;
       const pressed = fetchTileFeatures(request, { fetchImpl: osm, detail, waiting: new Promise<void>((resolve) => { press = resolve; }) });
       await vi.advanceTimersByTimeAsync(2 * DETAIL_GRACE_MS);
       press();
-      // The detail has had its second already, so Play waits no longer.
+      // The detail has had its time already, so Play waits no longer.
       await vi.advanceTimersByTimeAsync(1);
       expect(await pressed).toMatchObject({ detailLate: true });
+
+      // The sights are more to read. They come along while the buildings are awaited, and hold the match up no longer.
+      let build!: (detail: { release: string; features: TileFeature[] }) => void;
+      let look!: (scenery: { release: string; features: [] }) => void;
+      const both = () => fetchTileFeatures({ ...request, center: { lat: 1, lon: 1 } }, {
+        fetchImpl: osm,
+        detail: () => new Promise((resolve) => { build = resolve; }),
+        scenery: () => new Promise((resolve) => { look = resolve; }),
+      });
+      const noSights = both();
+      await vi.advanceTimersByTimeAsync(SIGHTS_GRACE_MS + 1);
+      build({ release: RELEASE, features: [] });
+      await vi.advanceTimersByTimeAsync(1);
+      const started = await noSights;
+      expect(started).toMatchObject({ detail: { release: RELEASE }, detailLate: true });
+      expect(started.scenery).toBeUndefined();
+      look({ release: RELEASE, features: [] });
+      expect(await both()).toMatchObject({ detail: { release: RELEASE }, scenery: { release: RELEASE } });
     } finally {
       vi.useRealTimers();
     }

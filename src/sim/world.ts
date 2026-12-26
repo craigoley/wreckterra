@@ -22,7 +22,8 @@ export interface WorldOptions {
 }
 
 const ARENA_HALF_EXTENT = 40;
-const VEHICLE_RADIUS = 1.2;
+/** Half the room a car takes up between walls. */
+export const VEHICLE_RADIUS = 1.2;
 const OBSTACLE_COUNT = 9;
 const ACCELERATION = 14;
 const BRAKE_DECELERATION = 26;
@@ -325,7 +326,7 @@ export interface CityGeometry {
   /** Every building a circle overlaps, as push-out contacts. */
   contacts(x: number, z: number, radius: number): Contact[];
   /** Distance to the nearest building wall, 0 inside one, capped at `cap`. */
-  wallDistance(x: number, z: number, cap: number): number;
+  wallDistance(x: number, z: number, cap: number, buildingsOnly?: boolean): number;
   /** True when a point is on a carriageway (a little generous at the kerb). */
   onRoad(x: number, z: number): boolean;
   /** Distance from a point to the nearest road centre line. */

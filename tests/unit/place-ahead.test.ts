@@ -4,7 +4,8 @@ import { expect, it, vi } from "vitest";
 import App from "../../src/App";
 import { roundPoint } from "../../src/maps/city-cache";
 import type { CityBuildMessage, CityBuildReply } from "../../src/maps/city-build.worker";
-import { buildTileCity, LIVE_HALF_SIZE_M, type TileSet } from "../../src/maps/tile-city";
+import { buildTileCity } from "../../src/maps/build-tile-city";
+import { LIVE_HALF_SIZE_M, type TileSet } from "../../src/maps/tile-city";
 import { MIDTOWN } from "../../src/ui/StartScreen";
 
 it("builds the picked place while the player is still on the start screen, and Play joins that build", async () => {
@@ -79,6 +80,32 @@ it("sends a favourite's saved spot nowhere before Play, and loads nothing ahead 
   } finally {
     cleanup();
     localStorage.clear();
+    Reflect.deleteProperty(navigator, "connection");
+    vi.unstubAllGlobals();
+  }
+});
+
+it("looks up the map files once when the player reaches for the search or the map, and names no place", async () => {
+  // The app's worker is made on first use and kept, so this test needs an app of its own.
+  vi.resetModules();
+  const { default: FreshApp } = await import("../../src/App");
+  const messages: unknown[] = [];
+  vi.stubGlobal("Worker", vi.fn(function () { return Object.assign(new EventTarget(), { postMessage: (message: unknown) => { messages.push(message); }, terminate: () => undefined }); }));
+  try {
+    render(createElement(FreshApp, { createMap: async () => ({ show: () => undefined, destroy: () => undefined }) }));
+    fireEvent.focus(screen.getByLabelText("Search for a place"));
+    fireEvent.pointerDown(screen.getByRole("application"));
+    expect(messages).toEqual([{ ready: true }]);
+    cleanup();
+    messages.length = 0;
+    vi.resetModules();
+    const { default: SavingApp } = await import("../../src/App");
+    Object.defineProperty(navigator, "connection", { configurable: true, value: { saveData: true } });
+    render(createElement(SavingApp, { createMap: async () => ({ show: () => undefined, destroy: () => undefined }) }));
+    fireEvent.focus(screen.getByLabelText("Search for a place"));
+    expect(messages).toEqual([]);
+  } finally {
+    cleanup();
     Reflect.deleteProperty(navigator, "connection");
     vi.unstubAllGlobals();
   }

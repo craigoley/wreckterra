@@ -3,7 +3,7 @@
  * lane markings, sidewalk slabs and grass. Everything is drawn into small canvases at start-up, so
  * the game ships no image files and every texture is original to this repository.
  */
-import { BackSide, CanvasTexture, LinearMipmapLinearFilter, MeshBasicMaterial, MeshLambertMaterial, RepeatWrapping, SRGBColorSpace, SphereGeometry, type Texture } from "three";
+import { BackSide, CanvasTexture, Color, DoubleSide, LinearMipmapLinearFilter, MeshBasicMaterial, MeshLambertMaterial, RepeatWrapping, SRGBColorSpace, SphereGeometry, type Texture } from "three";
 
 export interface FacadePalette {
   wall: string;
@@ -374,6 +374,53 @@ export function makeGrassTexture(): Texture {
   return finish(canvas);
 }
 
+/** Ripples: soft light and dark streaks that repeat without a seam. */
+function makeWaterTexture(): Texture {
+  const [canvas, ctx] = makeCanvas(256, 256);
+  const rng = noise(77);
+  ctx.fillStyle = "#3f6a73";
+  ctx.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 420; i += 1) {
+    const [x, y, wide] = [rng() * 256, rng() * 256, 10 + rng() * 34];
+    ctx.fillStyle = rng() < 0.45 ? `rgba(150,190,196,${0.06 + rng() * 0.12})` : `rgba(22,52,62,${0.08 + rng() * 0.12})`;
+    for (const sx of [-256, 0, 256]) for (const sy of [-256, 0, 256]) {
+      ctx.beginPath();
+      ctx.ellipse(x + sx, y + sy, wide, 1 + (wide % 3), 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  return finish(canvas);
+}
+
+/** Falling drops: upright streaks that thin out towards the edges of the spray. */
+function makeSprayTexture(): Texture {
+  const [canvas, ctx] = makeCanvas(64, 128);
+  const rng = noise(31);
+  ctx.fillStyle = "rgba(235,245,248,0.16)";
+  ctx.fillRect(0, 0, 64, 128);
+  for (let i = 0; i < 150; i += 1) {
+    ctx.fillStyle = `rgba(245,250,252,${0.12 + rng() * 0.4})`;
+    const [x, y, tall] = [rng() * 64, rng() * 128, 6 + rng() * 22];
+    ctx.fillRect(x, y, 1.6, tall);
+    ctx.fillRect(x, y - 128, 1.6, tall);
+  }
+  return finish(canvas);
+}
+
+/** Water seen at a low angle mirrors the sky, and seen from above it shows its own colour. */
+function reflectSky(material: MeshLambertMaterial, sky: string): MeshLambertMaterial {
+  const tint = { value: new Color(sky) };
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.skyTint = tint;
+    shader.fragmentShader = shader.fragmentShader
+      .replace("#include <common>", "#include <common>\nuniform vec3 skyTint;")
+      .replace("#include <opaque_fragment>", `float low = 1.0 - clamp(dot(normalize(vViewPosition), normal), 0.0, 1.0);
+  outgoingLight = mix(outgoingLight, skyTint * (0.75 + outgoingLight), 0.75 * low * low * low);
+  #include <opaque_fragment>`);
+  };
+  return material;
+}
+
 export interface CityMaterials {
   /** One wall material per WALL_KINDS entry, one street level per STREET_KINDS entry and one roof. */
   upper: MeshLambertMaterial[];
@@ -388,6 +435,9 @@ export interface CityMaterials {
   /** The soft dark patch under a car, which stays when shadows are off. */
   contact: MeshBasicMaterial;
   grass: MeshLambertMaterial;
+  water: MeshLambertMaterial;
+  /** The spray of fountains. */
+  spray: MeshLambertMaterial;
   base: MeshLambertMaterial;
   sky: MeshBasicMaterial;
   dispose(): void;
@@ -423,10 +473,12 @@ export function createCityMaterials(look?: MaterialLook): CityMaterials {
   const contact = new MeshBasicMaterial({ map: keep(makeContactTexture()), transparent: true, depthWrite: false, color: "#000000", fog: false });
   const sidewalk = new MeshLambertMaterial({ map: keep(makeSidewalkTexture()) });
   const grass = new MeshLambertMaterial({ map: keep(makeGrassTexture()), polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
+  const water = reflectSky(new MeshLambertMaterial({ map: keep(makeWaterTexture()), polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }), look?.skyLow ?? "#b4cbdc");
+  const spray = new MeshLambertMaterial({ map: keep(makeSprayTexture()), transparent: true, depthWrite: false, side: DoubleSide, emissive: "#8fa3ad" });
   const base = new MeshLambertMaterial({ color: "#6d706b" });
   const sky = new MeshBasicMaterial({ map: keep(makeSkyTexture(look)), side: BackSide, fog: false, depthWrite: false });
-  const fixed = [...upper, ...ground, ...roof, junction, paint, contact, sidewalk, grass, base, sky];
-  return { upper, ground, roof, road, junction, paint, contact, sidewalk, grass, base, sky, dispose() { for (const t of textures) t.dispose(); for (const m of [...fixed, ...roads.values()]) m.dispose(); } };
+  const fixed = [...upper, ...ground, ...roof, junction, paint, contact, sidewalk, grass, water, spray, base, sky];
+  return { upper, ground, roof, road, junction, paint, contact, sidewalk, grass, water, spray, base, sky, dispose() { for (const t of textures) t.dispose(); for (const m of [...fixed, ...roads.values()]) m.dispose(); } };
 }
 
 /** The dome the sky is painted on. */

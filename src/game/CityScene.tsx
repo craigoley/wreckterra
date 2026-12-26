@@ -10,6 +10,7 @@ import { createCarModel, WHEEL_RADIUS } from "./carModel";
 import { fleetLooks } from "./fight";
 import { addBuilding, createBuildingBuilders } from "./buildingMesh";
 import { regionStyle } from "./buildingStyle";
+import { addScenery } from "./sceneryMesh";
 import { angleDelta, ChaseCamera, type CameraRebase, type ChaseTarget, type FrameShift } from "./ChaseCamera";
 import { cityLook, type CityLook } from "./cityLook";
 import { createCityMaterials, createSkyGeometry, ROAD_TILE_M, type CityMaterials } from "./cityMaterials";
@@ -31,6 +32,10 @@ export interface CityGeometry {
   crossings: BufferGeometry | null;
   sidewalks: BufferGeometry | null;
   parks: BufferGeometry | null;
+  water: BufferGeometry | null;
+  /** Bridge decks over the water, under the streets. */
+  decks: BufferGeometry | null;
+  spray: BufferGeometry | null;
   dispose(): void;
 }
 
@@ -143,6 +148,8 @@ export function buildCityGeometry(city: CityData, look: CityLook = cityLook(city
   const buildings = createBuildingBuilders();
   const region = regionStyle(city.origin);
   for (const b of city.buildings) addBuilding(b, look, region, buildings);
+  // Banks, bridges and statues join the roofs: plain painted faces, so they cost no draw call of their own.
+  const { water, decks, spray } = addScenery(city, buildings.roof[0]!);
   const { upper, ground, roof } = buildings;
   const roadBuilders = new Map<string, { lanes: number; oneway: boolean; builder: MeshBuilder }>();
   for (const road of city.roads) {
@@ -170,8 +177,11 @@ export function buildCityGeometry(city: CityData, look: CityLook = cityLook(city
     crossings: made(crossings),
     sidewalks: made(sidewalks),
     parks: made(parks),
+    water: made(water),
+    decks: made(decks),
+    spray: made(spray),
     dispose() {
-      for (const g of [...result.upper, ...result.ground, ...result.roof, ...result.roads.map((r) => r.geometry), result.junctions, result.crossings, result.sidewalks, result.parks]) g?.dispose();
+      for (const g of [...result.upper, ...result.ground, ...result.roof, ...result.roads.map((r) => r.geometry), result.junctions, result.crossings, result.sidewalks, result.parks, result.water, result.decks, result.spray]) g?.dispose();
     },
   };
   return result;
@@ -201,9 +211,11 @@ function Instanced({ points, build, children }: { points: readonly Vec2[]; build
   return <instancedMesh ref={mesh} args={[undefined, undefined, points.length]} castShadow receiveShadow>{children}</instancedMesh>;
 }
 
-const placeTrunk = (_: number, p: Vec2, d: Object3D, c: Color) => { d.position.set(p[0], 1.1, p[1]); c.set("#5b4632"); };
+const treeSize = (i: number): number => 0.8 + ((i * 37) % 11) / 18;
+/** A trunk reaches into the crown of its own tree, whatever that tree's size. */
+const placeTrunk = (i: number, p: Vec2, d: Object3D, c: Color) => { const s = treeSize(i); d.position.set(p[0], 1.35 * s, p[1]); d.scale.set(s, (2.7 * s) / 2.2, s); c.set("#5b4632"); };
 const placeCanopy = (i: number, p: Vec2, d: Object3D, c: Color) => {
-  const s = 0.8 + ((i * 37) % 11) / 18;
+  const s = treeSize(i);
   d.position.set(p[0], 3.6 * s + 0.6, p[1]);
   d.scale.set(s, s * 0.9, s);
   c.setHSL(0.25 + (((i * 53) % 17) / 17) * 0.08, 0.45, 0.28 + (((i * 29) % 7) / 7) * 0.1);
@@ -261,8 +273,13 @@ const CityMeshes = memo(function CityMeshes({ city, materials, pose }: { city: C
     };
   }, []);
   useEffect(() => () => { street.tree.dispose(); street.post.dispose(); }, [street]);
-  useFrame(({ camera }) => {
+  const calm = useMemo(wantsCalm, []);
+  useFrame(({ camera, clock }) => {
     const car = pose.current;
+    if (!calm) {
+      materials.water.map!.offset.set(Math.sin(clock.elapsedTime * 0.13) * 0.12, (clock.elapsedTime * 0.02) % 1);
+      materials.spray.map!.offset.y = (clock.elapsedTime * 0.9) % 1;
+    }
     if (car) street.reach.value = Math.hypot(camera.position.x - car.x, camera.position.y - 1, camera.position.z - car.z);
   });
   const { bounds } = city;
@@ -273,6 +290,9 @@ const CityMeshes = memo(function CityMeshes({ city, materials, pose }: { city: C
         <planeGeometry args={[size, size]} />
       </mesh>
       {geometry.parks && <mesh geometry={geometry.parks} material={materials.grass} receiveShadow dispose={null} />}
+      {geometry.decks && <mesh geometry={geometry.decks} material={materials.sidewalk} receiveShadow dispose={null} />}
+      {geometry.water && <mesh geometry={geometry.water} material={materials.water} receiveShadow dispose={null} />}
+      {geometry.spray && <mesh geometry={geometry.spray} material={materials.spray} dispose={null} />}
       {geometry.roads.map((g) => <mesh key={`${g.lanes}-${g.oneway}`} geometry={g.geometry} material={materials.road(g.lanes, g.oneway)} receiveShadow dispose={null} />)}
       {geometry.junctions && <mesh geometry={geometry.junctions} material={materials.junction} receiveShadow dispose={null} />}
       {geometry.crossings && <mesh geometry={geometry.crossings} material={materials.paint} receiveShadow dispose={null} />}
@@ -792,7 +812,7 @@ function Attribution({ source }: { source: CityData["source"] }) {
       {real ? "Map data " : "Stand-in street layout; real map data will be "}
       © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap</a> contributors
       {" "}(<a href="https://opendatacommons.org/licenses/odbl/" target="_blank" rel="noreferrer">ODbL</a>)
-      {Boolean(source.credits?.length) && <>, buildings from <a href="https://overturemaps.org" target="_blank" rel="noreferrer">Overture Maps</a>{source.credits!.slice(1).map((name) => `, ${name}`)}</>}
+      {Boolean(source.credits?.length) && <>, buildings and sights from <a href="https://overturemaps.org" target="_blank" rel="noreferrer">Overture Maps</a>{source.credits!.slice(1).map((name) => `, ${name}`)}</>}
     </p>
   );
 }

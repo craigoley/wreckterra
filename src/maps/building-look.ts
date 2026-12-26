@@ -86,6 +86,8 @@ const GLASSY = new Set(["glass", "mirror", "metal", "metal_plates", "steel"]);
 export function mapColour(value: unknown): string | undefined {
   if (typeof value !== "string") return undefined;
   const text = value.split(";")[0]!.trim().toLowerCase();
+  // Overture writes "maroon" as the bright pink that old Unix systems gave that name; no roof has it.
+  if (text === "#b03060") return NAMED.maroon;
   // Some mappers leave the hash out. No colour name is made of hex digits alone.
   const digits = /^#?([0-9a-f]{6}|[0-9a-f]{3})$/.exec(text)?.[1];
   if (digits) return `#${digits.length === 6 ? digits : [...digits].map((c) => c + c).join("")}`;

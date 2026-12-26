@@ -16,8 +16,9 @@ import type { CityData } from "./maps/city-compiler";
 import { createCityJobs } from "./maps/city-jobs";
 import { parseCity } from "./maps/midtown";
 import { createOffThreadCityBuild } from "./maps/off-thread-city";
+import { savesData } from "./maps/data-saver";
 import { findPinnedCity, loadPinnedCity } from "./maps/pinned-cities";
-import { loadLiveCity, type LiveCityOutcome, type TileRequest } from "./maps/tile-city";
+import { fullerCity, loadLiveCity, type LiveCityOutcome, type TileRequest } from "./maps/tile-city";
 import { createProgressStore, saveOnInterruption, type ProgressStore } from "./progress/profile";
 import { earnedMedals, MEDAL_ORDER, MEDALS_KEY, readMedalBook, recordMedals, saveMedalBook } from "./progress/medals";
 import { nextGoal } from "./progress/next-goal";
@@ -55,9 +56,10 @@ async function loadLiveCityInBrowser(point: LatLon, report: (message: string) =>
     cache, ...(waiting ? { waiting } : {}),
     prepare: (request, behind) => (behind ? behindTheMatch(request) : offThreadBuild(request, report, waiting)),
   });
-  // The player had waited long enough and plays without the detail. It is worked out behind the match, for the next one.
-  if (outcome.ok && outcome.from === "network" && !outcome.city.source.credits) void loadLiveCity(point, { cache, prepare: behindTheMatch });
-  return outcome;
+  if (!outcome.ok || outcome.from !== "network" || !outcome.city.source.unfinished) return outcome;
+  // The player had waited long enough and plays without some of the detail. It is worked out behind the match, for the next one.
+  const fuller = loadLiveCity(point, { cache, prepare: behindTheMatch }).then((kept) => (kept.ok ? kept.fuller ?? fullerCity(kept) : null), () => null);
+  return { ...outcome, fuller };
 }
 
 /** A place must stay picked this long before it is built ahead, so trying spots on the map costs nothing. */
@@ -71,12 +73,15 @@ function usePlaceAhead({ phase, picked, mapPicked }: StartFlow, request: ReturnT
   const { lat, lon } = mapPicked.place;
   const wanted = request !== null && phase.name === "start" && picked === mapPicked;
   useEffect(() => {
-    if (!wanted || (navigator as { connection?: { saveData?: boolean } }).connection?.saveData) return undefined;
+    if (!wanted || savesData()) return undefined;
     // A failure here is not shown: Play asks again and tells the player.
     const timer = setTimeout(() => { request!({ lat, lon }, () => undefined, true).catch(() => undefined); }, AHEAD_AFTER_MS);
     return () => clearTimeout(timer);
   }, [wanted, lat, lon, request]);
 }
+
+/** The player reached for the map or the search: look up the map files now, which names no place. */
+const getReadyForPlace = (): void => { if (!savesData()) offThreadBuild.getReady(); };
 
 /** A tour city's own pinned copy. Midtown's is bundled above, so it needs no fetch. */
 function pinnedCopy(place: Place): (() => Promise<CityData>) | null {
@@ -199,7 +204,7 @@ function bestBot(snapshot: CombatSnapshot): SnapshotCar | undefined {
   return best;
 }
 
-function CombatSurface({ city, place, vehicle, difficulty, training, challenge, controls, progress, muted, onSoundChange, onChangePlace, onRetryDifficulty, onPlayPlace }: {
+function CombatSurface({ city, place, vehicle, difficulty, training, challenge, controls, progress, muted, onSoundChange, onChangePlace, onRetryDifficulty, onPlayPlace, onStartOver }: {
   city: CityData;
   place: Place;
   vehicle: Vehicle;
@@ -216,13 +221,18 @@ function CombatSurface({ city, place, vehicle, difficulty, training, challenge, 
   onRetryDifficulty: (level: Difficulty) => void;
   /** Start a match at a curated place with the car and level already chosen. */
   onPlayPlace: (place: Place) => void;
+  /** The match is about to start over. True when the place itself changes, which starts a new match by itself. */
+  onStartOver: () => boolean;
 }) {
   const stageRef = useRef<HTMLDivElement>(null);
   const runtimeRef = useRef<MatchRuntimeHandle | null>(null);
   const currentMute = useEffectEvent(() => muted);
   const restartRef = useRef<() => void>(() => undefined);
   const bus = useRef<EventBus>({ events: [] });
-  const [match, setMatch] = useState<CombatAuthority | null>(null);
+  // The match with the city it is fought in, so the view never draws one with the other's.
+  const [scene, setScene] = useState<{ match: CombatAuthority; city: CityData } | null>(null);
+  const match = scene?.match ?? null;
+  const startOver = useEffectEvent(onStartOver);
   const [snapshot, setSnapshot] = useState<CombatSnapshot | null>(null);
   const [fight, setFight] = useState<FightLog>(NO_FIGHT);
   const [page, setPage] = useState<LifecycleState>(RUNNING);
@@ -246,7 +256,7 @@ function CombatSurface({ city, place, vehicle, difficulty, training, challenge, 
     catch (error) { setFailure(error instanceof Error ? error.message : "The combat simulation could not start."); return undefined; }
     setFailure(null);
     setTrained(NO_TRAINING_DONE);
-    setMatch(current);
+    setScene({ match: current, city });
     setSnapshot(current.snapshot());
     bus.current.events.length = 0;
     let shownTick = 0;
@@ -291,6 +301,7 @@ function CombatSurface({ city, place, vehicle, difficulty, training, challenge, 
     setPage(runtime.state());
     restartRef.current = () => {
       controls.clear();
+      if (startOver()) return;
       current.restart();
       current.drainEvents();
       bus.current.events.length = 0;
@@ -356,7 +367,7 @@ function CombatSurface({ city, place, vehicle, difficulty, training, challenge, 
   return <section className="drive" aria-label="Combat city">
     {snapshot && <Hud snapshot={snapshot} fight={fight} onRestart={() => restartRef.current()} muted={muted} onToggleSound={toggleSound} onPause={page.paused || result ? undefined : pause} training={training ? trained : undefined} ramps={match?.layout.ramps} />}
     <div ref={stageRef} className="drive-stage">
-      {match && <Battle city={city} match={match} bus={bus} vehicle={vehicle} page={page} onRendererFailed={rendererFailed} onRetry={retryRenderer} />}
+      {scene && <Battle city={scene.city} match={scene.match} bus={bus} vehicle={vehicle} page={page} onRendererFailed={rendererFailed} onRetry={retryRenderer} />}
       <div aria-hidden="true" style={{ position: "absolute", inset: 0, zIndex: 1, pointerEvents: "none", boxShadow: hurt ? "inset 0 0 70px 18px rgba(232,60,40,0.55)" : "inset 0 0 0 0 rgba(232,60,40,0)", transition: "box-shadow 120ms ease-out" }} />
       <TouchControls controls={controls} car={player} mines={minesOut(snapshot)} />
       {result && !lastCall && <div className={`results results-${training ? "training" : won ? "won" : "lost"}`} role="dialog" aria-label="Match results">
@@ -382,7 +393,7 @@ function CombatSurface({ city, place, vehicle, difficulty, training, challenge, 
           {goal?.kind === "medal" && <button type="button" onClick={() => restartRef.current()}>{`Go for ${MEDALS[goal.medal].name}`}</button>}
           {goal?.kind === "best" && <button type="button" onClick={() => restartRef.current()}>{`Beat ${formatRaceTime(goal.ticks)}`}</button>}
           <button type="button" onClick={() => restartRef.current()}>Restart</button>
-          {retry && !training && <button type="button" onClick={() => onRetryDifficulty(retry.id)}>{won ? "Try" : "Retry on"} {retry.label}</button>}
+          {retry && !training && <button type="button" onClick={() => { onStartOver(); onRetryDifficulty(retry.id); }}>{won ? "Try" : "Retry on"} {retry.label}</button>}
           <button type="button" onClick={onChangePlace}>{training ? "Back to start" : "Change place"}</button>
         </div>
       </div>}
@@ -468,7 +479,7 @@ export default function App({ loadCity = loadLiveCityInBrowser, search, createMa
             <WorldDrive place={phase.place} city={phase.city} loadCity={requestDriveCity} difficulty={flow.difficulty} vehicle={vehicle} controls={controls}
               muted={muted} onSoundChange={changeSound} onLeave={flow.changePlace} onEnterCity={flow.enterDriveCity} />
           </Suspense>
-        : <CombatSurface city={phase.city} place={phase.place} vehicle={vehicle} difficulty={flow.difficulty} training={phase.training} challenge={sameMatch(accepted, phase, vehicle, flow.difficulty)} controls={controls} progress={progress} muted={muted} onSoundChange={changeSound} onChangePlace={leaveMatch} onRetryDifficulty={flow.setDifficulty} onPlayPlace={playPlace} />
+        : <CombatSurface city={phase.city} place={phase.place} vehicle={vehicle} difficulty={flow.difficulty} training={phase.training} challenge={sameMatch(accepted, phase, vehicle, flow.difficulty)} controls={controls} progress={progress} muted={muted} onSoundChange={changeSound} onChangePlace={leaveMatch} onRetryDifficulty={flow.setDifficulty} onPlayPlace={playPlace} onStartOver={flow.takeFuller} />
       : <>
         <section className="intro" aria-labelledby="title"><p className="eyebrow">The world is your arena</p><h1 id="title">WRECK<span>TERRA</span></h1><p className="lede">Take the scenic route.<br/>Leave a wreck.</p></section>
         {phase.name === "start" && offerOpen && offer === "invalid" && <section className="challenge" aria-label="Challenge">
@@ -482,7 +493,8 @@ export default function App({ loadCity = loadLiveCityInBrowser, search, createMa
             <button type="button" onClick={() => setOfferOpen(false)}>Not now</button>
           </div>
         </section>}
-        <StartScreen flow={flow} search={placeSearch} selected={selected} onSelectVehicle={setSelected} createMap={createMap} />
+        <StartScreen flow={flow} search={placeSearch} selected={selected} onSelectVehicle={setSelected} createMap={createMap}
+          onSeekPlace={loadCity === loadLiveCityInBrowser ? getReadyForPlace : undefined} />
         {phase.name === "start" && <Garage store={progress} />}
         <footer><strong>Every real place is an arena.</strong><p>Pick a spot on the map, choose a car and fight armed bots on its real streets, or take a World Drive through them.</p></footer>
       </>}
