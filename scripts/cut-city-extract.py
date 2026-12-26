@@ -26,7 +26,7 @@ def wanted(tags):
 
 
 def wanted_railway(tags):
-    return tags.get("railway") in {"rail", "subway", "light_rail", "monorail"}
+    return tags.get("railway") in {"rail", "subway", "light_rail", "monorail", "tram"}
 
 
 def crosses(a, b, box):

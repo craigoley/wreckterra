@@ -52,7 +52,7 @@ function pin(elements, receipt) {
   let kept = tidy(elements);
   if (railwayOnly) {
     const ways = kept.filter((e) => e.type === "way");
-    if (ways.some((e) => !/^(rail|subway|light_rail|monorail)$/.test(e.tags?.railway))) {
+    if (ways.some((e) => !/^(rail|subway|light_rail|monorail|tram)$/.test(e.tags?.railway))) {
       throw new Error("the railway snapshot contains other ways; cut the extract with --railways");
     }
     const refs = new Set(ways.flatMap((e) => e.nodes));
@@ -91,7 +91,7 @@ function compile(options) {
   const { heights } = JSON.parse(readFileSync(resolve(dir, "heights.json"), "utf8"));
   const compiled = limitToPlaySquare(compileCity(snapshot, { ...options, heights, ...railways }));
   writeFileSync(resolve(dir, "city.json"), serializeCity(compiled));
-  const railCount = compiled.railways ? `, ${compiled.railways.length} elevated railways` : "";
+  const railCount = (compiled.railways ? `, ${compiled.railways.length} elevated railways` : "") + (compiled.streetRails ? `, ${compiled.streetRails.length} street rails` : "");
   console.log(`compiled ${compiled.buildings.length} buildings, ${compiled.roads.length} roads, ${compiled.spawns.length} spawns${railCount}; rejected ${compiled.rejected.length}`);
 }
 
