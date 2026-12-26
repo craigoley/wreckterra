@@ -330,7 +330,7 @@ const CityMeshes = memo(function CityMeshes({ city, materials, pose, signalStyle
     };
   }, []);
   useEffect(() => () => { street.tree.dispose(); street.post.dispose(); street.rails.dispose(); }, [street]);
-  const streetRails = useMemo(() => createStreetRailGeometry(city.streetRails ?? []), [city.streetRails]);
+  const streetRails = useMemo(() => createStreetRailGeometry(city.streetRails ?? [], city.roads), [city.streetRails, city.roads]);
   useEffect(() => () => streetRails?.dispose(), [streetRails]);
   const signalMeshes = useMemo(() => ({
     post: createSignalPostGeometry(),

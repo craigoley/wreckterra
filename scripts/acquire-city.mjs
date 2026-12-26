@@ -91,7 +91,7 @@ function compile(options) {
   const { heights } = JSON.parse(readFileSync(resolve(dir, "heights.json"), "utf8"));
   const compiled = limitToPlaySquare(compileCity(snapshot, { ...options, heights, ...railways }));
   writeFileSync(resolve(dir, "city.json"), serializeCity(compiled));
-  const railCount = (compiled.railways ? `, ${compiled.railways.length} elevated railways` : "") + (compiled.streetRails ? `, ${compiled.streetRails.length} street rails` : "");
+  const railCount = compiled.railways ? `, ${compiled.railways.length} elevated railways` : "";
   console.log(`compiled ${compiled.buildings.length} buildings, ${compiled.roads.length} roads, ${compiled.spawns.length} spawns${railCount}; rejected ${compiled.rejected.length}`);
 }
 

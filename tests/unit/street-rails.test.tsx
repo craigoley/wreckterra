@@ -168,6 +168,12 @@ async function checkStreetRailScene(city: CityData) {
     for (let i = 0; i < position.count; i += 1) {
       expect(position.getY(i)).toBeGreaterThanOrEqual(ROAD_Y);
       expect(position.getY(i)).toBeLessThanOrEqual(ROAD_Y + 0.05);
+      const point: [number, number] = [position.getX(i), position.getZ(i)];
+      const supported = city.roads.some((road) => road.points.slice(1).some((end, j) => {
+        const distance = Math.hypot(...point.map((value, axis) => value - closestOnSegment(point, road.points[j]!, end)[axis]!));
+        return distance <= road.width / 2 + 0.01;
+      }));
+      expect(supported, `rail vertex ${i} has no road beneath it`).toBe(true);
     }
     const material = mesh!.material;
 
