@@ -26,7 +26,8 @@ https://download.bbbike.org/osm/bbbike/NewYork/NewYork.osm.pbf retrieved on 2026
 holds the buildings with their pieces and the landmarks drawn as relations, the streets, parks and
 trees: 7281 elements, SHA-256 of the elements array
 9cac0d042a3868575baef46c6e5b3099c3220a27d77fb91098c8746d264dd97c. city.json compiles to 288 buildings,
-74 roads and 16 spawns, with 0 rejected ways. Copyright OpenStreetMap contributors, ODbL 1.0.
+74 roads, 16 spawns and 69 traffic lights, with 0 rejected ways.
+Copyright OpenStreetMap contributors, ODbL 1.0.
 
 To refresh it, run on a networked machine:
 

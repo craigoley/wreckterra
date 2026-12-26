@@ -1,7 +1,7 @@
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject, type RefObject } from "react";
 import { BackSide, BufferGeometry, CanvasTexture, Color, DirectionalLight, Float32BufferAttribute, Group, IcosahedronGeometry, InstancedMesh, Mesh, MeshBasicMaterial, MeshLambertMaterial, MeshStandardMaterial, Object3D, PMREMGenerator, RepeatWrapping, Scene, SphereGeometry, SRGBColorSpace, Vector3, type Material, type PerspectiveCamera, type Texture } from "three";
-import type { CityData, Road, Vec2 } from "../maps/city-compiler";
+import type { CityData, Road, TrafficSignal, Vec2 } from "../maps/city-compiler";
 import { CITY_PAD_RADIUS, MAX_BOTS, MINE_MAX_LIVE, MINE_TRIGGER_RADIUS, RAMP_AIR_TICKS } from "../sim/combat";
 import type { CombatAuthority, CombatSnapshot, Ramp, VehicleKind } from "../sim/contracts";
 import type { EventBus } from "../sim/world";
@@ -17,6 +17,7 @@ import { createCityMaterials, createSkyGeometry, ROAD_TILE_M, type CityMaterials
 import { MeshBuilder, type V2, type V3 } from "./meshBuilder";
 import { barScale, hidesPlayer } from "./sightline";
 import { FRAME_WINDOW, nextQuality, QUALITY_LEVELS, renderPixelRatio, sustainedFrameTime, type QualityLevel } from "./quality";
+import { createSignalHeadGeometry, createSignalPostGeometry, signalLit, SIGNAL_POST_HEIGHT, type SignalStyle } from "./trafficSignals";
 import type { Held } from "./TouchControls";
 
 const clamp = (value: number, most: number): number => Math.max(-most, Math.min(most, value));
@@ -189,7 +190,12 @@ export function buildCityGeometry(city: CityData, look: CityLook = cityLook(city
 
 /* ---------------------------------------------------------------- instanced props */
 
-function Instanced({ points, build, children }: { points: readonly Vec2[]; build: (i: number, p: Vec2, dummy: Object3D, color: Color) => void; children: React.ReactNode }) {
+function Instanced<T>({ points, build, children, shadows = true }: {
+  points: readonly T[];
+  build: (i: number, p: T, dummy: Object3D, color: Color) => void;
+  children: React.ReactNode;
+  shadows?: boolean;
+}) {
   const mesh = useRef<InstancedMesh>(null);
   useLayoutEffect(() => {
     const m = mesh.current;
@@ -208,7 +214,7 @@ function Instanced({ points, build, children }: { points: readonly Vec2[]; build
     m.computeBoundingSphere();
   }, [points, build]);
   if (points.length === 0) return null;
-  return <instancedMesh ref={mesh} args={[undefined, undefined, points.length]} castShadow receiveShadow>{children}</instancedMesh>;
+  return <instancedMesh ref={mesh} args={[undefined, undefined, points.length]} castShadow={shadows} receiveShadow={shadows}>{children}</instancedMesh>;
 }
 
 const treeSize = (i: number): number => 0.8 + ((i * 37) % 11) / 18;
@@ -222,6 +228,12 @@ const placeCanopy = (i: number, p: Vec2, d: Object3D, c: Color) => {
 };
 const placePole = (_: number, p: Vec2, d: Object3D, c: Color) => { d.position.set(p[0], 3.4, p[1]); c.set("#66707a"); };
 const placeLamp = (_: number, p: Vec2, d: Object3D, c: Color) => { d.position.set(p[0], 6.9, p[1]); c.set("#ffe7a8"); };
+const placeSignalPost = (_: number, signal: TrafficSignal, post: Object3D, color: Color) => {
+  post.position.set(signal.x, 0, signal.z);
+  post.rotation.y = signal.heading;
+  post.scale.x = signal.reach;
+  color.set("#66707a");
+};
 
 /**
  * Trees and lamp posts open up between the camera and the player's car, so none of them ever fills the screen or
@@ -259,7 +271,9 @@ function createCanopyGeometry(): BufferGeometry {
 
 /* ---------------------------------------------------------------- the city */
 
-const CityMeshes = memo(function CityMeshes({ city, materials, pose }: { city: CityData; materials: CityMaterials; pose: RefObject<ChaseTarget> }) {
+const CityMeshes = memo(function CityMeshes({ city, materials, pose, signalStyle }: {
+  city: CityData; materials: CityMaterials; pose: RefObject<ChaseTarget>; signalStyle: SignalStyle;
+}) {
   const geometry = useMemo(() => buildCityGeometry(city), [city]);
   useEffect(() => () => geometry.dispose(), [geometry]);
   const canopy = useMemo(createCanopyGeometry, []);
@@ -273,6 +287,27 @@ const CityMeshes = memo(function CityMeshes({ city, materials, pose }: { city: C
     };
   }, []);
   useEffect(() => () => { street.tree.dispose(); street.post.dispose(); }, [street]);
+  const signalMeshes = useMemo(() => ({
+    post: createSignalPostGeometry(),
+    red: createSignalHeadGeometry(signalStyle, "red"),
+    green: createSignalHeadGeometry(signalStyle, "green"),
+    material: new MeshBasicMaterial({ vertexColors: true, toneMapped: false }),
+  }), [signalStyle]);
+  useEffect(() => () => {
+    for (const resource of Object.values(signalMeshes)) resource.dispose();
+  }, [signalMeshes]);
+  const signals = useMemo(() => {
+    const posts = city.signals ?? [];
+    const heads: Record<"red" | "green", TrafficSignal[]> = { red: [], green: [] };
+    for (const signal of posts) heads[signalLit(signal.heading)].push(signal);
+    return { posts, heads };
+  }, [city.signals]);
+  const placeSignalHead = useMemo(() => (_: number, { x, z, heading, reach }: TrafficSignal, head: Object3D, color: Color) => {
+    const y = SIGNAL_POST_HEIGHT - (signalStyle === "horizontal" ? 0.24 : 0.56);
+    head.position.set(x + Math.cos(heading) * reach, y, z - Math.sin(heading) * reach);
+    head.rotation.y = heading + Math.PI;
+    color.set("#ffffff");
+  }, [signalStyle]);
   const calm = useMemo(wantsCalm, []);
   useFrame(({ camera, clock }) => {
     const car = pose.current;
@@ -304,6 +339,16 @@ const CityMeshes = memo(function CityMeshes({ city, materials, pose }: { city: C
       <Instanced points={city.trees} build={placeCanopy}><primitive object={canopy} attach="geometry" dispose={null} /><primitive object={street.tree} attach="material" dispose={null} /></Instanced>
       <Instanced points={city.lamps} build={placePole}><cylinderGeometry args={[0.07, 0.1, 6.8, 6]} /><primitive object={street.post} attach="material" dispose={null} /></Instanced>
       <Instanced points={city.lamps} build={placeLamp}><boxGeometry args={[0.7, 0.18, 0.35]} /><meshStandardMaterial emissive="#ffd88a" emissiveIntensity={1.2} /></Instanced>
+      <Instanced points={signals.posts} build={placeSignalPost} shadows={false}>
+        <primitive object={signalMeshes.post} attach="geometry" dispose={null} />
+        <primitive object={street.post} attach="material" dispose={null} />
+      </Instanced>
+      {(["red", "green"] as const).map((lit) => (
+        <Instanced key={lit} points={signals.heads[lit]} build={placeSignalHead} shadows={false}>
+          <primitive object={signalMeshes[lit]} attach="geometry" dispose={null} />
+          <primitive object={signalMeshes.material} attach="material" dispose={null} />
+        </Instanced>
+      ))}
     </group>
   );
 });
@@ -865,7 +910,7 @@ export function CityScene({ city, match, shift, bus, colors, maxSpeed }: CitySce
             <Sun pose={pose} shadowSize={QUALITY_LEVELS[level]!.shadow} look={look} />
             <Reflections skyTop={look.skyTop} onReady={setSheen} />
             <SkyDome materials={materials} />
-            <CityMeshes city={city} materials={materials} pose={pose} />
+            <CityMeshes city={city} materials={materials} pose={pose} signalStyle={look.signal} />
             <Hub match={match} live={live} pose={pose} shift={shift} rebase={rebase} />
             {fleet.map((entry) => <Fighter key={entry.id} live={live} entry={entry} color={paints[entry.id]!} sheen={sheen} contact={materials.contact} />)}
             <Pickups match={match} live={live} />

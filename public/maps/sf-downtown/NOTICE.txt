@@ -25,7 +25,7 @@ retrieved on 2026-12-25 (data timestamp 2026-12-19T00:00:00Z, file SHA-256
 1a3982d31167238e381a8694abeecb579229bafc94faaa4f87270f00ff5a1226). It holds the buildings with their
 pieces and the landmarks drawn as relations, the streets, parks and trees: 6272 elements, SHA-256 of the
 elements array fb138b61c4fc2e4abf0790bf81356a51fc34c7fe66e84ce099014ae911a123a0. city.json compiles to
-465 buildings, 201 roads and 16 spawns, with 0 rejected ways.
+465 buildings, 201 roads, 16 spawns and 81 traffic lights, with 0 rejected ways.
 
 Heights
 -------

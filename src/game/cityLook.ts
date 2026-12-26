@@ -4,6 +4,7 @@
  * Training and every other place keep today's late-afternoon look.
  */
 import { FACADE_PALETTES, HAZE, SKY_TOP, type CentreLine, type FacadePalette } from "./cityMaterials";
+import type { SignalStyle } from "./trafficSignals";
 
 export interface CityLook {
   name: string;
@@ -27,6 +28,7 @@ export interface CityLook {
   palettes: readonly FacadePalette[];
   /** Paint down the middle of two-way streets. */
   centreLine: CentreLine;
+  signal: SignalStyle;
 }
 
 export const DEFAULT_LOOK: CityLook = {
@@ -47,6 +49,7 @@ export const DEFAULT_LOOK: CityLook = {
   litChance: 0.14,
   palettes: FACADE_PALETTES,
   centreLine: "double-yellow",
+  signal: "vertical",
 };
 
 /** Clear, cool lakefront light over dark steel, granite, terracotta and limestone. */
@@ -75,6 +78,7 @@ const CHICAGO: CityLook = {
     { wall: "#58616b", trim: "#8e98a2", glass: "#17222c", lit: "#cfe6ff", storefront: "#10171d", awning: "#8a6bb0", roof: "#373d43" },
   ],
   centreLine: "double-yellow",
+  signal: "vertical",
 };
 
 /** A pale marine haze that closes in sooner, a soft white sun and pastel stucco. */
@@ -103,6 +107,7 @@ const SAN_FRANCISCO: CityLook = {
     { wall: "#ecd48a", trim: "#f8eab8", glass: "#34444e", lit: "#f8e4a2", storefront: "#26343b", awning: "#2f5d8a", roof: "#6d6550" },
   ],
   centreLine: "double-yellow",
+  signal: "vertical",
 };
 
 /** Dusk: deep blue to orange, a low warm sun, many lit windows and neon awnings. */
@@ -131,6 +136,7 @@ const SHIBUYA: CityLook = {
     { wall: "#5e6269", trim: "#8f939b", glass: "#171f2b", lit: "#d2e6ff", storefront: "#0f141b", awning: "#ffd23f", roof: "#383a40" },
   ],
   centreLine: "white",
+  signal: "horizontal",
 };
 
 /** The tour cities' looks, each with the centre it is chosen from (the SUGGESTED_PLACES coordinates). */

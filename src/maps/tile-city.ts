@@ -12,9 +12,11 @@
  * This file holds the shapes and the loading. `build-tile-city.ts` does the building, in a file of its own that the page
  * fetches only when a worker cannot do it, and `live-tiles.ts` owns the tile decoder and hands features in.
  */
-import type { Bounds, CityData } from "./city-compiler";
+import type { Bounds, CityData, TrafficSignal } from "./city-compiler";
 import { cityCacheKey, readCachedCity, roundPoint, writeCachedCity, type CityStore, type LatLon } from "./city-cache";
 import type { MappedScenery } from "./scenery-builder";
+
+export { buildTileCity } from "./build-tile-city";
 
 export const TILE_ZOOM = 14;
 /** Half the side of the square the live city covers, in metres (the city is about 700 m across). */
@@ -220,15 +222,17 @@ export async function loadLiveCity(point: LatLon, deps: LiveCityDeps): Promise<L
     }
     const built = "built" in input ? input.built : (await import("./build-tile-city")).buildTileCity(input, center);
     if (!built.ok) return settle(fail(built.kind, built.reason));
+    // No tile carries crossing tags, so a live city has no traffic signals.
+    const city: CityData = { ...built.city, signals: [] as TrafficSignal[] };
 
     if (deps.cache) {
       try {
-        await writeCachedCity(deps.cache, pointKey, input.tileVersion, built.city);
+        await writeCachedCity(deps.cache, pointKey, input.tileVersion, city);
       } catch (error) {
         notes.push(`The city could not be saved to the device cache: ${error instanceof Error ? error.message : String(error)}`);
       }
     }
-    return { ok: true, city: built.city, from: "network", stats: built.stats, notes };
+    return { ok: true, city, from: "network", stats: built.stats, notes };
   };
 
   if (!kept) return build(false);

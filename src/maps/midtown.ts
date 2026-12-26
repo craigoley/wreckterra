@@ -52,8 +52,14 @@ export function parseCity(raw: unknown): CityData {
   }
   if (!city.spawns.every((s) => Number.isFinite(s.x) && Number.isFinite(s.z) && Number.isFinite(s.heading))) fail("a spawn is not finite");
   if (!city.source || typeof city.source.attribution !== "string") fail("its source receipt is missing");
+  if (city.signals !== undefined) {
+    if (!Array.isArray(city.signals)) fail("signal 0 is malformed");
+    for (const [i, signal] of city.signals.entries()) {
+      if (!signal || ![signal.x, signal.z, signal.heading, signal.reach].every(Number.isFinite)) fail(`signal ${i} is malformed`);
+    }
+  }
   // The collision code relies on one winding order.
-  return { ...city, buildings: city.buildings.map((b) => (signedArea(b.footprint) > 0 ? b : { ...b, footprint: [...b.footprint].reverse() })) };
+  return { ...city, signals: city.signals ?? [], buildings: city.buildings.map((b) => (signedArea(b.footprint) > 0 ? b : { ...b, footprint: [...b.footprint].reverse() })) };
 }
 
 export async function loadCity(url: string = CITY_URL, fetchImpl: typeof fetch = fetch): Promise<CityData> {
