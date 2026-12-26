@@ -24,6 +24,19 @@ export interface Fountain { x: number; z: number; jet: number }
 export interface TrafficLight { x: number; z: number; turn: number }
 export interface Statue { x: number; z: number; type: StatueKind; height: number; turn: number }
 
+/** A bus shelter is this long and deep, in metres. */
+export const SHELTER_LONG_M = 3.4;
+export const SHELTER_DEEP_M = 1.3;
+/** What a stretch of fence is: bars, boards, stone or leaves. */
+export type Barrier = "fence" | "boards" | "wall" | "hedge";
+/**
+ * A small thing that a car knocks over: one piece of a fence, a bench, a bus stop's pole or its shelter. Its long side
+ * runs along x before it is turned by `turn` radians, and its front looks along +z.
+ */
+export type StreetThing =
+  | { kind: Barrier; x: number; z: number; turn: number; long: number; height: number; colour?: string }
+  | { kind: "bench" | "stop" | "shelter"; x: number; z: number; turn: number };
+
 export interface Scenery {
   /** Open water as polygons, outer ring first and islands after it, without the strips where a way crosses. */
   water: Vec2[][][];
@@ -42,6 +55,8 @@ export interface Scenery {
   /** Squares, car parks, lawns, beaches and sports pitches: polygons with their holes, clear of each other and of water. */
   ground?: { kind: GroundKind; polygons: Vec2[][][] }[];
   lights?: TrafficLight[];
+  /** Only drawn: they stop no car and no shot. */
+  things?: StreetThing[];
   /** The small things were read too, not only what the map tiles hold. */
   full?: true;
 }

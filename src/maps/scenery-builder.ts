@@ -12,10 +12,12 @@
 import { differenceD, EndType, FillRule, inflatePathsD, intersectD, JoinType, simplifyPathsD, unionD, type PathsD } from "clipper2-ts";
 import { closestOnSegment, pointInRing, project, SIDEWALK_WIDTH_M, signedArea, type Building, type Road, type Vec2 } from "./city-compiler";
 import { GROUND_KINDS, statueHalf, type Bank, type BridgeStructure, type Fountain, type GroundKind, type Scenery, type Span, type Statue, type StatueKind, type TrafficLight } from "./scenery";
+import { placeStreetThings, type MappedStreetThing } from "./street-things";
 import type { LonLat } from "./tile-city";
 
 /** A thing on the map, in degrees, as the tiles give it. */
 export type MappedScenery =
+  | MappedStreetThing
   | { kind: "tree" | "lamp" | "light"; id: string; at: LonLat }
   /** Trees in a line. */
   | { kind: "row"; id: string; lines: LonLat[][] }
@@ -175,6 +177,24 @@ function polygonsOf(paths: PathsD): Vec2[][][] {
   return outers.map((o) => o.rings);
 }
 
+/** Squares of this size, and how far around a box counts as near it. No question below asks about more. */
+const NEAR_CELL_M = 24;
+const NEAR_M = 6;
+/** What is near a point, from boxes sorted into squares, so a question about one point does not go through a whole city. */
+function nearBoxes<T>(items: readonly T[], box: (item: T) => readonly [number, number, number, number]): (p: Vec2) => readonly T[] {
+  const cells = new Map<string, T[]>();
+  const cell = (v: number): number => Math.floor(v / NEAR_CELL_M);
+  for (const item of items) {
+    const [x0, z0, x1, z1] = box(item);
+    for (let i = cell(x0 - NEAR_M); i <= cell(x1 + NEAR_M); i += 1) for (let k = cell(z0 - NEAR_M); k <= cell(z1 + NEAR_M); k += 1) {
+      const key = `${i},${k}`;
+      const here = cells.get(key);
+      if (here) here.push(item); else cells.set(key, [item]);
+    }
+  }
+  return ([x, z]) => cells.get(`${cell(x)},${cell(z)}`) ?? [];
+}
+
 /** The middle line of a bridge's outline, along its longest wall. */
 function axisOf(rings: readonly Vec2[][]): { ox: number; oz: number; ux: number; uz: number; width: number } | null {
   let best = 0, ux = 1, uz = 0;
@@ -203,15 +223,15 @@ export function buildScenery(input: SceneryInput): { scenery: Scenery; trees: Ve
   const view = half + VIEW_M;
   const frame = toPaths([[[-view, -view], [view, -view], [view, view], [-view, view]]]);
   const inPlay = ([x, z]: Vec2, margin = 0): boolean => Math.abs(x) <= half + margin && Math.abs(z) <= half + margin;
-  const boxes = buildings.map((b) => boxOf(b.footprint));
-  const built = ([x, z]: Vec2, margin: number): boolean => buildings.some((b, i) => {
-    const [x0, z0, x1, z1] = boxes[i]!;
+  const housesNear = nearBoxes(buildings.map((b) => ({ b, box: boxOf(b.footprint) })), ({ box }) => box);
+  const built = ([x, z]: Vec2, margin: number): boolean => housesNear([x, z]).some(({ b, box: [x0, z0, x1, z1] }) => {
     if (x < x0 - margin || x > x1 + margin || z < z0 - margin || z > z1 + margin) return false;
     if (pointInRing([x, z], b.footprint)) return true;
     return margin > 0 && b.footprint.some((a, k) => { const c = closestOnSegment([x, z], a, b.footprint[(k + 1) % b.footprint.length]!); return Math.hypot(c[0] - x, c[1] - z) < margin; });
   });
   const segments = roads.flatMap((r) => r.points.slice(1).map((b, i) => ({ a: r.points[i]!, b, half: r.width / 2 })));
-  const onStreet = ([x, z]: Vec2, margin: number): boolean => segments.some((s) => {
+  const streetsNear = nearBoxes(segments, ({ a, b, half: h }) => [Math.min(a[0], b[0]) - h, Math.min(a[1], b[1]) - h, Math.max(a[0], b[0]) + h, Math.max(a[1], b[1]) + h]);
+  const onStreet = ([x, z]: Vec2, margin: number): boolean => streetsNear([x, z]).some((s) => {
     const reach = s.half + margin;
     if (x < Math.min(s.a[0], s.b[0]) - reach || x > Math.max(s.a[0], s.b[0]) + reach || z < Math.min(s.a[1], s.b[1]) - reach || z > Math.max(s.a[1], s.b[1]) + reach) return false;
     const c = closestOnSegment([x, z], s.a, s.b);
@@ -220,7 +240,7 @@ export function buildScenery(input: SceneryInput): { scenery: Scenery; trees: Ve
 
   // A shape near a tile's edge is in both tiles, each time with the same id.
   const once = new Set<string>();
-  const things = (mapped ?? []).filter((f) => { if (f.kind === "bridge" || f.kind === "ground" || f.kind === "row") return true; const key = `${f.kind}|${f.id}`; if (once.has(key)) return false; once.add(key); return true; });
+  const things = (mapped ?? []).filter((f) => { if (f.kind === "bridge" || f.kind === "ground" || f.kind === "row" || f.kind === "barrier") return true; const key = `${f.kind}|${f.id}`; if (once.has(key)) return false; once.add(key); return true; });
 
   /* ---- fountains are basins of water, so they come first */
   const basins: { ring: Vec2[]; x: number; z: number; r: number }[] = [];
@@ -338,15 +358,18 @@ export function buildScenery(input: SceneryInput): { scenery: Scenery; trees: Ve
     if (!inPlay(p) || built(p, statueHalf(statue)) || onStreet(p, statueHalf(statue) + 0.6) || inWater(p)) return [];
     return [statue];
   }).sort((a, b) => Math.hypot(a.x, a.z) - Math.hypot(b.x, b.z)).slice(0, MAX_STATUES);
-  // A statue faces the nearest street, where people see it from.
-  for (const s of statues) {
+  const toStreet = ([x, z]: Vec2): number => {
     let near = Infinity;
+    let turn = 0;
     for (const g of segments) {
-      const c = closestOnSegment([s.x, s.z], g.a, g.b);
-      const d = Math.hypot(c[0] - s.x, c[1] - s.z);
-      if (d < near) { near = d; s.turn = Math.round(Math.atan2(c[0] - s.x, c[1] - s.z) * 100) / 100; }
+      const c = closestOnSegment([x, z], g.a, g.b);
+      const d = Math.hypot(c[0] - x, c[1] - z);
+      if (d < near) { near = d; turn = cm(Math.atan2(c[0] - x, c[1] - z)); }
     }
-  }
+    return turn;
+  };
+  // A statue faces the nearest street, where people see it from.
+  for (const s of statues) s.turn = toStreet([s.x, s.z]);
 
   /* ---- trees: the mapped ones, then the mapped woods */
   const room = (p: Vec2): boolean => inPlay(p, 60) && !onStreet(p, 0.8) && !built(p, 0.8) && !inWater(p);
@@ -443,6 +466,10 @@ export function buildScenery(input: SceneryInput): { scenery: Scenery; trees: Ve
     if (lights.length < MAX_LIGHTS && !lights.some((l) => Math.hypot(l.x - x, l.z - z) < LIGHTS_APART_M)) lights.push({ x, z, turn });
   }
 
+  /* ---- fences, walls, benches and bus stops */
+  const street = things.filter((f): f is MappedStreetThing => f.kind === "barrier" || f.kind === "bench" || f.kind === "stop");
+  const small = placeStreetThings(street, { local, inPlay, onStreet, built, atKerb, toStreet, wet: (p) => inWater(p) || onWetSand(p) });
+
   /* ---- open ground, each kind clear of those on top of it */
   const ground: { kind: GroundKind; polygons: Vec2[][][] }[] = [];
   const near = half + GROUND_VIEW_M;
@@ -458,5 +485,5 @@ export function buildScenery(input: SceneryInput): { scenery: Scenery; trees: Ve
     if (polygons.length > 0) ground.unshift({ kind, polygons });
   }
 
-  return { scenery: { water, decks, banks, spans, fountains, statues, ground, lights, ...(shore ? { shore } : {}), ...(mapped ? { full: true as const } : {}) }, trees, lamps, bridgeTowers };
+  return { scenery: { water, decks, banks, spans, fountains, statues, ground, lights, things: small, ...(shore ? { shore } : {}), ...(mapped ? { full: true as const } : {}) }, trees, lamps, bridgeTowers };
 }

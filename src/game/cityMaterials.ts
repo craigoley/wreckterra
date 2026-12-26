@@ -453,6 +453,8 @@ export interface CityMaterials {
   /** Bridge decks and squares, painted ground, and foam on water: each drawn over what it lies on. */
   deck: MeshLambertMaterial;
   flat: MeshLambertMaterial;
+  /** Fences and the like: the bars of a fence are flat, so both sides are drawn. */
+  things: MeshLambertMaterial;
   foam: MeshLambertMaterial;
   /** The spray of fountains. */
   spray: MeshLambertMaterial;
@@ -491,6 +493,7 @@ export function createCityMaterials(look?: MaterialLook): CityMaterials {
   const contact = new MeshBasicMaterial({ map: keep(makeContactTexture()), transparent: true, depthWrite: false, color: "#000000", fog: false });
   const sidewalk = new MeshLambertMaterial({ map: keep(makeSidewalkTexture()) });
   const grass = new MeshLambertMaterial({ depthWrite: false, map: keep(makeGrassTexture()), polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
+  const things = new MeshLambertMaterial({ vertexColors: true, side: DoubleSide });
   const deck = new MeshLambertMaterial({ depthWrite: false, map: sidewalk.map, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
   const flat = new MeshLambertMaterial({ depthWrite: false, map: keep(makeGrainTexture()), vertexColors: true, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
   const foam = new MeshLambertMaterial({ depthWrite: false, color: "#eef4f2", polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 });
@@ -498,8 +501,8 @@ export function createCityMaterials(look?: MaterialLook): CityMaterials {
   const spray = new MeshLambertMaterial({ map: keep(makeSprayTexture()), transparent: true, depthWrite: false, side: DoubleSide, emissive: "#8fa3ad" });
   const base = new MeshLambertMaterial({ color: "#6d706b" });
   const sky = new MeshBasicMaterial({ map: keep(makeSkyTexture(look)), side: BackSide, fog: false, depthWrite: false });
-  const fixed = [...upper, ...ground, ...roof, junction, paint, contact, sidewalk, grass, deck, flat, foam, water, spray, base, sky];
-  return { upper, ground, roof, road, junction, paint, contact, sidewalk, grass, deck, flat, foam, water, spray, base, sky, dispose() { for (const t of textures) t.dispose(); for (const m of [...fixed, ...roads.values()]) m.dispose(); } };
+  const fixed = [...upper, ...ground, ...roof, junction, paint, contact, sidewalk, grass, deck, flat, things, foam, water, spray, base, sky];
+  return { upper, ground, roof, road, junction, paint, contact, sidewalk, grass, deck, flat, things, foam, water, spray, base, sky, dispose() { for (const t of textures) t.dispose(); for (const m of [...fixed, ...roads.values()]) m.dispose(); } };
 }
 
 /** The dome the sky is painted on. */
