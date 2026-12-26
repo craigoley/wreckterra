@@ -54,8 +54,11 @@ export function watchTaps(map: Pick<MapLibreMap, "on" | "getCanvasContainer">, {
     if (spot) onTap(spot);
   };
   const again = ({ x, y }: { x: number; y: number }) => last !== null && performance.now() - last.at < DOUBLE_TAP_MS && Math.hypot(x - last.x, y - last.y) < DOUBLE_TAP_PX;
+  const onMap = (target: EventTarget | null) => map.getCanvasContainer().contains(target as Node);
   /** Only fingers on the map count: another one may rest beside it, and its end is told to whatever it rests on. */
-  const fingers = ({ touches }: TouchEvent) => Array.from(touches).filter(({ target }) => map.getCanvasContainer().contains(target as Node)).length;
+  const fingers = ({ touches }: TouchEvent) => Array.from(touches).filter(({ target }) => onMap(target)).length;
+  /** A press on something else, such as Play or a favourite, comes after the tap: the pin drops first. */
+  const elsewhere = ({ target }: Event) => { if (waiting && !onMap(target)) drop(); };
   const release = () => { held = false; update(); };
 
   map.on("mousedown", ({ originalEvent }: MapMouseEvent) => {
@@ -66,6 +69,7 @@ export function watchTaps(map: Pick<MapLibreMap, "on" | "getCanvasContainer">, {
   });
   window.addEventListener("mouseup", release);
   window.addEventListener("blur", release);
+  window.addEventListener("pointerdown", elsewhere, true);
   map.on("touchstart", ({ point, originalEvent }: MapTouchEvent) => {
     held = true;
     if (fingers(originalEvent) > 1) {
@@ -104,6 +108,7 @@ export function watchTaps(map: Pick<MapLibreMap, "on" | "getCanvasContainer">, {
       clearTimeout(calm);
       window.removeEventListener("mouseup", release);
       window.removeEventListener("blur", release);
+      window.removeEventListener("pointerdown", elsewhere, true);
       if (busy) onBusy(false);
     },
   };

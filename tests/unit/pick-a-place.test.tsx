@@ -254,6 +254,16 @@ it("drops a pin on a tap, none on a double tap, and comes neither too far nor to
   expect(onPick).toHaveBeenCalledTimes(3);
   expect(onBusy).toHaveBeenLastCalledWith(false);
 
+  // Play or a favourite pressed right after a tap comes second: the pin drops first, and only once.
+  onPick.mockClear();
+  tap();
+  gl.canvas.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+  expect(onPick).not.toHaveBeenCalled();
+  document.body.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+  expect(onPick).toHaveBeenCalledTimes(1);
+  wait(1000);
+  expect(onPick).toHaveBeenCalledTimes(1);
+
   for (const [zoom, closer] of [[3, 13], [14, 14], [20, 15]] as const) {
     gl.zoom = zoom;
     map.show(PITTSBURG, true);
