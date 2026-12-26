@@ -5,8 +5,11 @@ import { PlayRecorder } from "./recorder";
 // radar, drives at it and holds fire until the match ends, then goes again.
 
 const STEP_MS = 60;
-/** A match has a time limit of its own. This only stops a match that never ends. */
-const LONGEST_MATCH_MS = 320_000;
+/**
+ * A match has a time limit of its own, five minutes on the match's clock. That clock falls behind the wall's when the scene
+ * is drawn in software, so it gets some more. This only stops a match that never ends.
+ */
+const LONGEST_MATCH_MS = 370_000;
 /** Off the nose by less than this (radians), the car is on its target. */
 const ON_TARGET = 0.12;
 const FULL_LOCK = 0.7;
