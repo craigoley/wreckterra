@@ -68,21 +68,43 @@ it("WRECK-T72: an elevated railway on the map becomes a deck on columns at the k
 });
 
 it("WRECK-T72: The Loop and Shibuya carry their real elevated railways", async () => {
-  for (const id of ["chicago-loop", "shibuya"]) {
-    const { elements, wreckterra } = JSON.parse(readMap(id, "railways.osm.json")) as OsmSnapshot;
+  for (const id of ["chicago-loop", "sf-downtown", "shibuya"]) {
     const snapshot = JSON.parse(readMap(id, "source.osm.json")) as OsmSnapshot;
     const { heights } = JSON.parse(readMap(id, "heights.json"));
+    const options = { invalid: "skip" as const, heights };
+    const committed = readMap(id, "city.json");
+    const notice = readMap(id, "NOTICE.txt");
+    expect(snapshot.wreckterra.kind, id).toBe("openstreetmap");
+    expect(createHash("sha256").update(JSON.stringify(snapshot.elements)).digest("hex"), id).toBe(snapshot.wreckterra.sha256);
+    expect(notice).toContain(snapshot.wreckterra.sha256);
+    const base = serializeCity(limitToPlaySquare(compileCity(snapshot, options)));
+    if (id === "sf-downtown") {
+      expect(base, id).toBe(committed);
+      continue;
+    }
+
+    const { elements, wreckterra } = JSON.parse(readMap(id, "railways.osm.json")) as OsmSnapshot;
     expect(wreckterra.kind).toBe("openstreetmap");
     expect(wreckterra.bbox).toEqual(snapshot.wreckterra.bbox);
+    expect(wreckterra.origin).toEqual(snapshot.wreckterra.origin);
     expect(createHash("sha256").update(JSON.stringify(elements)).digest("hex")).toBe(wreckterra.sha256);
-    expect(readMap(id, "NOTICE.txt")).toContain(wreckterra.sha256);
-    expect(serializeCity(limitToPlaySquare(compileCity(snapshot, { invalid: "skip", heights, railways: elements })))).toBe(readMap(id, "city.json"));
+    expect(notice).toContain(wreckterra.sha256);
+    const { railways: _railways, ...baseCity } = JSON.parse(committed) as CityData;
+    expect(serializeCity(limitToPlaySquare(compileCity(snapshot, { ...options, railways: elements }))), id).toBe(committed);
+    expect(serializeCity(baseCity), id).toBe(base);
     const entry = PINNED_CITIES.find((city) => city.id === id)!;
     const loaded = await loadPinnedCity(entry, async (request) => {
       const path = String(request).replace(/^\//, "public/");
       return new Response(readFileSync(path, "utf8"));
     });
-    expect(loaded.railways!.length).toBeGreaterThan(0);
+    const renderedIds = new Set(loaded.railways!.map(({ id: wayId }) => wayId));
+    expect(renderedIds.size).toBeGreaterThan(0);
+    if (id === "shibuya") {
+      const names = (elements as Array<OsmNode | OsmWay>)
+        .filter((element): element is OsmWay => element.type === "way" && renderedIds.has(element.id))
+        .map(({ tags }) => tags?.["name:en"]);
+      expect(names).toEqual(expect.arrayContaining(["Tokyo Metro Ginza Line", "Yamanote Line"]));
+    }
   }
   const chicago = loadMap("chicago-loop");
   const wabash = chicago.roads.filter(({ name }) => name?.endsWith("Wabash Avenue"));

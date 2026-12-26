@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Cut one pinned tour city's square out of an OpenStreetMap .osm.pbf extract (developer time only).
+"""Cut one pinned tour city's square out of an OpenStreetMap extract (developer time only).
 
     pip install osmium
     python3 scripts/cut-city-extract.py <extract.osm.pbf> <south,west,north,east> <extract URL> <retrieved YYYY-MM-DD> <out.json>
@@ -11,10 +11,12 @@ or one of its segments crosses it, which is Overpass's own rule. Nodes and ways 
 carry no tags. Nothing is invented, moved or simplified. Feed the result to
 `node scripts/acquire-city.mjs <id> --from-extract <out.json>`.
 Pass --railways to select railway ways and their nodes instead, then use --railways-from-extract.
+For railways, an archived Overpass JSON response with `out geom` can also supply ways and node coordinates.
 """
 import argparse
 import hashlib
 import json
+from pathlib import Path
 
 import osmium
 
@@ -41,6 +43,31 @@ def crosses(a, b, box):
         if enter > leave:
             return False
     return True
+
+
+def cut_overpass_railways(path, box):
+    with open(path, encoding="utf-8") as handle:
+        data = json.load(handle)
+    if data.get("remark"):
+        raise SystemExit(f"incomplete Overpass extract: {data['remark']}")
+    nodes, ways = {}, []
+    for way in data["elements"]:
+        tags = way.get("tags", {})
+        if way["type"] != "way" or not wanted_railway(tags):
+            continue
+        refs = way["nodes"]
+        points = [(p["lat"], p["lon"]) for p in way["geometry"]]
+        if len(refs) != len(points):
+            raise SystemExit(f"way {way['id']} has incomplete node geometry")
+        if not any(crosses(a, b, box) for a, b in zip(points, points[1:])):
+            continue
+        for ref, point in zip(refs, points):
+            if nodes.setdefault(ref, point) != point:
+                raise SystemExit(f"node {ref} has inconsistent coordinates")
+        ways.append({"type": "way", "id": way["id"], "nodes": refs, "tags": tags})
+    elements = [{"type": "node", "id": i, "lat": lat, "lon": lon} for i, (lat, lon) in sorted(nodes.items())]
+    elements.extend(sorted(ways, key=lambda way: way["id"]))
+    return elements, data["osm3s"]["timestamp_osm_base"]
 
 
 def cut(path, box, railways=False):
@@ -112,10 +139,14 @@ def main():
     box = tuple(float(part) for part in box_text.split(","))
     with open(path, "rb") as handle:
         digest = hashlib.file_digest(handle, "sha256").hexdigest()
-    header = osmium.io.Reader(path, osmium.osm.NOTHING).header()
-    elements = cut(path, box, args.railways)
+    if args.railways and Path(path).suffix == ".json":
+        elements, timestamp = cut_overpass_railways(path, box)
+    else:
+        header = osmium.io.Reader(path, osmium.osm.NOTHING).header()
+        elements = cut(path, box, args.railways)
+        timestamp = header.get("osmosis_replication_timestamp") or "unknown"
     source = {"url": url, "retrievedAt": retrieved, "extractSha256": digest,
-              "dataTimestamp": header.get("osmosis_replication_timestamp") or "unknown",
+              "dataTimestamp": timestamp,
               "bbox": dict(zip(("south", "west", "north", "east"), box))}
     with open(out, "w", encoding="utf-8") as handle:
         json.dump({"source": source, "elements": elements}, handle, ensure_ascii=False)

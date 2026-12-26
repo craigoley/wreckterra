@@ -6,8 +6,9 @@ What this folder holds
 source.osm.json  The pinned map snapshot the city is compiled from. Its "wreckterra" header records
                  where it came from (URL), when it was retrieved, the selection, and a SHA-256 of
                  the "elements" array, which a test re-computes.
-city.json        The game's city file, compiled from source.osm.json by src/maps/city-compiler.ts.
-                 It is deterministic: the same snapshot always gives the same bytes.
+railways.osm.json  The pinned railway ways and their referenced nodes, with a separate source receipt.
+city.json        The game's city file, compiled from the pinned inputs by src/maps/city-compiler.ts.
+                 The same inputs always give the same bytes.
 
 Source and licence
 ------------------
@@ -25,7 +26,7 @@ public OpenStreetMap extract https://download.bbbike.org/osm/bbbike/Chicago/Chic
 b5db5bf93787d6027e6ab61b79cef80c7bed4e4c0d251bed045d9f939cbd916f). It holds the buildings with their
 pieces and the landmarks drawn as relations, the streets, parks and trees: 7071 elements, SHA-256 of the
 elements array 58be86a7a9bbfca0f772c167dd4f62b209883a2ee5efcac9e9adcc5e2748b957. city.json compiles to
-264 buildings, 218 roads, 16 spawns and 91 traffic lights, with 0 rejected ways.
+264 buildings, 218 roads, 16 spawns, 91 traffic lights and 3 elevated railways, with 0 rejected ways.
 
 Heights
 -------
@@ -33,6 +34,19 @@ heights.json holds the heights of buildings that OpenStreetMap gives none. A hei
 is never replaced. They were measured on 2026-12-25 by
 scripts/measure-heights.py from the US Geological Survey's laser survey of 2017, which is in the public domain:
 https://s3-us-west-2.amazonaws.com/usgs-lidar-public/USGS_LPC_IL_4County_Cook_2017_LAS_2019/ept.json
+
+Railways
+--------
+railways.osm.json was cut with scripts/cut-city-extract.py --railways from an OpenStreetMap Overpass
+response dated 2026-09-08T15:38:06Z and retrieved on 2026-12-26 from
+https://raw.githubusercontent.com/wacastel/atelier-architecture/5872375d960340cc9141ab832cfe9120d1edf063/scripts/data/chicago-north-side-osm-2026-09-08.json
+(archive SHA-256 0598f62a401eb021574c1c356a9017ac277aee8c2209a9eedf07cf9d4b406049).
+The Overpass query's southern edge is 41.880°. It supplies 12 railway ways touching the play square,
+including both complete Wabash Avenue tracks, which continue south of that query edge.
+The pinned elements array SHA-256 is
+cf672b2d874facf36fb3a058ad931c52f97e83eb50e133aaae9fbbc5aa81be56.
+To refresh just the railways, add `--railways` for Overpass or `--railways-from-extract <cut.json>`
+for a local cut.
 
 To refresh it, run on a networked machine:
 
