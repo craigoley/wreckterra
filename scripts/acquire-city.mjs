@@ -52,7 +52,7 @@ function pin(elements, receipt) {
   let kept = tidy(elements);
   if (railwayOnly) {
     const ways = kept.filter((e) => e.type === "way");
-    if (ways.some((e) => !/^(rail|subway|light_rail|monorail)$/.test(e.tags?.railway))) {
+    if (ways.some((e) => !/^(rail|subway|light_rail|monorail|tram)$/.test(e.tags?.railway))) {
       throw new Error("the railway snapshot contains other ways; cut the extract with --railways");
     }
     const refs = new Set(ways.flatMap((e) => e.nodes));
