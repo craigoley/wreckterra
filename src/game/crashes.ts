@@ -64,6 +64,8 @@ export const CRASH_THROWS: Readonly<Record<CrashMaterial, { dust: number; dustCo
 /** Dust is spent from a purse, so a car that mows down a whole fence, or five that do, never costs a phone more than this. */
 export const DUST_AT_ONCE = 90;
 export const DUST_A_SECOND = 140;
+/** The other cars leave this much in it, so that the player's own crash always shows. */
+export const DUST_KEPT = 40;
 /** Nobody sees the dust of a bench beyond this. */
 export const DUST_SEEN_M = 130;
 

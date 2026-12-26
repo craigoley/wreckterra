@@ -4,7 +4,7 @@ import { BoxGeometry, Color, DynamicDrawUsage, InstancedBufferAttribute, Instanc
 import { PLAYER_ID } from "../sim/combat";
 import { TICK_RATE, type CombatSnapshot, type CombatVehicleState, type SimEvent } from "../sim/contracts";
 import type { EventBus } from "../sim/world";
-import { CRASH_MATERIAL, CRASH_THROWS, crashCost, DUST_A_SECOND, DUST_AT_ONCE, DUST_SEEN_M, type Crash } from "./crashes";
+import { CRASH_MATERIAL, CRASH_THROWS, crashCost, DUST_A_SECOND, DUST_AT_ONCE, DUST_KEPT, DUST_SEEN_M, type Crash } from "./crashes";
 import { hasLanded, hasRelaunched, landingDust, landingShake } from "./landing";
 import { createParticles, type ParticleLayer } from "./particles";
 import { cloudInTheWay } from "./sightline";
@@ -235,7 +235,7 @@ function crumble(fx: Fx, crash: Crash): void {
     const { x, z } = spot();
     const shade = between(fx, 0.6, 1.4);
     const away = (i % 2 ? 1 : -1) * between(fx, 2, 6);
-throwChunk(fx, { life: between(fx, 0.7, 1.3), x, y: between(fx, 0.4, 1) * crash.height, z, vx: crash.goX * push + crash.goZ * away, vy: between(fx, 3, 7), vz: crash.goZ * push - crash.goX * away, turn: away, spin: between(fx, -14, 14), size: between(fx, 0.12, 0.26), long: bitLong, r: bitColour[0] * shade, g: bitColour[1] * shade, b: bitColour[2] * shade });
+    throwChunk(fx, { life: between(fx, 0.7, 1.3), x, y: between(fx, 0.4, 1) * crash.height, z, vx: crash.goX * push + crash.goZ * away, vy: between(fx, 3, 7), vz: crash.goZ * push - crash.goX * away, turn: away, spin: between(fx, -14, 14), size: between(fx, 0.12, 0.26), long: bitLong, r: bitColour[0] * shade, g: bitColour[1] * shade, b: bitColour[2] * shade });
   }
   // Metal scrapes along both sides of the car.
   for (const side of hot > 0 ? [-DUST_ASIDE_M, DUST_ASIDE_M] : []) sparks(fx, crash.carX + crash.goX * 2 + crash.goZ * side, 0.7, crash.carZ + crash.goZ * 2 - crash.goX * side, hot / 2, 6 + push * 0.5);
@@ -349,7 +349,7 @@ export function CombatEffects({ live, bus, crashes, onCrash }: {
       onCrash?.(fallen);
       for (const crash of fallen) {
         const cost = crashCost(crash);
-        if (cost === 0 || cost > fx.dust || Math.hypot(crash.x - camera.position.x, crash.z - camera.position.z) > DUST_SEEN_M) continue;
+        if (cost === 0 || cost > fx.dust - (crash.playerId === PLAYER_ID ? 0 : DUST_KEPT) || Math.hypot(crash.x - camera.position.x, crash.z - camera.position.z) > DUST_SEEN_M) continue;
         fx.dust -= cost;
         crumble(fx, crash);
       }

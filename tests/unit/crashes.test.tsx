@@ -176,6 +176,21 @@ describe("the dust of what a car knocks over", () => {
     expect(most).toBeLessThanOrEqual(240);
   });
 
+  it("always leaves enough for the player's own, however much the other cars mow down", () => {
+    const { crashes, drawn, frame, dust } = open(true);
+    for (let i = 0; i < 100; i += 1) {
+      for (let n = 0; n < 20; n += 1) crashes.current.push(crash({ kind: "wall", x: 60, carX: 60, playerId: "bot-1" }));
+      frame();
+    }
+    const before = drawn();
+    crashes.current.push(crash({ kind: "wall" }));
+    frame();
+    const place = dust.getAttribute("place");
+    const near = Array.from({ length: (dust as unknown as { instanceCount: number }).instanceCount }, (_, i) => place.getX(i)).filter((x) => Math.abs(x) < 10);
+    expect(before).toBeGreaterThan(20);
+    expect(near).toHaveLength(CRASH_THROWS.stone.dust);
+  });
+
   it("is gone after Restart", () => {
     const { live, crashes, drawn, frame } = open();
     live.current = { ...live.current, tick: 500 };
