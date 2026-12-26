@@ -71,13 +71,15 @@ it("WRECK-T26: a match without free drive replays exactly as before", () => {
   // Every pin here was taken again when Midtown gained its missing landmarks (The Plaza, 550 Madison Avenue): the map
   // changed and src/sim did not. With the earlier map files the earlier values still come out.
   // Taken again on purpose when cars became nearly as fast off the road as on it, and rivals stopped circling.
-  expect(traceHash(baseline.slice(1))).toBe("e57099c4c36ecb2c4cb133b9abf2069fc4864c3b23777626b73a29e1f3b479fc");
+  // WRECK-T74 re-pinned this on purpose: a bot's shockwave now follows the level's damage scale.
+  expect(traceHash(baseline.slice(1))).toBe("981c6162150d28eda15d6b4ab94694bba80c5fff68ff025726fb8ed4a22c6280");
   // Easy: pinned again on purpose when its bots began to take turns to shoot.
   // WRECK-T51 re-pinned this on purpose too: the Minelayer joined the Easy level match.
   // WRECK-T62 re-pinned this on purpose: level matches now have three jump ramps and cars launch from them.
   // Training has no ramps, so its part is unchanged (tests/unit/city-ramps.test.tsx pins its trace and World
   // Drive's from before ramps).
-  expect(traceHash(baseline.slice(0, 1))).toBe("72ec6d84febb92d6ad648673ba46dc1e0265a246f87de9dba5b316108919cb5e");
+  // WRECK-T74 re-pinned this on purpose: a bot's shockwave now follows the level's damage scale (Easy's is 5, not 22).
+  expect(traceHash(baseline.slice(0, 1))).toBe("499eab80b95ecfedd0c2fa1696709e6de19ae043ae75d7f400b194d135412961");
 }, 30_000);
 
 function cell(lattice: ReturnType<typeof createCellLattice>, i: number, j: number) {
