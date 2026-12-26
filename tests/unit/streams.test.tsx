@@ -9,7 +9,7 @@ import type { createParticles, Spawn } from "../../src/game/particles";
 import { createFords } from "../../src/game/splash";
 import { buildTileCity } from "../../src/maps/build-tile-city";
 import type { CacheRecord } from "../../src/maps/city-cache";
-import { closestOnSegment, pointInRing, project, SIDEWALK_WIDTH_M, type CityData, type Vec2 } from "../../src/maps/city-compiler";
+import { closestOnSegment, pointInRing, project, SIDEWALK_WIDTH_M, signedArea, type CityData, type Vec2 } from "../../src/maps/city-compiler";
 import { decodeTile } from "../../src/maps/live-tiles";
 import { createIndexedGeometry } from "../../src/maps/midtown";
 import type { MappedScenery } from "../../src/maps/scenery-builder";
@@ -123,16 +123,21 @@ describe("water that the map holds only as a line", () => {
     // Eight metres past the end is a gap in the map, not a stream.
     expect(build([river, water("river", [[3, -280], [3, -2]])]).scenery).toEqual(alone);
     const lake = shape("water", box(0, 200, 20, 60), { class: "lake" });
-    // Not even an island too small to show, when there is a ditch or a canal somewhere else.
-    const pond: TileFeature = { ...shape("water", box(-60, -150, 30, 30), { class: "pond" }), islands: [[box(-60, -150, 0.86, 0.86).map(ll)]] };
-    const { water: calm, banks: calmBanks } = build([pond]).scenery!;
-    expect(calm).toHaveLength(1);
-    const ditch = build([pond, water("ditch", northToSouth(80))]).scenery!;
-    expect(ditch.water).toEqual(calm);
-    expect(ditch.banks).toEqual(calmBanks);
-    const canal = build([pond, water("canal", northToSouth(80))]).scenery!;
-    expect(canal.water.find((polygon) => within([-60, -160], [polygon]))).toHaveLength(1);
-    expect(within([-60, -150], canal.water)).toBe(true);
+    // Not one corner, with a ditch or a canal somewhere else: not at a street across the water, at a beach, or at an island about too small to show.
+    const beach: MappedScenery = { kind: "ground", id: "b", surface: "sand", beach: true, outlines: [box(-60, 160, 50, 12).map(ll)] };
+    const islet = (x: number, z: number, half: number): Vec2[] => [[x - half, z - half], [x, z - half - 0.1], [x + half, z - half], [x + half + 0.1, z], [x + half, z + half], [x - half, z + half], [x - half, z - half]];
+    for (const half of [0.5, 0.86, 0.95, 0.98, 1, 1.02, 1.05, 2]) {
+      const wide = (x: number, z: number, halfX: number, halfZ: number, kind: string): TileFeature => ({ ...shape("water", box(x, z, halfX, halfZ), { class: kind }), islands: [[islet(x + 5, z + 20, half).map(ll)]] });
+      const mapped = [wide(-60, 0, 25, 100, "river"), wide(-60, 230, 60, 58, "ocean")];
+      const { streams: _, ...before } = build(mapped, [beach]).scenery!;
+      expect(before.shore && before.decks.length).toBeGreaterThan(0);
+      const { streams: ditch, ...beside } = build([...mapped, water("ditch", northToSouth(80))], [beach]).scenery!;
+      expect(ditch!.water.length).toBeGreaterThan(0);
+      for (const part of ["water", "banks", "shore"] as const) expect(beside[part], `an island of ${2 * half} m, ${part}`).toEqual(before[part]);
+      const canal = build([...mapped, water("canal", northToSouth(80))], [beach]).scenery!;
+      for (const polygon of before.water) expect(canal.water).toContainEqual(polygon);
+      for (const deck of before.decks) for (const now of [beside.decks, canal.decks]) expect(now).toContainEqual(deck);
+    }
     const joined = build([lake, water("canal", [[0, 40], [0, 200]])]).scenery!;
     expect(joined.water).toHaveLength(1);
     expect(within([0, 60], joined.water) && within([0, 141], joined.water) && within([15, 200], joined.water)).toBe(true);
@@ -183,19 +188,27 @@ describe("water that the map holds only as a line", () => {
     const tip = (kerb - 3 * Math.hypot(1, 0.7)) / 0.7;
     expect(within([tip + 0.8, kerb + 0.2], sharp)).toBe(false);
     expect(within([tip + 5, kerb + 0.2], sharp)).toBe(true);
-    // Between the carriageways of a boulevard a piece six metres wide would be left over.
-    for (const median of [1, 5, 10, 18]) {
-      const beside = street.width + 2 * SIDEWALK_WIDTH_M + median;
-      const { water: open } = build([way([[-300, beside], [300, beside]], { class: "secondary" }), water("canal", northToSouth(0))]).scenery!;
-      expect(within([0, beside + 40], open) && within([0, -40], open)).toBe(true);
-      expect(open, `a median of ${median} m`).toHaveLength(2);
-      // The same at a slant, down to 35 degrees.
-      for (const slope of [0.7, 1, 2]) {
-        const middle = beside / 2;
-        const slanted = build([way([[-300, beside], [300, beside]], { class: "secondary" }), water("canal", [[-(200 + middle) / slope, -200], [(200 - middle) / slope, 200]])]).scenery!.water;
-        expect(within([-(middle + 60) / slope, -60], slanted) && within([(60) / slope, middle + 60], slanted)).toBe(true);
-        for (const p of slanted.flat(2)) expect(p[1] < 0 || p[1] > beside, `a median of ${median} m at ${slope}: ${p.join()}`).toBe(true);
+    // Between the carriageways of a boulevard a walled puddle would be left over, whatever the angle and wherever a side street ends or leads over.
+    const wide = street.width + 2 * SIDEWALK_WIDTH_M;
+    const side = (points: Vec2[]): TileFeature => way(points, { class: "tertiary" });
+    for (const median of [1, 10, 17.7, 22]) for (const degrees of [25, 33, 60, 90]) {
+      const beside = wide + median;
+      const slope = Math.tan((degrees * Math.PI) / 180);
+      const at = (z: number): number => (z - beside / 2) / slope;
+      const sides = degrees === 90 ? [0] : [-20, 0, 8];
+      for (const x of sides) for (const more of [[], [side([[at(0) + x, 0], [at(0) + x, -90]])], [side([[at(beside) + x, beside], [at(beside) + x + 30, beside + 90]])], [side([[at(beside / 2) + x + 25, 0], [at(beside / 2) + x + 25, beside]])]]) {
+        const { water: open } = build([way([[-300, beside], [300, beside]], { class: "secondary" }), ...more, water("canal", [[at(-250), -250], [at(250), 250]])]).scenery!;
+        const where = `a median of ${median} m, ${degrees} degrees, a side street at ${x}`;
+        expect(open.length, where).toBeGreaterThanOrEqual(2);
+        for (const p of open.flat(2)) expect(p[1] < 0 || p[1] > beside, `${where}: ${p.join()}`).toBe(true);
       }
+    }
+    // Nor is one left where two streets that do not run side by side cut a short piece out of a canal, and no bridge without water.
+    for (const apart of [14, 20, 26, 34]) {
+      const z = wide + apart;
+      const { water: open, decks } = build([way([[-300, z - 260], [300, z + 260]], { class: "secondary" }), water("canal", [[0, 0], [0, z]])]).scenery!;
+      for (const [outer] of open) expect(Math.abs(signedArea(outer!)), `${apart} m apart`).toBeGreaterThanOrEqual(24 * 6);
+      if (open.length === 0) expect(decks).toEqual([]);
     }
     // A block of houses is no median, and a canal beside a street is seen between two others.
     const block = build([way([[-300, 70], [300, 70]], { class: "secondary" }), water("canal", northToSouth(0))]).scenery!.water;

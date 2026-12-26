@@ -64,10 +64,14 @@ const LINE_STEP_M = 2;
 const MIN_RUN_M = 12;
 /** A line that keeps to within 30 degrees of the street it lies under runs along it, however short that is. Others cross it. */
 const ALONG_COS = Math.cos(Math.PI / 6);
-/** So a line that does cross covers at most twice the way that is straight across. */
-const SKEW = 2;
 /** Streets nearer to each other than this are the carriageways of one boulevard, and a canal runs under both and what is between them. */
 const MEDIAN_M = 24;
+/** A canal that shows for less than that, and runs into no mapped water, is a puddle with a wall around it. */
+const PUDDLE_M2 = MEDIAN_M * LINE_WIDTH_M.canal;
+/** Measured from street to street between points of a line in steps, each up to a step in from the edge. */
+const GAP_M = MEDIAN_M + 2 * LINE_STEP_M;
+/** A canal that lies in the open for more than this many times the way straight across does not cross a boulevard, but runs along in the middle of it. */
+const SKEW = 3;
 /** A house of this size still stands dry in the middle of a canal. */
 const MIN_HOUSE_M2 = 0.25;
 /** Left-overs beside a street or a house that are narrower than twice this are not worth a bank. */
@@ -326,11 +330,30 @@ export function buildScenery(input: SceneryInput): { scenery: Scenery; trees: Ve
       return Math.hypot(c[0] - p[0], c[1] - p[1]) < s.half + SIDEWALK_WIDTH_M;
     });
   }
-  /** How far it is straight across from the street that `a` lies on to the one that `b` lies on. */
-  function acrossStreets(a: Vec2, b: Vec2): number {
-    const [dx, dz] = [b[0] - a[0], b[1] - a[1]];
-    return Math.max(0, ...[a, b].flatMap((p) => streetsNear(p).filter((s) => { const c = closestOnSegment(p, s.a, s.b); return Math.hypot(c[0] - p[0], c[1] - p[1]) < s.half + SIDEWALK_WIDTH_M; })
-      .map((s) => Math.abs(dx * (s.b[1] - s.a[1]) - dz * (s.b[0] - s.a[0])) / (Math.hypot(s.b[0] - s.a[0], s.b[1] - s.a[1]) || 1))));
+  /** The parts of a line in steps between two streets that are the carriageways of one boulevard. A side street that ends there makes no difference. */
+  function medians(run: readonly Vec2[]): [from: number, to: number][] {
+    const under = run.map((p) => streetsNear(p).filter((s) => { const c = closestOnSegment(p, s.a, s.b); return Math.hypot(c[0] - p[0], c[1] - p[1]) < s.half + SIDEWALK_WIDTH_M; }));
+    const out: [number, number][] = [];
+    under.forEach((here, i) => {
+      const left = here.filter((s) => !under[i + 1]?.includes(s));
+      if (left.length === 0) return;
+      let gone = 0;
+      for (let k = i + 1; k < run.length; k += 1) {
+        gone += Math.hypot(run[k]![0] - run[k - 1]![0], run[k]![1] - run[k - 1]![1]);
+        if (gone >= SKEW * GAP_M) return;
+        const [dx, dz] = [run[k]![0] - run[i]![0], run[k]![1] - run[i]![1]];
+        const met = under[k]!.filter((s) => !under[k - 1]!.includes(s));
+        const boulevard = met.some((t) => left.some((s) => {
+          const [ex, ez] = [s.b[0] - s.a[0], s.b[1] - s.a[1]];
+          const [fx, fz] = [t.b[0] - t.a[0], t.b[1] - t.a[1]];
+          if (Math.abs(ex * fx + ez * fz) < ALONG_COS * Math.hypot(ex, ez) * Math.hypot(fx, fz)) return false;
+          const straight = Math.abs(dx * ez - dz * ex) / Math.hypot(ex, ez);
+          return straight < GAP_M && straight * SKEW >= gone;
+        }));
+        if (boulevard || (met.length > 0 && gone < GAP_M)) out.push([i + 1, k]);
+      }
+    });
+    return out;
   }
   /** The strips of the water that the map holds only as a line: where it lies in the open and not in `mapped` water. */
   function lineWater(mapped: readonly Vec2[][]): { deep: PathsD; ford: PathsD } {
@@ -349,14 +372,7 @@ export function buildScenery(input: SceneryInput): { scenery: Scenery; trees: Ve
         const hidden = new Set<number>();
         const hide = ([i, k]: readonly [number, number]): void => { for (let at = i; at < k; at += 1) hidden.add(at); };
         stretches(run, (p, i) => alongStreet(p, run[Math.max(0, i - 1)]!, run[Math.min(run.length - 1, i + 1)]!)).forEach(hide);
-        if (kind === "canal" || kind === "river") {
-          const streets = stretches(run, (p) => onStreet(p, SIDEWALK_WIDTH_M));
-          streets.slice(1).forEach(([next], i) => {
-            const last = streets[i]![1] - 1;
-            // Both points lie on the streets, up to a step in from the edge.
-            if (lengthOf(run.slice(last, next + 1)) < SKEW * (MEDIAN_M + 2 * LINE_STEP_M) && acrossStreets(run[last]!, run[next]!) < MEDIAN_M + 2 * LINE_STEP_M) hide([last + 1, next]);
-          });
-        }
+        if (kind === "canal" || kind === "river") medians(run).forEach(hide);
         for (const [i, k] of stretches(run, (_, at) => !hidden.has(at))) if (k - i > 1) ways[kind].push(run.slice(i, k));
       }
     }
@@ -378,7 +394,7 @@ export function buildScenery(input: SceneryInput): { scenery: Scenery; trees: Ve
   const pools = [...input.water.flatMap((polygon) => polygon.map((ring, i) => wound(local(ring), i === 0))), ...basins.map((b) => wound(b.ring, true))].filter((ring) => ring.length >= 3);
   const lines = lineWater(pools);
   let streams: Streams = { water: [], rims: [] };
-  // Houses are cut out of the water of a line. Mapped water has its islands on the map.
+  // Houses are cut out of the water of a line, and leave smaller holes there than the islands of mapped water.
   const minHole = lines.deep.length + lines.ford.length > 0 ? MIN_HOUSE_M2 : MIN_WATER_M2;
   if (pools.length + lines.deep.length + lines.ford.length > 0) {
     const clip = (paths: PathsD): PathsD => intersectD(paths, frame, FillRule.NonZero, PRECISION);
@@ -390,8 +406,8 @@ export function buildScenery(input: SceneryInput): { scenery: Scenery; trees: Ve
     const outlines = [...input.bridgeAreas.map(local), ...[...bridges.values()].flatMap((b) => b.rings)].filter((ring) => ring.length >= 3).map((ring) => wound(ring, true));
     const across = unionD([...[...byWidth].flatMap(([halfWidth, lines]) => strips(lines, halfWidth)), ...toPaths(outlines)], FillRule.NonZero, PRECISION);
     const wide = differenceD(whole, across, FillRule.NonZero, PRECISION);
+    water = polygonsOf(wide);
     if (lines.deep.length + lines.ford.length === 0) {
-      water = polygonsOf(wide);
       decks = polygonsOf(intersectD(whole, across, FillRule.NonZero, PRECISION));
     } else {
       const houses = toPaths(buildings.map((b) => wound(b.footprint, true)));
@@ -399,15 +415,22 @@ export function buildScenery(input: SceneryInput): { scenery: Scenery; trees: Ve
       const open = (paths: PathsD, kind: "ford" | "deep"): PathsD => grow(grow(paths, -THIN_M[kind]), THIN_M[kind]);
       const pieces = (paths: PathsD, kind: "ford" | "deep"): PathsD => { const areas = ringsOf(paths).map(signedArea); return paths.filter((_, i) => areas[i]! < 0 || areas[i]! >= MIN_PIECE_M2[kind]); };
       const deep = clip(less(lines.deep, houses));
-      // Mapped water stays as it is without the lines. Only houses leave holes as small as `minHole`.
-      const mappedWater = wide.filter((path) => { const area = signedArea(path.map((p): Vec2 => [p.x, p.y])); return area > 0 || -area >= MIN_WATER_M2; });
       // Shrunk and grown again its corners are rounded, so it is cut once more where it would lie on a street.
       const added = pieces(less(open(less(deep, across), "deep"), across, houses), "deep");
-      const all = added.length > 0 ? unionD([...mappedWater, ...added], FillRule.NonZero, PRECISION) : mappedWater;
+      if (added.length > 0) {
+        // Only the mapped water that a line runs into is joined to it. All other mapped water stays just as it is without the lines.
+        const joined = new Set(water.filter((polygon) => intersectD(toPaths(polygon), added, FillRule.NonZero, PRECISION).length > 0));
+        const shores = toPaths([...joined].flat());
+        const fresh = polygonsOf(unionD([...shores, ...added], FillRule.NonZero, PRECISION), minHole)
+          .filter((polygon) => signedArea(polygon[0]!) >= PUDDLE_M2 || (shores.length > 0 && intersectD(toPaths(polygon), shores, FillRule.NonZero, PRECISION).length > 0));
+        water = [...water.filter((polygon) => !joined.has(polygon)), ...fresh];
+      }
+      const all = toPaths(water.flat());
       const ford = clip(less(lines.ford, houses));
       const narrow = pieces(less(open(less(ford, all, across), "ford"), all, across, houses), "ford");
-      water = polygonsOf(all, minHole);
-      decks = polygonsOf(intersectD(unionD([...whole, ...deep, ...ford], FillRule.NonZero, PRECISION), across, FillRule.NonZero, PRECISION));
+      // A street needs no bridge where nothing is left of the line on either side.
+      const wet = grow([...whole, ...all, ...narrow], RIM_M);
+      decks = polygonsOf(intersectD(unionD([...whole, ...deep, ...ford], FillRule.NonZero, PRECISION), across, FillRule.NonZero, PRECISION)).filter((deck) => intersectD(toPaths(deck), wet, FillRule.NonZero, PRECISION).length > 0);
       streams = { water: polygonsOf(narrow, minHole), rims: polygonsOf(less(grow(narrow, RIM_M), all, across, houses), minHole) };
     }
   }
@@ -431,7 +454,11 @@ export function buildScenery(input: SceneryInput): { scenery: Scenery; trees: Ve
     if (wet.length > 0) {
       const open = differenceD(seas, wet, FillRule.NonZero, PRECISION);
       const foam = FOAM.flatMap(([from, width]) => intersectD(differenceD(grow(wet, from + width), from > 0 ? grow(wet, from) : wet, FillRule.NonZero, PRECISION), open, FillRule.NonZero, PRECISION));
-      water = [...polygonsOf(open, minHole), ...water.filter((polygon) => signedArea(polygon[0]!) < POOL_M2)];
+      // A hole too small for an island is a house that stands in the water of a line, or it is none.
+      const small = (ring: readonly Vec2[]): boolean => -signedArea(ring) < MIN_WATER_M2;
+      const dry = water.flatMap((polygon) => polygon.slice(1).filter(small));
+      const cut = polygonsOf(open, minHole).map(([outer, ...holes]) => [outer!, ...holes.filter((hole) => !small(hole) || dry.some((ring) => meets(boxOf(ring), boxOf(hole))))]);
+      water = [...cut, ...water.filter((polygon) => signedArea(polygon[0]!) < POOL_M2)];
       shore = { wet: polygonsOf(grow(wet, 2 * SLIVER_M)), foam: polygonsOf(foam) };
     }
   }
