@@ -9,6 +9,7 @@ import type { CombatVehicleState } from "../sim/contracts";
 import { BENCH_LONG_M, DEEP_M, SHELTER_LONG_M, type StreetThing } from "../maps/scenery";
 import { soften } from "./buildingStyle";
 import { carReach } from "./carModel";
+import type { Crash } from "./crashes";
 import { MeshBuilder, type V3 } from "./meshBuilder";
 
 const FALL_SECONDS = 0.4;
@@ -24,6 +25,8 @@ const REACH_M = 6;
 const USUAL: Record<StreetThing["kind"], string> = { fence: "#3b4146", boards: "#8d6b48", wall: "#a59d8f", hedge: "#3f6b34", bench: "#7a5a3c", stop: "#5d666e", shelter: "#59636b" };
 const SIGN = "#2468b0";
 const GLASS = "#a9c0c8";
+/** How high the ones stand that the map gives no height. */
+const HIGH_M = { bench: 0.86, stop: 2.7, shelter: 2.4 } as const;
 const longOf = (thing: StreetThing): number => ("long" in thing ? thing.long : thing.kind === "shelter" ? SHELTER_LONG_M : thing.kind === "bench" ? BENCH_LONG_M : 0.4);
 
 /** Draw one piece. `u` runs along it, `v` is out of its front, both from its middle. */
@@ -89,15 +92,15 @@ function addThing(thing: StreetThing, index: number, out: MeshBuilder): void {
   }
 }
 
-type Car = Pick<CombatVehicleState, "kind" | "role" | "x" | "z" | "heading" | "speed" | "airborne">;
+type Car = Pick<CombatVehicleState, "kind" | "role" | "x" | "z" | "heading" | "speed" | "airborne"> & Partial<Pick<CombatVehicleState, "playerId">>;
 /** A piece on its way down, or lying there. `x` and `z` say which way it fell, `far` how far it was thrown. */
 interface Fall { x: number; z: number; far: number; seconds: number }
 
 export interface StreetThings {
   /** Null for a place without any. */
   geometry: BufferGeometry | null;
-  /** Let what the cars touch fall, and move what is falling. Returns how many pieces were hit. */
-  update(cars: readonly Car[], seconds: number, calm?: boolean): number;
+  /** Let what the cars touch fall, and move what is falling. Returns how many pieces were hit, and adds each to `crashes`. */
+  update(cars: readonly Car[], seconds: number, calm?: boolean, crashes?: Crash[]): number;
   /** Everything stands again, for a new match. */
   stand(): void;
   /** What lies on the ground here also lies there: `there` is the next square of a drive, `shift` away. */
@@ -176,7 +179,7 @@ export function createStreetThings(things: readonly StreetThing[]): StreetThings
 
   return {
     geometry,
-    update(cars, seconds, calm = false) {
+    update(cars, seconds, calm = false, crashes) {
       let hits = 0;
       for (const car of cars) {
         if (car.airborne > 0) continue;
@@ -194,6 +197,7 @@ export function createStreetThings(things: readonly StreetThing[]): StreetThings
           falls.set(i, { x, z, far: Math.min(MAX_THROW_M, Math.abs(car.speed) * THROW_SECONDS), seconds: calm ? FALL_SECONDS : 0 });
           falling.add(i);
           hits += 1;
+          crashes?.push({ kind: thing.kind, x: thing.x, z: thing.z, turn: thing.turn, long: longOf(thing), height: "height" in thing ? thing.height : HIGH_M[thing.kind], fallX: x, fallZ: z, carX: car.x, carZ: car.z, goX: Math.sin(car.heading) * back, goZ: Math.cos(car.heading) * back, speed: Math.abs(car.speed), playerId: car.playerId });
         }
       }
       for (const i of falling) {

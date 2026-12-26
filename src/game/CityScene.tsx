@@ -16,6 +16,7 @@ import { angleDelta, ChaseCamera, type CameraRebase, type ChaseTarget, type Fram
 import { cityLook, type CityLook } from "./cityLook";
 import { createCityMaterials, createSkyGeometry, ROAD_TILE_M, type CityMaterials } from "./cityMaterials";
 import { MeshBuilder, type V2, type V3 } from "./meshBuilder";
+import type { Crash } from "./crashes";
 import { barScale, hidesPlayer } from "./sightline";
 import { FRAME_WINDOW, nextQuality, QUALITY_LEVELS, renderPixelRatio, sustainedFrameTime, type QualityLevel } from "./quality";
 import { createRailwayColumnGeometry, createRailwayDeckGeometry } from "./railways";
@@ -404,8 +405,10 @@ const CityMeshes = memo(function CityMeshes({ city, materials, pose, signalStyle
 const NOTHING: readonly StreetThing[] = [];
 
 /** Fences, walls, hedges, benches and bus stops. They fall over under any car and stand again in the next match. */
-export function StreetThings({ things = NOTHING, match, live, shift, material }: {
+export function StreetThings({ things = NOTHING, match, live, shift, material, crashes }: {
   things?: readonly StreetThing[]; match: CombatAuthority; live: RefObject<CombatSnapshot>; shift?: FrameShift | null; material: Material;
+  /** Where each piece that falls is noted, for its dust and its sound. */
+  crashes?: RefObject<Crash[]>;
 }) {
   const pieces = useMemo(() => createStreetThings(things), [things]);
   useEffect(() => () => pieces.dispose(), [pieces]);
@@ -427,7 +430,7 @@ export function StreetThings({ things = NOTHING, match, live, shift, material }:
     // A restart keeps the match and winds its clock back.
     if (now.tick < tick.current) pieces.stand();
     tick.current = now.tick;
-    pieces.update(now.vehicles, Math.min(delta, 0.1), calm);
+    pieces.update(now.vehicles, Math.min(delta, 0.1), calm, crashes?.current);
   });
   if (!pieces.geometry) return null;
   return <mesh geometry={pieces.geometry} material={material} castShadow receiveShadow dispose={null} />;
@@ -957,10 +960,12 @@ export interface CitySceneProps {
   maxSpeed: number;
   /** The cosmetics the player's own car has earned. Bots never wear them. */
   playerCosmetics?: readonly string[];
+  /** Told what the cars knocked over in a frame, so it can be heard. */
+  onCrash?: ((crashes: readonly Crash[]) => void) | undefined;
 }
 
 /** The real-city combat view: merged city meshes, the fighters, pickups, missiles and effects, a chase camera and OpenStreetMap attribution. */
-export function CityScene({ city, match, shift, bus, colors, maxSpeed, playerCosmetics }: CitySceneProps) {
+export function CityScene({ city, match, shift, bus, colors, maxSpeed, playerCosmetics, onCrash }: CitySceneProps) {
   const coarse = typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(pointer: coarse)").matches;
   const [level, setLevel] = useState(coarse ? 1 : 2);
   const [lost, setLost] = useState(false);
@@ -973,6 +978,7 @@ export function CityScene({ city, match, shift, bus, colors, maxSpeed, playerCos
   const pose = useRef<ChaseTarget>({ x: start.x, z: start.z, heading: start.heading, speed: 0 });
   const live = useRef<CombatSnapshot>(match.snapshot());
   const rebase = useRef<CameraRebase | null>(null);
+  const crashes = useRef<Crash[]>([]);
   const fleet = useMemo<FleetEntry[]>(() => match.snapshot().vehicles.map((v) => ({ id: v.playerId, kind: v.kind, bot: v.bot, ...(v.role ? { role: v.role } : {}) })), [match]);
   const paints = useMemo(() => fleetPaint(fleet, colors), [fleet, colors]);
   // The look is fixed for the scene's life, so a World Drive square keeps the sky and the materials.
@@ -998,7 +1004,7 @@ export function CityScene({ city, match, shift, bus, colors, maxSpeed, playerCos
             <SkyDome materials={materials} />
             <CityMeshes city={city} materials={materials} pose={pose} signalStyle={look.signal} />
             <ElevatedRailways city={city} />
-            <StreetThings things={city.scenery?.things} match={match} live={live} shift={shift} material={materials.things} />
+            <StreetThings things={city.scenery?.things} match={match} live={live} shift={shift} material={materials.things} crashes={crashes} />
             <Hub match={match} live={live} pose={pose} shift={shift} rebase={rebase} />
             {fleet.map((entry) => <Fighter key={entry.id} live={live} entry={entry} color={paints[entry.id]!} sheen={sheen} contact={materials.contact} cosmetics={entry.bot ? undefined : playerCosmetics} />)}
             <Pickups match={match} live={live} />
@@ -1007,7 +1013,7 @@ export function CityScene({ city, match, shift, bus, colors, maxSpeed, playerCos
             <Mines live={live} paints={paints} />
             <LockReticle live={live} />
             <ChaseCamera car={pose} maxSpeed={maxSpeed} rebase={rebase} />
-            <CombatEffects live={live} bus={bus} />
+            <CombatEffects live={live} bus={bus} crashes={crashes} onCrash={onCrash} />
             <QualityGovernor level={level} onLevel={setLevel} />
           </Canvas>
         )}
