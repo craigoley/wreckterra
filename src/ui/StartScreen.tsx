@@ -399,11 +399,11 @@ export const createMapLibreMap: MapFactory = async (element, options) => {
     waiting = 0;
     options.onTap?.(false);
   };
-  map.on("click", ({ lngLat, point: { x, y } }: { lngLat: { lat: number; lng: number }; point: { x: number; y: number } }) => {
-    const at = performance.now();
-    const twice = last !== null && at - last.at < DOUBLE_TAP_MS && Math.hypot(x - last.x, y - last.y) < DOUBLE_TAP_PX;
+  const again = ({ x, y }: { x: number; y: number }) => last !== null && performance.now() - last.at < DOUBLE_TAP_MS && Math.hypot(x - last.x, y - last.y) < DOUBLE_TAP_PX;
+  map.on("click", ({ lngLat, point }: { lngLat: { lat: number; lng: number }; point: { x: number; y: number } }) => {
+    const twice = again(point);
     settle();
-    last = twice ? null : { x, y, at };
+    last = twice ? null : { x: point.x, y: point.y, at: performance.now() };
     if (twice) return;
     options.onTap?.(true);
     waiting = window.setTimeout(() => {
@@ -411,10 +411,10 @@ export const createMapLibreMap: MapFactory = async (element, options) => {
       settle();
     }, DOUBLE_TAP_MS);
   });
-  // A second tap that slides a little is no click, and yet it zooms.
-  map.on("zoomstart", (event: { originalEvent?: Event }) => {
-    if (event.originalEvent?.type === "touchend" || event.originalEvent?.type === "dblclick") settle();
-  });
+  // MapLibre keeps the click of a second touch to itself, and a double tap at the closest zoom moves nothing. So the
+  // second touch itself tells; for a mouse, the double click does.
+  map.on("touchstart", ({ point }: { point: { x: number; y: number } }) => { if (again(point)) settle(); });
+  map.on("dblclick", settle);
   map.on("moveend", () => { if (latest) options.onPinInView?.(map.getBounds().contains([latest.lon, latest.lat])); });
   map.on("error", () => { if (!ready) options.onProblem("The map style could not be loaded. You can still pick a suggested place or search by name."); });
   return {

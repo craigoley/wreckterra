@@ -163,24 +163,27 @@ it("drops a pin on a tap, none on a double tap, and comes neither too far nor to
   expect(onPick.mock.calls).toEqual([[{ lat: 1, lon: 2 }]]);
   expect(onTap.mock.calls).toEqual([[true], [false]]);
 
-  // A slow double tap. Zoomed all the way in, the map does not even start to zoom.
+  // MapLibre hands on no click for the second touch of a double tap, and at the closest zoom it moves nothing.
+  const touch = (x = 50) => gl.handlers.get("touchstart")!({ point: { x, y: 50 } });
+  touch();
   tap();
-  vi.advanceTimersByTime(499);
-  tap();
+  vi.advanceTimersByTime(450);
+  touch();
   vi.advanceTimersByTime(1000);
-  // One whose second tap slides, so that it is no click.
+  // With a mouse there are two clicks and a double click.
   tap();
   vi.advanceTimersByTime(300);
-  gl.handlers.get("zoomstart")!({ originalEvent: new Event("touchend") });
+  tap();
+  gl.handlers.get("dblclick")!();
   vi.advanceTimersByTime(1000);
   expect(onPick).toHaveBeenCalledTimes(1);
   expect(onTap).toHaveBeenLastCalledWith(false);
 
-  // Two taps in different spots are two taps, and the wheel right after a click leaves its pin alone.
+  // Two taps in different spots are two taps, and the last one counts.
   tap();
   vi.advanceTimersByTime(300);
+  touch(200);
   tap(200);
-  gl.handlers.get("zoomstart")!({ originalEvent: new Event("wheel") });
   vi.advanceTimersByTime(1000);
   expect(onPick).toHaveBeenCalledTimes(2);
 
