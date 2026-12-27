@@ -9,6 +9,7 @@ import { simplifyPathsD } from "clipper2-ts";
 import { closestOnSegment, type Vec2 } from "./city-compiler";
 import { BENCH_LONG_M, DEEP_M, SHELTER_LONG_M, type Barrier, type StreetThing } from "./scenery";
 import type { LonLat } from "./tile-city";
+import { atan2, cos, hypot, sin } from "../sim/exact-math";
 
 /** A fence, wall or hedge along its lines, or a bench or bus stop at its point, in degrees. */
 export type MappedStreetThing =
@@ -52,7 +53,7 @@ const SHELTER_BACK_M = 1.3;
 const SPARE_M = 0.05;
 
 const cm = (v: number): number => Math.round(v * 100) / 100;
-const nearest = <T extends { x: number; z: number }>(found: T[], most: number): T[] => found.map((t) => ({ t, d: Math.hypot(t.x, t.z) })).sort((a, b) => a.d - b.d).slice(0, most).map(({ t }) => t);
+const nearest = <T extends { x: number; z: number }>(found: T[], most: number): T[] => found.map((t) => ({ t, d: hypot(t.x, t.z) })).sort((a, b) => a.d - b.d).slice(0, most).map(({ t }) => t);
 
 /** A line without its flattest corners. An open line keeps both of its ends. */
 const straighten = (line: readonly Vec2[]): Vec2[] => (line.length < 3 ? [...line] : simplifyPathsD([line.map(([x, y]) => ({ x, y }))], FLAT_M, false)[0]!.map((p): Vec2 => [p.x, p.y]));
@@ -62,7 +63,7 @@ export function placeStreetThings(mapped: readonly MappedStreetThing[], around: 
   const { local, inPlay, clear, atKerb, toStreet } = around;
   /** Whether there is room for a thing of this length and depth, turned as it stands. */
   const room = ([x, z]: Vec2, turn: number, long: number, deep: number): boolean => {
-    const [ux, uz] = [(Math.cos(turn) * long) / 2, (-Math.sin(turn) * long) / 2];
+    const [ux, uz] = [(cos(turn) * long) / 2, (-sin(turn) * long) / 2];
     return inPlay([x, z], THINGS_VIEW_M) && clear([x - ux, z - uz], [x + ux, z + uz], deep / 2 + SPARE_M);
   };
 
@@ -76,16 +77,16 @@ export function placeStreetThings(mapped: readonly MappedStreetThing[], around: 
     const height = cm(Math.min(MAX_HEIGHT_M, Math.max(MIN_HEIGHT_M, f.height ?? USUAL_HEIGHT_M[f.type])));
     for (const line of f.lines.map((points) => straighten(local(points)))) for (let i = 1; i < line.length; i += 1) {
       const [p, q] = [line[i - 1]!, line[i]!];
-      const length = Math.hypot(q[0] - p[0], q[1] - p[1]);
+      const length = hypot(q[0] - p[0], q[1] - p[1]);
       if (length < MIN_PIECE_M) continue;
       const count = Math.max(1, Math.round(length / PIECE_M));
       const at = (k: number): Vec2 => [p[0] + ((q[0] - p[0]) * k) / count, p[1] + ((q[1] - p[1]) * k) / count];
       for (let k = 0; k < count; k += 1) {
         const [a, middle, b] = [at(k), at(k + 0.5), at(k + 1)];
         if (!inPlay(middle, THINGS_VIEW_M) || !clear(a, b, DEEP_M[f.type] / 2 + SPARE_M)) continue;
-        if (before.some((other) => { const c = closestOnSegment(middle, other.a, other.b); return Math.hypot(c[0] - middle[0], c[1] - middle[1]) < 0.3; })) continue;
+        if (before.some((other) => { const c = closestOnSegment(middle, other.a, other.b); return hypot(c[0] - middle[0], c[1] - middle[1]) < 0.3; })) continue;
         now.push({ a, b });
-        barriers.push({ kind: f.type, x: cm(middle[0]), z: cm(middle[1]), turn: cm(Math.atan2(-(b[1] - a[1]), b[0] - a[0])), long: cm(length / count), height, ...(f.colour ? { colour: f.colour } : {}) });
+        barriers.push({ kind: f.type, x: cm(middle[0]), z: cm(middle[1]), turn: cm(atan2(-(b[1] - a[1]), b[0] - a[0])), long: cm(length / count), height, ...(f.colour ? { colour: f.colour } : {}) });
       }
     }
     laid.set(f.id, [...before, ...now]);
@@ -110,7 +111,7 @@ export function placeStreetThings(mapped: readonly MappedStreetThing[], around: 
     const pole: StreetThing = { kind: "stop", x: kerb[0], z: kerb[1], turn: cm(turn) };
     if (!f.shelter) return [pole];
     // The open side of a shelter faces the street. Where it has no room, the pole alone stands.
-    const [ox, oz] = [Math.sin(turn), Math.cos(turn)];
+    const [ox, oz] = [sin(turn), cos(turn)];
     const [along, back] = [SHELTER_LONG_M / 2 + 0.6, SHELTER_BACK_M];
     const middle: Vec2 = [cm(kerb[0] + oz * along - ox * back), cm(kerb[1] - ox * along - oz * back)];
     return room(middle, cm(turn), SHELTER_LONG_M, DEEP_M.shelter) ? [pole, { kind: "shelter", x: middle[0], z: middle[1], turn: cm(turn) }] : [pole];

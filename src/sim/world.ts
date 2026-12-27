@@ -13,6 +13,7 @@ import {
 } from "./contracts";
 import { closestOnSegment, pointInRing, type CityData, type Vec2 } from "../maps/city-compiler";
 import { circleVsFootprint, type Contact } from "../maps/midtown";
+import { cos, hypot, sin } from "./exact-math";
 
 export interface WorldOptions {
   seed: number;
@@ -52,7 +53,7 @@ function buildLayout(rng: () => number): ArenaLayout {
     const halfX = 1.2 + rng() * 2.4;
     const halfZ = 1.2 + rng() * 2.4;
     // Keep the spawn area at the centre clear.
-    if (Math.hypot(x, z) - Math.max(halfX, halfZ) < 8) continue;
+    if (hypot(x, z) - Math.max(halfX, halfZ) < 8) continue;
     obstacles.push({ x, z, halfX, halfZ });
   }
   return { halfExtent: ARENA_HALF_EXTENT, obstacles };
@@ -86,7 +87,7 @@ export function resolveBox(vehicle: { x: number; z: number }, box: Obstacle, rad
   const nearestZ = Math.max(-box.halfZ, Math.min(box.halfZ, dz));
   const gx = dx - nearestX;
   const gz = dz - nearestZ;
-  const distance = Math.hypot(gx, gz);
+  const distance = hypot(gx, gz);
   if (distance >= radius) return false;
   if (distance > 0) {
     const push = (radius - distance) / distance;
@@ -133,8 +134,8 @@ export function createWorld(options: WorldOptions): LocalAuthority {
 
     const grip = Math.max(-1, Math.min(1, speed / (maxSpeed * 0.3)));
     vehicle.heading -= input.steer * TURN_RATE * grip * TICK_SECONDS;
-    vehicle.x += Math.sin(vehicle.heading) * speed * TICK_SECONDS;
-    vehicle.z += Math.cos(vehicle.heading) * speed * TICK_SECONDS;
+    vehicle.x += sin(vehicle.heading) * speed * TICK_SECONDS;
+    vehicle.z += cos(vehicle.heading) * speed * TICK_SECONDS;
 
     let hit = false;
     const limit = layout.halfExtent - VEHICLE_RADIUS;
@@ -380,7 +381,7 @@ export function createCityGeometry(city: CityData): CityGeometry {
     let best = Infinity;
     for (const s of segments) {
       const c = closestOnSegment([x, z], s.a, s.b);
-      best = Math.min(best, Math.hypot(x - c[0], z - c[1]));
+      best = Math.min(best, hypot(x - c[0], z - c[1]));
     }
     return best;
   };
@@ -388,7 +389,7 @@ export function createCityGeometry(city: CityData): CityGeometry {
   return {
     rayCover,
     clear(ax, az, bx, bz) {
-      const length = Math.hypot(bx - ax, bz - az);
+      const length = hypot(bx - ax, bz - az);
       return length < 1e-6 || rayCover(ax, az, (bx - ax) / length, (bz - az) / length) >= length;
     },
     solidAt,
@@ -408,14 +409,14 @@ export function createCityGeometry(city: CityData): CityGeometry {
         if (pointInRing([x, z], f.ring)) return 0;
         for (let i = 0; i < f.ring.length; i += 1) {
           const c = closestOnSegment([x, z], f.ring[i]!, f.ring[(i + 1) % f.ring.length]!);
-          best = Math.min(best, Math.hypot(x - c[0], z - c[1]));
+          best = Math.min(best, hypot(x - c[0], z - c[1]));
         }
       }
       return best;
     },
     onRoad: (x, z) => segments.some((s) => {
       const c = closestOnSegment([x, z], s.a, s.b);
-      return Math.hypot(x - c[0], z - c[1]) <= s.half;
+      return hypot(x - c[0], z - c[1]) <= s.half;
     }),
     roadDistance,
   };

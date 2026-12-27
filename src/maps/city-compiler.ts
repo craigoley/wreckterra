@@ -10,6 +10,7 @@
 
 import { mapNumber, readLook, readSkin, type BuildingLook, type BuildingPart } from "./building-look.ts";
 import type { Scenery } from "./scenery.ts";
+import { atan2, cos, hypot } from "../sim/exact-math.ts";
 
 export const CITY_VERSION = 1 as const;
 /** Storey height used when a building only says how many levels it has. */
@@ -204,7 +205,7 @@ function distanceToRing(p: Vec2, ring: readonly Vec2[]): number {
   let best = Infinity;
   for (let i = 0; i < ring.length; i += 1) {
     const c = closestOnSegment(p, ring[i]!, ring[(i + 1) % ring.length]!);
-    best = Math.min(best, Math.hypot(p[0] - c[0], p[1] - c[1]));
+    best = Math.min(best, hypot(p[0] - c[0], p[1] - c[1]));
   }
   return best;
 }
@@ -212,7 +213,7 @@ function distanceToRing(p: Vec2, ring: readonly Vec2[]): number {
 /** Equirectangular projection around the origin: x east, z south, in metres. */
 export function project(lat: number, lon: number, origin: { lat: number; lon: number }): Vec2 {
   const rad = Math.PI / 180;
-  const x = EARTH_RADIUS_M * Math.cos(origin.lat * rad) * (lon - origin.lon) * rad;
+  const x = EARTH_RADIUS_M * cos(origin.lat * rad) * (lon - origin.lon) * rad;
   const north = EARTH_RADIUS_M * (lat - origin.lat) * rad;
   return [round2(x), round2(-north)];
 }
@@ -452,7 +453,7 @@ function ringOf(way: OsmWay, nodes: Map<number, OsmNode>, origin: { lat: number;
 function offsetSegment(a: Vec2, b: Vec2, offset: number): [Vec2, Vec2] | null {
   const dx = b[0] - a[0];
   const dz = b[1] - a[1];
-  const len = Math.hypot(dx, dz);
+  const len = hypot(dx, dz);
   if (len < 1e-6) return null;
   // Left normal in (x, z): rotate the direction a quarter turn.
   const nx = dz / len;
@@ -481,7 +482,7 @@ function compileSignals(ways: OsmWay[], roads: Road[], nodes: Map<number, OsmNod
     const { a, b, width } = street;
     const dx = b[0] - a[0];
     const dz = b[1] - a[1];
-    const length = Math.hypot(dx, dz);
+    const length = hypot(dx, dz);
     const rightX = -dz / length;
     const rightZ = dx / length;
     const rightOfStreet = ([x, z]: Vec2) => (x - a[0]) * rightX + (z - a[1]) * rightZ;
@@ -493,16 +494,16 @@ function compileSignals(ways: OsmWay[], roads: Road[], nodes: Map<number, OsmNod
     const push = offset < width / 2 + 0.6 ? width / 2 + 0.61 - offset : 0;
     const x = round2(kerb[0] + rightX * push);
     const z = round2(kerb[1] + rightZ * push);
-    if (signals.some((signal) => Math.hypot(x - signal.x, z - signal.z) < 4)) continue;
+    if (signals.some((signal) => hypot(x - signal.x, z - signal.z) < 4)) continue;
     const reach = round2(Math.max(1.5, Math.min(6, rightOfStreet([x, z]) - 0.8)));
-    signals.push({ x, z, heading: round3(Math.atan2(dx, dz)), reach });
+    signals.push({ x, z, heading: round3(atan2(dx, dz)), reach });
   }
   return signals;
 }
 
 const TRACK_WIDTH_M = 3.4;
 const COLUMN_SPACING_M = 15;
-const PARALLEL_COS = Math.cos(25 * Math.PI / 180);
+const PARALLEL_COS = cos(25 * Math.PI / 180);
 
 interface Carriageway { a: Vec2; b: Vec2; dx: number; dz: number; halfWidth: number }
 
@@ -514,7 +515,7 @@ function columnAt(point: Vec2, dx: number, dz: number, side: number, streets: Ca
   for (const street of streets) {
     const { a, b, dx: sx, dz: sz, halfWidth } = street;
     const [x, z] = closestOnSegment(at, a, b);
-    const distance = Math.hypot(at[0] - x, at[1] - z);
+    const distance = hypot(at[0] - x, at[1] - z);
     if (distance >= halfWidth) continue;
     const alignment = dx * sx + dz * sz;
     if (Math.abs(alignment) < PARALLEL_COS) return null;
@@ -527,7 +528,7 @@ function columnAt(point: Vec2, dx: number, dz: number, side: number, streets: Ca
   const rounded: Vec2 = [round2(placed[0]), round2(placed[1])];
   if (streets.some(({ a, b, halfWidth }) => {
     const [x, z] = closestOnSegment(rounded, a, b);
-    return Math.hypot(rounded[0] - x, rounded[1] - z) < halfWidth;
+    return hypot(rounded[0] - x, rounded[1] - z) < halfWidth;
   })) return null;
   return rounded;
 }
@@ -538,7 +539,7 @@ function compileRailways(elements: readonly unknown[], roads: Road[], origin: Ci
     const a = points[i]!;
     const x = b[0] - a[0];
     const z = b[1] - a[1];
-    const length = Math.hypot(x, z);
+    const length = hypot(x, z);
     return length ? [{ a, b, dx: x / length, dz: z / length, halfWidth: width / 2 }] : [];
   }));
   const placed: Vec2[] = [];
@@ -560,7 +561,7 @@ function compileRailways(elements: readonly unknown[], roads: Road[], origin: Ci
       const b = points[i]!;
       const x = b[0] - a[0];
       const z = b[1] - a[1];
-      const length = Math.hypot(x, z);
+      const length = hypot(x, z);
       if (length === 0) continue;
       const dx = x / length;
       const dz = z / length;
@@ -568,7 +569,7 @@ function compileRailways(elements: readonly unknown[], roads: Road[], origin: Ci
         const point: Vec2 = [a[0] + dx * next, a[1] + dz * next];
         for (const side of [1, -1]) {
           const column = columnAt(point, dx, dz, side, streets);
-          if (!column || placed.some(([x, z]) => Math.hypot(column[0] - x, column[1] - z) < 2)) continue;
+          if (!column || placed.some(([x, z]) => hypot(column[0] - x, column[1] - z) < 2)) continue;
           columns.push(column);
           placed.push(column);
         }
@@ -691,7 +692,7 @@ export function compileCity(snapshot: OsmSnapshot, options: CompileOptions = {})
     for (let i = 0; i + 1 < road.points.length; i += 1) {
       const a = road.points[i]!;
       const b = road.points[i + 1]!;
-      const length = round2(Math.hypot(b[0] - a[0], b[1] - a[1]));
+      const length = round2(hypot(b[0] - a[0], b[1] - a[1]));
       const from = graphNodeIndex.get(road.nodeIds[i]!)!;
       const to = graphNodeIndex.get(road.nodeIds[i + 1]!)!;
       edges.push({ from, to, length, roadId: road.id, width: road.width });
@@ -719,7 +720,7 @@ export function compileCity(snapshot: OsmSnapshot, options: CompileOptions = {})
     for (let i = 0; i + 1 < road.points.length; i += 1) {
       const a = road.points[i]!;
       const b = road.points[i + 1]!;
-      const length = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      const length = hypot(b[0] - a[0], b[1] - a[1]);
       const t0 = trimAt(road, road.nodeIds[i]!);
       const t1 = trimAt(road, road.nodeIds[i + 1]!);
       if (length - t0 - t1 < 4) continue;
@@ -748,7 +749,7 @@ export function compileCity(snapshot: OsmSnapshot, options: CompileOptions = {})
     const placed: Vec2[] = [];
     for (let attempt = 0; attempt < 600 && placed.length < 160; attempt += 1) {
       const p: Vec2 = [round2(minX + rng() * (maxX - minX)), round2(minZ + rng() * (maxZ - minZ))];
-      if (!pointInRing(p, park.ring) || placed.some((q) => Math.hypot(q[0] - p[0], q[1] - p[1]) < 9)) continue;
+      if (!pointInRing(p, park.ring) || placed.some((q) => hypot(q[0] - p[0], q[1] - p[1]) < 9)) continue;
       placed.push(p);
     }
     trees.push(...placed);
@@ -762,13 +763,13 @@ export function compileCity(snapshot: OsmSnapshot, options: CompileOptions = {})
       const b = graphNodes[e.to]!;
       const x = round2((a.x + b.x) / 2);
       const z = round2((a.z + b.z) / 2);
-      return { x, z, heading: round3(Math.atan2(b.x - a.x, b.z - a.z)), long: e.length >= SPAWN_STREET_M };
+      return { x, z, heading: round3(atan2(b.x - a.x, b.z - a.z)), long: e.length >= SPAWN_STREET_M };
     })
-    .sort((p, q) => Number(q.long) - Number(p.long) || Math.hypot(p.x, p.z) - Math.hypot(q.x, q.z) || p.x - q.x || p.z - q.z || p.heading - q.heading);
+    .sort((p, q) => Number(q.long) - Number(p.long) || hypot(p.x, p.z) - hypot(q.x, q.z) || p.x - q.x || p.z - q.z || p.heading - q.heading);
   const spawns: Spawn[] = [];
   for (const { long: _long, ...c } of candidates) {
     if (spawns.length >= (options.maxSpawns ?? 16)) break;
-    if (spawns.some((s) => Math.hypot(s.x - c.x, s.z - c.z) < 30)) continue;
+    if (spawns.some((s) => hypot(s.x - c.x, s.z - c.z) < 30)) continue;
     if (buildings.some((b) => distanceToRing([c.x, c.z], b.footprint) < 5)) continue;
     spawns.push(c);
   }

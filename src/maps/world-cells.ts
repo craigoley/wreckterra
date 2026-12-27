@@ -1,16 +1,17 @@
 import { cityCacheKey, POINT_DECIMALS, roundPoint, type LatLon } from "./city-cache";
 import { project } from "./city-compiler";
 import { LIVE_HALF_SIZE_M, liveCityPointProblem, squareBox } from "./tile-city";
+import { cos } from "../sim/exact-math";
 
 export const OVERLAP_M = 40;
 export const HANDOFF_HYSTERESIS_M = 10;
 export const WORLD_DRIVE_RADIUS_CELLS = 8;
 export const MAX_SQUARES_IN_MEMORY = 4;
 
-const GRID = 10 ** POINT_DECIMALS;
+const GRID = Number(`1e${POINT_DECIMALS}`);
 const MAX_STEP_M = 2 * (LIVE_HALF_SIZE_M - OVERLAP_M);
 const [METRES_PER_DEGREE] = project(0, 1, { lat: 0, lon: 0 });
-const longitudeScale = (lat: number) => Math.cos(lat * Math.PI / 180);
+const longitudeScale = (lat: number) => cos(lat * Math.PI / 180);
 
 interface Position { x: number; z: number }
 interface CellOffset extends Position { eastScale: number }

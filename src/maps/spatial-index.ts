@@ -89,7 +89,15 @@ export function createSpatialIndex(bounds: IndexBounds, cellSize: number, capaci
     query,
     collect(minX, minZ, maxX, maxZ) {
       const out: number[] = [];
-      query(minX, minZ, maxX, maxZ, (id) => out.push(id));
+      const mark = nextStamp();
+      const [c0, c1, r1] = [colOf(minX), colOf(maxX), rowOf(maxZ)];
+      // Every car asks this twice on every tick, so it walks the cells itself rather than through a callback.
+      for (let r = rowOf(minZ); r <= r1; r += 1) {
+        for (let c = c0; c <= c1; c += 1) {
+          const bucket = buckets[r * cols + c];
+          if (bucket) for (const id of bucket) if (!seenBefore(id, mark)) out.push(id);
+        }
+      }
       return out.length > 1 ? out.sort((a, b) => a - b) : out;
     },
     ray(ox, oz, dx, dz, limit, visit) {

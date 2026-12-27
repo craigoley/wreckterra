@@ -25,6 +25,7 @@ import {
   LIVE_HALF_SIZE_M, limitToPlaySquare, OPENMAPTILES_ATTRIBUTION, OPENMAPTILES_LICENCE, squareBox, TILE_ZOOM,
   type LiveCityFailureKind, type LonLat, type TileCityResult, type TileCityStats, type TileFeature, type TileLayerName, type TileSet,
 } from "./tile-city";
+import { hypot } from "../sim/exact-math";
 
 const NO_DRIVABLE_ROADS = "The map tiles for this place hold no drivable roads, so there is nothing to play on.";
 
@@ -98,7 +99,7 @@ function startOnMainStreets(city: CityData): CityData {
   const { nodes, edges } = city.graph;
   const joined = city.spawns.filter((s) => edges.some((e) => {
     const [a, b] = [nodes[e.from]!, nodes[e.to]!];
-    return main.has(e.from) && main.has(e.to) && Math.hypot((a.x + b.x) / 2 - s.x, (a.z + b.z) / 2 - s.z) < 0.1;
+    return main.has(e.from) && main.has(e.to) && hypot((a.x + b.x) / 2 - s.x, (a.z + b.z) / 2 - s.z) < 0.1;
   }));
   return { ...city, spawns: (joined.length >= MIN_STARTS ? joined : city.spawns).slice(0, MAX_STARTS) };
 }
@@ -141,7 +142,7 @@ function addDetail(
   }
   const guess = (x: number, z: number, area: number): number => {
     if (area < 260) return 6;
-    const near = known.filter((k) => Math.hypot(k.x - x, k.z - z) < GUESS_NEAR_M).map((k) => k.height).sort((a, b) => a - b);
+    const near = known.filter((k) => hypot(k.x - x, k.z - z) < GUESS_NEAR_M).map((k) => k.height).sort((a, b) => a - b);
     return near.length >= 3 ? Math.min(30, Math.max(4, near[near.length >> 1]!)) : 8;
   };
   // Buildings first, so every part can name the one it belongs to.

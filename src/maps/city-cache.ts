@@ -22,7 +22,7 @@ export interface CityStore {
 export const POINT_DECIMALS = 3;
 
 export function roundPoint(point: LatLon): LatLon {
-  const scale = 10 ** POINT_DECIMALS;
+  const scale = Number(`1e${POINT_DECIMALS}`);
   return { lat: Math.round(point.lat * scale) / scale + 0, lon: Math.round(point.lon * scale) / scale + 0 };
 }
 

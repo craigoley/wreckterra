@@ -4,6 +4,7 @@ import type { CombatArenaLayout, CombatVehicleState, PickupState } from "./contr
 import type { CityData } from "../maps/city-compiler";
 import { createSpatialIndex } from "../maps/spatial-index";
 import { createRng, VEHICLE_RADIUS, type CityGeometry } from "./world";
+import { atan2, cos, hypot, sin } from "./exact-math";
 
 /** What a bot needs to know about a city: where the streets lead and what a building hides. */
 export interface BotNav {
@@ -150,7 +151,7 @@ export function createStreetNav(city: CityData, geometry: CityGeometry & Partial
   /** Is there room for a car all the way? An alley can be clear to look through and still too narrow to drive. */
   const passes = (a: { x: number; z: number }, b: { x: number; z: number }): boolean => {
     if (!geometry.clear(a.x, a.z, b.x, b.z)) return false;
-    const steps = Math.ceil(Math.hypot(b.x - a.x, b.z - a.z) / 2);
+    const steps = Math.ceil(hypot(b.x - a.x, b.z - a.z) / 2);
     for (let k = 1; k < steps; k += 1) {
       const t = k / steps;
       if (geometry.wallDistance(a.x + (b.x - a.x) * t, a.z + (b.z - a.z) * t, VEHICLE_RADIUS) < VEHICLE_RADIUS) return false;
@@ -265,7 +266,7 @@ export function createStreetNav(city: CityData, geometry: CityGeometry & Partial
   /** A car well off the street, as in a yard, heads for a street it can see rather than one behind a building. */
   const snapInSight = (x: number, z: number): { seg: number; x: number; z: number } => {
     const near = snap(x, z);
-    if (near.seg < 0 || Math.hypot(near.x - x, near.z - z) <= OFF_STREET_M || geometry.clear(x, z, near.x, near.z)) return near;
+    if (near.seg < 0 || hypot(near.x - x, near.z - z) <= OFF_STREET_M || geometry.clear(x, z, near.x, near.z)) return near;
     return snap(x, z, (_, sx, sz) => (geometry.clear(x, z, sx, sz) ? 0 : HIDDEN_STREET_M));
   };
 
@@ -281,7 +282,7 @@ export function createStreetNav(city: CityData, geometry: CityGeometry & Partial
     if (cut) {
       const over = snap(x, z, (seg) => (leads(seg, to.seg) ? 0 : CUT_OFF_M));
       const here = from;
-      const gap = Math.hypot(over.x - x, over.z - z);
+      const gap = hypot(over.x - x, over.z - z);
       if (gap <= OPEN_GROUND_M && (geometry.wayClear ?? geometry.clear)(x, z, over.x, over.z)) from = over;
       else to = snap(gx, gz, (seg) => (leads(here.seg, seg) ? 0 : CUT_OFF_M));
     }
@@ -290,15 +291,19 @@ export function createStreetNav(city: CityData, geometry: CityGeometry & Partial
     const wall = (seg: number, a: { x: number; z: number }, b: { x: number; z: number }): number =>
       segments[seg]!.blocked && !passes(a, b) ? BLOCKED_STREET_M : 0;
     if (from.seg === to.seg && wall(from.seg, from, to) === 0) return { start, path: [{ x: to.x, z: to.z }], blocked: cut };
+    const [fx, fz] = heading === undefined ? [0, 0] : [sin(heading), cos(heading)];
     let bestCost = INF;
     let bestS = -1;
     let bestE = -1;
+    const ends = [segments[to.seg]!.a, segments[to.seg]!.b].map((e) => ({ e, metres: hypot(nodes[e]!.x - to.x, nodes[e]!.z - to.z), wall: wall(to.seg, to, nodes[e]!) }));
     for (const s of [segments[from.seg]!.a, segments[from.seg]!.b]) {
-      for (const e of [segments[to.seg]!.a, segments[to.seg]!.b]) {
-        const behind = heading !== undefined && (nodes[s]!.x - x) * Math.sin(heading) + (nodes[s]!.z - z) * Math.cos(heading) < 0;
-        const cost = Math.hypot(nodes[s]!.x - from.x, nodes[s]!.z - from.z) + dist[s * count + e]! + Math.hypot(nodes[e]!.x - to.x, nodes[e]!.z - to.z) + (behind ? U_TURN_M : 0)
-          + wall(from.seg, from, nodes[s]!) + wall(to.seg, to, nodes[e]!);
-        if (cost < bestCost) { bestCost = cost; bestS = s; bestE = e; }
+      const node = nodes[s]!;
+      const behind = (node.x - x) * fx + (node.z - z) * fz < 0;
+      const metres = hypot(node.x - from.x, node.z - from.z);
+      const walled = wall(from.seg, from, node);
+      for (const end of ends) {
+        const cost = metres + dist[s * count + end.e]! + end.metres + (behind ? U_TURN_M : 0) + walled + end.wall;
+        if (cost < bestCost) { bestCost = cost; bestS = s; bestE = end.e; }
       }
     }
     if (bestS < 0) return null;
@@ -328,7 +333,7 @@ export function createStreetNav(city: CityData, geometry: CityGeometry & Partial
       const path = route(x, z, gx, gz, heading)?.path;
       if (!path) return null;
       let i = 0;
-      while (i < path.length - 1 && Math.hypot(path[i]!.x - x, path[i]!.z - z) < REACH_M) i += 1;
+      while (i < path.length - 1 && hypot(path[i]!.x - x, path[i]!.z - z) < REACH_M) i += 1;
       return path[i]!;
     },
     steer(x, z, gx, gz, heading, speed) {
@@ -345,7 +350,7 @@ export function createStreetNav(city: CityData, geometry: CityGeometry & Partial
       for (let k = 0; k + 1 < points.length && travelled < CORNER_SCAN_M && !(aimed && corner); k += 1) {
         const a = points[k]!;
         const b = points[k + 1]!;
-        const leg = Math.hypot(b.x - a.x, b.z - a.z);
+        const leg = hypot(b.x - a.x, b.z - a.z);
         if (leg < 1e-6) continue;
         if (!aimed && travelled + leg >= reach) {
           const t = (reach - travelled) / leg;
@@ -354,7 +359,7 @@ export function createStreetNav(city: CityData, geometry: CityGeometry & Partial
         }
         const c = points[k + 2];
         if (!corner && c) {
-          const turn = Math.abs(wrap(Math.atan2(c.x - b.x, c.z - b.z) - Math.atan2(b.x - a.x, b.z - a.z)));
+          const turn = Math.abs(wrap(atan2(c.x - b.x, c.z - b.z) - atan2(b.x - a.x, b.z - a.z)));
           if (turn > CORNER_MIN_ANGLE) corner = { distance: travelled + leg, angle: turn };
         }
         travelled += leg;
@@ -367,8 +372,8 @@ export function createStreetNav(city: CityData, geometry: CityGeometry & Partial
       let best: { x: number; z: number } | null = null;
       let bestD = INF;
       for (const spot of spots) {
-        const d = Math.hypot(spot.x - x, spot.z - z);
-        if (d > COVER_SEARCH_M || d >= bestD || Math.hypot(spot.x - tx, spot.z - tz) < 14 || geometry.clear(spot.x, spot.z, tx, tz)) continue;
+        const d = hypot(spot.x - x, spot.z - z);
+        if (d > COVER_SEARCH_M || d >= bestD || hypot(spot.x - tx, spot.z - tz) < 14 || geometry.clear(spot.x, spot.z, tx, tz)) continue;
         best = spot;
         bestD = d;
       }
@@ -416,20 +421,20 @@ export function createBotBrain(
       let target: CombatVehicleState | null = null;
       let best = Infinity;
       for (const enemy of enemies) {
-        const score = Math.hypot(enemy.x - self.x, enemy.z - self.z) * (enemy.bot ? 1 : 0.45);
+        const score = hypot(enemy.x - self.x, enemy.z - self.z) * (enemy.bot ? 1 : 0.45);
         if (score < best) {
           best = score;
           target = enemy;
         }
       }
-      const distance = target ? Math.hypot(target.x - self.x, target.z - self.z) : Infinity;
+      const distance = target ? hypot(target.x - self.x, target.z - self.z) : Infinity;
       const healthFraction = self.health / self.maxHealth;
       const lowHealth = healthFraction < LOW_HEALTH;
       const waiting = view.waiting === true && target !== null && !target.bot;
       // A missile flies at the car it is locked on, which need not be the one the bot is chasing.
       const locked = enemies.find((enemy) => enemy.playerId === self.lockId) ?? self;
       const nearPlayer = (at: { x: number; z: number }, metres: number): boolean =>
-        view.waiting === true && enemies.some((enemy) => !enemy.bot && Math.hypot(enemy.x - at.x, enemy.z - at.z) < metres);
+        view.waiting === true && enemies.some((enemy) => !enemy.bot && hypot(enemy.x - at.x, enemy.z - at.z) < metres);
 
       const readyPad = (kind: "health" | "ammo"): PickupState | undefined => view.pickups.find((p) => p.kind === kind && p.ready);
       let goal: { x: number; z: number } | null = null;
@@ -443,7 +448,7 @@ export function createBotBrain(
         // snaps that goal onto the nearest street, so the Minelayer runs away along the streets.
         const awayX = self.x - target.x;
         const awayZ = self.z - target.z;
-        const awayLength = Math.hypot(awayX, awayZ) || 1;
+        const awayLength = hypot(awayX, awayZ) || 1;
         goal = { x: self.x + (awayX / awayLength) * MINELAYER_FLEE_M, z: self.z + (awayZ / awayLength) * MINELAYER_FLEE_M };
       } else if (ammoPad) goal = ammoPad;
       else if (lowHealth && target && tick >= coverReadyAt) {
@@ -456,12 +461,12 @@ export function createBotBrain(
           // In a city, cover is a street spot the threat cannot see.
           const spot = nav.coverSpot(self.x, self.z, target.x, target.z);
           goal = spot ?? target;
-          holdPosition = spot !== null && Math.hypot(spot.x - self.x, spot.z - self.z) < 3;
+          holdPosition = spot !== null && hypot(spot.x - self.x, spot.z - self.z) < 3;
         } else {
           let nearest = layout.obstacles[0];
           let nearestDistance = Infinity;
           for (const box of layout.obstacles) {
-            const d = Math.hypot(box.x - self.x, box.z - self.z);
+            const d = hypot(box.x - self.x, box.z - self.z);
             if (d < nearestDistance) {
               nearestDistance = d;
               nearest = box;
@@ -469,10 +474,10 @@ export function createBotBrain(
           }
           const awayX = nearest.x - target.x;
           const awayZ = nearest.z - target.z;
-          const awayLength = Math.hypot(awayX, awayZ) || 1;
+          const awayLength = hypot(awayX, awayZ) || 1;
           const reach = Math.max(nearest.halfX, nearest.halfZ) + 2.5;
           goal = { x: nearest.x + (awayX / awayLength) * reach, z: nearest.z + (awayZ / awayLength) * reach };
-          holdPosition = Math.hypot(goal.x - self.x, goal.z - self.z) < 2;
+          holdPosition = hypot(goal.x - self.x, goal.z - self.z) < 2;
         }
       } else if (target) {
         goal = target;
@@ -499,7 +504,7 @@ export function createBotBrain(
 
       // A Rammer charges once the grace is over, with its afterburner ready and the target close, in plain
       // sight and nearly dead ahead. The afterburner does the rest of the run.
-      const aimAtTarget = target ? wrap(Math.atan2(target.x - self.x, target.z - self.z) - self.heading) : 0;
+      const aimAtTarget = target ? wrap(atan2(target.x - self.x, target.z - self.z) - self.heading) : 0;
       const charging = rammer && target !== null && tick >= rules.botGraceTicks && self.specialCooldown === 0
         && distance <= RAM_CHARGE_RANGE && Math.abs(aimAtTarget) <= RAM_CHARGE_CONE && lineOk(self.x, self.z, target.x, target.z);
 
@@ -509,7 +514,7 @@ export function createBotBrain(
         let aim: { x: number; z: number } = goal;
         let byStreet = false;
         let ahead: { distance: number; angle: number } | undefined;
-        const toGoal = Math.hypot(goal.x - self.x, goal.z - self.z);
+        const toGoal = hypot(goal.x - self.x, goal.z - self.z);
         if (nav && !(toGoal < DIRECT_M && nav.wayClear(self.x, self.z, goal.x, goal.z))) {
           const lane = nav.steer(self.x, self.z, goal.x, goal.z, self.heading, self.speed);
           if (lane) {
@@ -518,7 +523,7 @@ export function createBotBrain(
             ahead = lane.corner;
           }
         }
-        desired = Math.atan2(aim.x - self.x, aim.z - self.z);
+        desired = atan2(aim.x - self.x, aim.z - self.z);
         if (waiting && goal === target && distance < WAIT_RANGE) desired += weaveDir * WAIT_TURN;
         else if (weaving) desired += weaveDir * 0.55;
         // Look ahead for cover or walls and swing wide when the way is blocked.
@@ -527,8 +532,8 @@ export function createBotBrain(
         // is nothing to swerve from.
         const onBridge = byStreet && nav !== undefined && nav.wayClear(self.x, self.z, aim.x, aim.z);
         const probe = (angle: number): boolean => {
-          const px = self.x + Math.sin(angle) * lookAhead;
-          const pz = self.z + Math.cos(angle) * lookAhead;
+          const px = self.x + sin(angle) * lookAhead;
+          const pz = self.z + cos(angle) * lookAhead;
           if (nav) return onBridge ? nav.clear(self.x, self.z, px, pz) && nav.open(px, pz, 2.5, true) : nav.wayClear(self.x, self.z, px, pz) && nav.open(px, pz, 2.5);
           if (Math.abs(px) > layout.halfExtent - 3 || Math.abs(pz) > layout.halfExtent - 3) return false;
           return lineClear(layout, self.x, self.z, px, pz) && layout.obstacles.every((o) => Math.abs(px - o.x) > o.halfX + 1.5 || Math.abs(pz - o.z) > o.halfZ + 1.5);
@@ -540,7 +545,7 @@ export function createBotBrain(
         }
         const error = wrap(desired - self.heading);
         command.steer = clamp(-error * 2.5, -1, 1);
-        const arrived = Math.hypot(goal.x - self.x, goal.z - self.z) < 3;
+        const arrived = hypot(goal.x - self.x, goal.z - self.z) < 3;
         // Lift for a corner: a city car at full speed cannot make a right angle between walls.
         const corner = nav !== undefined && Math.abs(error) > 0.6 && Math.abs(self.speed) > 14;
         command.throttle = holdPosition || (arrived && goal !== target) ? 0 : Math.abs(error) > 1.4 ? 0.3 : corner ? 0.35 : distance < 9 && goal === target ? 0.4 : 1;
@@ -551,13 +556,13 @@ export function createBotBrain(
         }
         if (nav && byStreet && distance > DIRECT_M && self.speed > 0 && Math.abs(error) > TURN_ROUND_ANGLE) {
           // Turning round takes more room than a street has: stop at the kerb and bring the nose round in reverse.
-          const stop = self.speed ** 2 / (2 * PLANNED_BRAKE) + KERB_M;
-          if (!nav.onStreet(self.x + Math.sin(self.heading) * stop, self.z + Math.cos(self.heading) * stop)) {
+          const stop = self.speed * self.speed / (2 * PLANNED_BRAKE) + KERB_M;
+          if (!nav.onStreet(self.x + sin(self.heading) * stop, self.z + cos(self.heading) * stop)) {
             reverseUntil = tick + REVERSE_TICKS;
             reverseSteer = Math.sign(error);
           }
         }
-        if (!charging && ahead && self.speed > cornerSpeed(ahead.angle) && (self.speed ** 2 - cornerSpeed(ahead.angle) ** 2) / (2 * PLANNED_BRAKE) >= ahead.distance - 3) {
+        if (!charging && ahead && self.speed > cornerSpeed(ahead.angle) && (self.speed * self.speed - cornerSpeed(ahead.angle) * cornerSpeed(ahead.angle)) / (2 * PLANNED_BRAKE) >= ahead.distance - 3) {
           // A sharp junction is coming up faster than the car can take it: shed the speed now.
           command.throttle = 0;
           command.brake = true;
@@ -591,10 +596,10 @@ export function createBotBrain(
 
       // A follower crossed a square line already in the fight, so a new match gives it no grace.
       if (target && (follower || tick >= rules.botGraceTicks)) {
-        const aim = wrap(Math.atan2(target.x - self.x, target.z - self.z) - self.heading);
+        const aim = wrap(atan2(target.x - self.x, target.z - self.z) - self.heading);
         // Out of turn it also holds fire while the player is in the way of a shot at another bot.
         const inTheWay = view.waiting === true && enemies.some((enemy) => !enemy.bot
-          && Math.abs(wrap(Math.atan2(enemy.x - self.x, enemy.z - self.z) - self.heading)) < WAIT_CONE);
+          && Math.abs(wrap(atan2(enemy.x - self.x, enemy.z - self.z) - self.heading)) < WAIT_CONE);
         command.fire = !minelayer && !waiting && !inTheWay && distance < GUN_RANGE && Math.abs(aim) < rules.botGunAlignment
           // The sight line costs the most, so it comes last.
           && lineOk(self.x, self.z, target.x, target.z);
@@ -605,7 +610,7 @@ export function createBotBrain(
       }
       if (minelayer && target && tick >= rules.botGraceTicks && (self.mineCooldown ?? 0) === 0 && distance <= MINELAYER_DROP_RANGE) {
         // Only with the target behind it: the mine lands in the path of a car on its tail.
-        const toTarget = wrap(Math.atan2(target.x - self.x, target.z - self.z) - self.heading);
+        const toTarget = wrap(atan2(target.x - self.x, target.z - self.z) - self.heading);
         if (Math.PI - Math.abs(toTarget) <= MINELAYER_DROP_CONE) command.mine = true;
       }
       return command;
