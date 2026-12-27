@@ -100,9 +100,10 @@ it("goes to a found place once when the map loads the moment the place appears",
   const watch = new MutationObserver(() => { if (selected()?.includes(PITTSBURGH.name)) loaded(); });
   watch.observe(container, { subtree: true, childList: true, characterData: true, attributes: true });
   look("Pittsburgh");
-  await waitFor(() => expect(show).toHaveBeenCalled());
-  await act(async () => undefined);
-  watch.disconnect();
+  try {
+    await waitFor(() => expect(show).toHaveBeenCalled());
+    await act(async () => undefined);
+  } finally { watch.disconnect(); }
   expect(show.mock.calls).toEqual([[PITTSBURGH, true]]);
 });
 
