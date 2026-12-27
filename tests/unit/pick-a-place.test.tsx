@@ -91,6 +91,21 @@ it("goes to a place that was found before the map had loaded", async () => {
   expect(show.mock.calls).toEqual([[PITTSBURGH, true]]);
 });
 
+it("goes to a found place once when the map loads the moment the place appears", async () => {
+  const show = vi.fn();
+  let loaded: () => void = () => undefined;
+  const createMap: MapFactory = () => new Promise((resolve) => { loaded = () => resolve({ show, destroy: () => undefined }); });
+  const { container } = render(<App createMap={createMap} loadCity={() => new Promise(() => undefined)} search={{ attribution: "", search: async () => ({ ok: true, places: [PITTSBURGH] }) }} />);
+  // An observer runs right behind the change on the page, before React tells the map about it.
+  const watch = new MutationObserver(() => { if (selected()?.includes(PITTSBURGH.name)) loaded(); });
+  watch.observe(container, { subtree: true, childList: true, characterData: true, attributes: true });
+  look("Pittsburgh");
+  await waitFor(() => expect(show).toHaveBeenCalled());
+  await act(async () => undefined);
+  watch.disconnect();
+  expect(show.mock.calls).toEqual([[PITTSBURGH, true]]);
+});
+
 it("keeps the place a player picked while the search was still running", async () => {
   let answer: (result: PlaceSearchResult) => void = () => undefined;
   const { tap, touch } = await open(() => new Promise((resolve) => { answer = resolve; }));

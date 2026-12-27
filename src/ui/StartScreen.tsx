@@ -429,6 +429,8 @@ function PlacePicker({ picked, unshown, onShow, onBusy, onPick, createMap }: {
   onBusyRef.current = onBusy;
   const latest = useRef(picked);
   latest.current = picked;
+  /** What the map was last told to show. It can finish loading between a pick and the effect that passes the pick on. */
+  const sent = useRef<typeof picked | null>(null);
   const [problem, setProblem] = useState<string | null>(createMap ? null : "The world map needs WebGL, which this device does not offer. Pick a suggested place or search by name.");
 
   useEffect(() => {
@@ -439,6 +441,7 @@ function PlacePicker({ picked, unshown, onShow, onBusy, onPick, createMap }: {
       .then((map) => {
         if (gone) { map.destroy(); return; }
         handle.current = map;
+        sent.current = latest.current;
         // The player may have picked another place while the map was still loading.
         map.show(latest.current.place, latest.current.place !== center);
       }, (error: unknown) => { if (!gone) setProblem(`The world map could not start (${error instanceof Error ? error.message : String(error)}). Pick a suggested place or search by name.`); });
@@ -447,7 +450,10 @@ function PlacePicker({ picked, unshown, onShow, onBusy, onPick, createMap }: {
 
   const shown = useRef(picked);
   useEffect(() => {
-    handle.current?.show(picked.place, picked.fly);
+    if (handle.current && sent.current !== picked) {
+      sent.current = picked;
+      handle.current.show(picked.place, picked.fly);
+    }
     // A place picked from the search or a list may be far down the page: bring the map back, so the player sees where it is.
     if (picked.fly && shown.current !== picked) {
       const reduced = typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
