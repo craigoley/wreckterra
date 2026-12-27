@@ -1006,7 +1006,7 @@ function createMatch(place: Place, options: CombatOptions, freeDrive: CombatOpti
         }),
         missiles: missiles.map((m) => ({ id: m.id, ownerId: m.ownerId, x: m.x, z: m.z, heading: m.heading, targetId: m.targetId })),
         ...(mines.length === 0 ? {} : { mines: mines.map((m) => ({ id: m.id, ownerId: m.ownerId, x: m.x, z: m.z, armed: m.armed })) }),
-        pickups: pickups.map((p) => ({ ...p })),
+        pickups: pickups.map(({ id, kind, x, z, ready, respawnTicks }) => ({ id, kind, x, z, ready, respawnTicks })),
         match: { status, reason, endedTick, timeLimitTicks: freeDrive ? 0 : MATCH_TICKS, difficulty, botsAlive: cars.filter((c) => c.bot && c.alive).length },
       };
     },
