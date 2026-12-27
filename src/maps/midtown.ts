@@ -23,6 +23,7 @@ import type { CityGeometry } from "../sim/world";
 import { lowWalls } from "./scenery";
 import { createSpatialIndex, type SpatialIndex } from "./spatial-index";
 import { loadLiveCity, type LiveCityDeps } from "./tile-city";
+import { cos, exp, hypot, sin } from "../sim/exact-math";
 
 /** The compiled city is a static file served from our own origin: production never calls Overpass. */
 export const CITY_URL = `${import.meta.env.BASE_URL}maps/midtown/city.json`;
@@ -145,13 +146,13 @@ export function circleVsFootprint(x: number, z: number, radius: number, ring: re
     if (d < bestSquared) { bestSquared = d; bestEdge = i; }
   }
   const bestPoint = closestOnSegment(p, ring[bestEdge]!, ring[(bestEdge + 1) % ring.length]!);
-  const best = Math.hypot(x - bestPoint[0], z - bestPoint[1]);
+  const best = hypot(x - bestPoint[0], z - bestPoint[1]);
   const inside = pointInRing(p, ring);
   if (!inside && best >= radius) return null;
   if (inside || best < 1e-9) {
     const a = ring[bestEdge]!;
     const b = ring[(bestEdge + 1) % ring.length]!;
-    const len = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+    const len = hypot(b[0] - a[0], b[1] - a[1]) || 1;
     return { nx: (b[1] - a[1]) / len, nz: -(b[0] - a[0]) / len, depth: (inside ? best : 0) + radius };
   }
   return { nx: (x - bestPoint[0]) / best, nz: (z - bestPoint[1]) / best, depth: radius - best };
@@ -215,7 +216,7 @@ function createLowWalls(city: CityData): Pick<IndexedGeometry, "wayClear" | "inL
   return {
     inLowWall,
     wayClear(ax, az, bx, bz) {
-      const length = Math.hypot(bx - ax, bz - az);
+      const length = hypot(bx - ax, bz - az);
       if (length < 1e-6) return true;
       const [dx, dz] = [(bx - ax) / length, (bz - az) / length];
       let nearest = Infinity;
@@ -228,7 +229,7 @@ function createLowWalls(city: CityData): Pick<IndexedGeometry, "wayClear" | "inL
       for (const id of grid.collect(x - reach, z - reach, x + reach, z + reach)) {
         const edge = edges[id]!;
         const at = closestOnSegment([x, z], edge.a, edge.b);
-        const distance = Math.hypot(x - at[0], z - at[1]);
+        const distance = hypot(x - at[0], z - at[1]);
         const best = nearest.get(edge.of);
         if (distance < reach && (!best || distance < best.distance)) nearest.set(edge.of, { edge, at, distance });
       }
@@ -237,7 +238,7 @@ function createLowWalls(city: CityData): Pick<IndexedGeometry, "wayClear" | "inL
         const within = inside(of, x, z);
         if (!within && distance >= radius) continue;
         if (within || distance < 1e-9) {
-          const len = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+          const len = hypot(b[0] - a[0], b[1] - a[1]) || 1;
           out.push({ nx: (b[1] - a[1]) / len, nz: -(b[0] - a[0]) / len, depth: (within ? distance : 0) + radius });
         } else out.push({ nx: (x - at[0]) / distance, nz: (z - at[1]) / distance, depth: radius - distance });
       }
@@ -248,7 +249,7 @@ function createLowWalls(city: CityData): Pick<IndexedGeometry, "wayClear" | "inL
       let best = cap;
       grid.query(x - cap, z - cap, x + cap, z + cap, (id) => {
         const at = closestOnSegment([x, z], edges[id]!.a, edges[id]!.b);
-        best = Math.min(best, Math.hypot(x - at[0], z - at[1]));
+        best = Math.min(best, hypot(x - at[0], z - at[1]));
       });
       return best;
     },
@@ -283,7 +284,7 @@ export function createIndexedGeometry(city: CityData): IndexedGeometry {
   const near = (f: Footprint, x: number, z: number, margin: number): boolean => x >= f.minX - margin && x <= f.maxX + margin && z >= f.minZ - margin && z <= f.maxZ + margin;
   const segmentDistance = (s: RoadSegment, x: number, z: number): number => {
     const c = closestOnSegment([x, z], s.a, s.b);
-    return Math.hypot(x - c[0], z - c[1]);
+    return hypot(x - c[0], z - c[1]);
   };
 
   /** Does the ray touch the footprint's bounding box within `limit` metres? */
@@ -323,7 +324,7 @@ export function createIndexedGeometry(city: CityData): IndexedGeometry {
   };
   const rayCover = (ox: number, oz: number, dx: number, dz: number): number => coverWithin(ox, oz, dx, dz, Infinity);
   const clear = (ax: number, az: number, bx: number, bz: number): boolean => {
-    const length = Math.hypot(bx - ax, bz - az);
+    const length = hypot(bx - ax, bz - az);
     if (length < 1e-6) return true;
     const [dx, dz] = [(bx - ax) / length, (bz - az) / length];
     let blocked = false;
@@ -383,7 +384,7 @@ export function createIndexedGeometry(city: CityData): IndexedGeometry {
       });
       if (inside) return 0;
       const at = edge && closestOnSegment([x, z], (edge as { a: Vec2; b: Vec2 }).a, (edge as { a: Vec2; b: Vec2 }).b);
-      const best = at ? Math.hypot(x - at[0], z - at[1]) : cap;
+      const best = at ? hypot(x - at[0], z - at[1]) : cap;
       return low && !buildingsOnly ? low.distance(x, z, best) : best;
     },
     onRoad(x, z) {
@@ -468,8 +469,8 @@ function validate(raw: unknown, playerId: string): { ok: true; input: InputComma
 
 /** The car's two collision circles (front and rear), so the nose and tail cannot clip a wall. */
 export function hitCircles(x: number, z: number, heading: number): [Vec2, Vec2] {
-  const fx = Math.sin(heading) * HIT_OFFSET;
-  const fz = Math.cos(heading) * HIT_OFFSET;
+  const fx = sin(heading) * HIT_OFFSET;
+  const fz = cos(heading) * HIT_OFFSET;
   return [[x + fx, z + fz], [x - fx, z - fz]];
 }
 export const CAR_HIT_RADIUS = HIT_RADIUS;
@@ -526,8 +527,8 @@ export function createCityWorld(city: CityData, options: CityWorldOptions): City
   function step(): void {
     tick += 1;
     const dt = TICK_SECONDS;
-    const fx = Math.sin(heading);
-    const fz = Math.cos(heading);
+    const fx = sin(heading);
+    const fz = cos(heading);
     const rx = fz;
     const rz = -fx;
     forward = vx * fx + vz * fz;
@@ -545,10 +546,10 @@ export function createCityWorld(city: CityData, options: CityWorldOptions): City
     // Steering turns the nose; the velocity then lags it, which is the slide. The handbrake loosens grip.
     const authority = Math.max(-1, Math.min(1, forward / (maxSpeed * 0.25)));
     heading -= input.steer * spec.turnRate * authority * dt;
-    lateral *= Math.exp(-(input.brake ? DRIFT_GRIP_RATE : GRIP_RATE) * dt);
+    lateral *= exp(-(input.brake ? DRIFT_GRIP_RATE : GRIP_RATE) * dt);
 
-    const nfx = Math.sin(heading);
-    const nfz = Math.cos(heading);
+    const nfx = sin(heading);
+    const nfz = cos(heading);
     vx = nfx * forward + nfz * lateral;
     vz = nfz * forward - nfx * lateral;
     x += vx * dt;
@@ -586,8 +587,8 @@ export function createCityWorld(city: CityData, options: CityWorldOptions): City
       events.push({ v: CONTRACT_VERSION, tick, kind: "impact", playerId, speed: impactSpeed });
     }
     impactedLastTick = hit;
-    const ufx = Math.sin(heading);
-    const ufz = Math.cos(heading);
+    const ufx = sin(heading);
+    const ufz = cos(heading);
     forward = vx * ufx + vz * ufz;
     lateral = vx * ufz - vz * ufx;
     offRoad = !geometry.onRoad(x, z);

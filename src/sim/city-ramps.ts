@@ -1,6 +1,7 @@
 import type { CityData } from "../maps/city-compiler";
 import { createIndexedGeometry, type IndexedGeometry } from "../maps/midtown";
 import type { PickupPad, Ramp } from "./contracts";
+import { atan2, cos, hypot, sin } from "./exact-math";
 
 /** A city match has this many jump ramps, when its streets have room for them. */
 export const CITY_RAMPS = 3;
@@ -19,8 +20,8 @@ interface Candidate { ramp: Ramp; edge: number }
 
 /** Is the whole footprint of the ramp on the road and clear of buildings? */
 function footprintIsClear(ramp: Ramp, geometry: IndexedGeometry): boolean {
-  const fx = Math.sin(ramp.heading ?? 0);
-  const fz = Math.cos(ramp.heading ?? 0);
+  const fx = sin(ramp.heading ?? 0);
+  const fz = cos(ramp.heading ?? 0);
   for (const along of [-1, 0, 1]) {
     for (const across of [-1, 0, 1]) {
       const a = along * ramp.halfZ;
@@ -30,7 +31,7 @@ function footprintIsClear(ramp: Ramp, geometry: IndexedGeometry): boolean {
       if (!geometry.onRoad(x, z) || geometry.solidAt(x, z)) return false;
     }
   }
-  return geometry.contacts(ramp.x, ramp.z, Math.hypot(ramp.halfX, ramp.halfZ)).length === 0;
+  return geometry.contacts(ramp.x, ramp.z, hypot(ramp.halfX, ramp.halfZ)).length === 0;
 }
 
 /**
@@ -42,7 +43,7 @@ export function cityRamps(city: CityData, pads: readonly PickupPad[], geometry: 
   const { bounds, graph } = city;
   const inside = (x: number, z: number): boolean => x > bounds.minX && x < bounds.maxX && z > bounds.minZ && z < bounds.maxZ;
   const keep: readonly { x: number; z: number }[] = [...city.spawns, ...pads];
-  const clearOfKeep = (x: number, z: number): boolean => keep.every((k) => Math.hypot(k.x - x, k.z - z) >= RAMP_CLEAR_M);
+  const clearOfKeep = (x: number, z: number): boolean => keep.every((k) => hypot(k.x - x, k.z - z) >= RAMP_CLEAR_M);
 
   const candidates: Candidate[] = [];
   const seen = new Set<string>();
@@ -52,10 +53,10 @@ export function cityRamps(city: CityData, pads: readonly PickupPad[], geometry: 
     const a = graph.nodes[edge.from];
     const b = graph.nodes[edge.to];
     if (!a || !b || !inside(a.x, a.z) || !inside(b.x, b.z)) return;
-    const length = Math.hypot(b.x - a.x, b.z - a.z);
+    const length = hypot(b.x - a.x, b.z - a.z);
     if (length < MIN_EDGE_LENGTH_M || edge.length < MIN_EDGE_LENGTH_M || edge.width < MIN_EDGE_WIDTH_M) return;
     seen.add(key);
-    const heading = Math.atan2(b.x - a.x, b.z - a.z);
+    const heading = atan2(b.x - a.x, b.z - a.z);
     const halfX = Math.min(MAX_HALF_WIDTH_M, edge.width / 2 - 0.5);
     // From the middle of the street outwards, the first spot that is clear of the ends, spawns, pads and buildings.
     const room = length / 2 - END_MARGIN_M;
@@ -74,7 +75,7 @@ export function cityRamps(city: CityData, pads: readonly PickupPad[], geometry: 
   });
 
   const origin = city.spawns[0] ?? { x: 0, z: 0 };
-  const from = (c: Candidate, p: { x: number; z: number }): number => Math.hypot(c.ramp.x - p.x, c.ramp.z - p.z);
+  const from = (c: Candidate, p: { x: number; z: number }): number => hypot(c.ramp.x - p.x, c.ramp.z - p.z);
   const chosen: Candidate[] = [];
   const first = candidates
     .filter((c) => from(c, origin) >= FIRST_RAMP_MIN_M)

@@ -396,8 +396,8 @@ describe("WRECK-T13: a fast city match with bots on the streets", () => {
     const nav = createStreetNav(city, geometry);
     // One full pass: five simulated minutes, returning the processor time it took and how often the match restarted.
     const simulate = (): { elapsedMs: number; ticks: number; restarts: number } => {
-      // Of the seeds 1 to 30, this match costs the most, and it runs its full five minutes.
-      const match = createCityMatch(city, { seed: 27 });
+      // Of the seeds 1 to 30, this match costs the most, and nearly all of it is one fight.
+      const match = createCityMatch(city, { seed: 13 });
       const brain = createBotBrain(99);
       // Processor time, not clock time: a busy machine makes the clock run on while the simulation waits for its turn.
       const started = process.threadCpuUsage();

@@ -1,4 +1,5 @@
 import type { CombatArenaLayout, Obstacle, SpecialKind, VehicleKind } from "./contracts";
+import { atan2, hypot } from "./exact-math";
 
 /** The original combat arena: a walled lot with cover blocks, two ramps and two pickup pads. */
 export const ARENA: CombatArenaLayout = {
@@ -28,7 +29,7 @@ export interface Spawn {
 }
 
 function facingCentre(x: number, z: number): Spawn {
-  return { x, z, heading: Math.atan2(-x, -z) };
+  return { x, z, heading: atan2(-x, -z) };
 }
 
 /** Index 0 is the player's start; the rest are bot starts, all well inside the walls and in the open. */
@@ -90,7 +91,7 @@ export function rayCover(layout: CombatArenaLayout, ox: number, oz: number, dx: 
 
 /** True when no cover block sits on the straight line between two points. */
 export function lineClear(layout: CombatArenaLayout, ax: number, az: number, bx: number, bz: number): boolean {
-  const length = Math.hypot(bx - ax, bz - az);
+  const length = hypot(bx - ax, bz - az);
   if (length < 1e-6) return true;
   return rayCover(layout, ax, az, (bx - ax) / length, (bz - az) / length) >= length;
 }
