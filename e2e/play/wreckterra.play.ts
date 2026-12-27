@@ -7,10 +7,10 @@ import { PlayRecorder } from "./recorder";
 
 const STEP_MS = 60;
 /**
- * A match has a time limit of its own, five minutes on the match's clock. That clock falls behind the wall's when the scene
- * is drawn in software, so it gets some more. This only stops a match that never ends.
+ * A match ends by its own clock, after five minutes at the latest. Where the scene is drawn in software that clock can run at
+ * two thirds of real time, so the player waits for as long as it runs. A clock that stands still means a match that never ends.
  */
-const LONGEST_MATCH_MS = 370_000;
+const CLOCK_STOPPED_MS = 45_000;
 /** Off the nose by less than this (radians), the car is on its target. */
 const ON_TARGET = 0.12;
 const FULL_LOCK = 0.7;
@@ -63,6 +63,7 @@ const look = (page: Page) =>
     });
     cars.sort((a, b) => Math.hypot(a.x, a.y) - Math.hypot(b.x, b.y));
     return {
+      clock: document.querySelector(".hud-clock")?.textContent ?? "",
       over: document.querySelector(".results") !== null,
       speed: Number(/(\d+) km\/h/.exec(stats)?.[1] ?? 0),
       botsLeft: /Bots left (\d+\/\d+)/.exec(stats)?.[1] ?? "unknown",
@@ -76,6 +77,8 @@ async function fight(page: Page, recorder: PlayRecorder, drive: Drive, longest =
   const startedAt = Date.now();
   let movedAt = startedAt;
   let backUntil = 0;
+  let clock = "";
+  let clockAt = startedAt;
   let botsLeft = "";
   let pictures = 0;
   for (;;) {
@@ -85,7 +88,8 @@ async function fight(page: Page, recorder: PlayRecorder, drive: Drive, longest =
     if (seen.botsLeft !== botsLeft) recorder.saw(`bots left: ${seen.botsLeft}, own health: ${seen.health}`);
     botsLeft = seen.botsLeft;
     if (seen.over || now - startedAt > longest) return { seconds, health: seen.health, botsLeft };
-    if (now - startedAt > LONGEST_MATCH_MS) throw new Error("the match never ended");
+    if (seen.clock !== clock) { clock = seen.clock; clockAt = now; }
+    if (now - clockAt > CLOCK_STOPPED_MS) throw new Error(`the match's clock stood still at ${clock || "no time at all"}`);
     if (pictures < 2 && seconds >= [5, 20][pictures]!) {
       pictures++;
       await recorder.shot(`${at}the match after ${seconds} seconds`);
