@@ -137,7 +137,6 @@ function squaredToSegment(x: number, z: number, a: Vec2, b: Vec2): number {
  * positive shoelace area (the compiler and `parseCity` guarantee it). Works for concave footprints.
  */
 export function circleVsFootprint(x: number, z: number, radius: number, ring: readonly Vec2[]): Contact | null {
-  const p: Vec2 = [x, z];
   // Every car asks this of every building beside it on every tick, so edges are compared by squared distance first.
   let bestSquared = Infinity;
   let bestEdge = 0;
@@ -145,9 +144,12 @@ export function circleVsFootprint(x: number, z: number, radius: number, ring: re
     const d = squaredToSegment(x, z, ring[i]!, ring[(i + 1) % ring.length]!);
     if (d < bestSquared) { bestSquared = d; bestEdge = i; }
   }
+  const p: Vec2 = [x, z];
+  const inside = pointInRing(p, ring);
+  // Clearly out of reach. A car right at the edge is measured exactly below.
+  if (!inside && bestSquared > radius * radius * 1.001) return null;
   const bestPoint = closestOnSegment(p, ring[bestEdge]!, ring[(bestEdge + 1) % ring.length]!);
   const best = hypot(x - bestPoint[0], z - bestPoint[1]);
-  const inside = pointInRing(p, ring);
   if (!inside && best >= radius) return null;
   if (inside || best < 1e-9) {
     const a = ring[bestEdge]!;

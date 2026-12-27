@@ -291,15 +291,19 @@ export function createStreetNav(city: CityData, geometry: CityGeometry & Partial
     const wall = (seg: number, a: { x: number; z: number }, b: { x: number; z: number }): number =>
       segments[seg]!.blocked && !passes(a, b) ? BLOCKED_STREET_M : 0;
     if (from.seg === to.seg && wall(from.seg, from, to) === 0) return { start, path: [{ x: to.x, z: to.z }], blocked: cut };
+    const [fx, fz] = heading === undefined ? [0, 0] : [sin(heading), cos(heading)];
     let bestCost = INF;
     let bestS = -1;
     let bestE = -1;
+    const ends = [segments[to.seg]!.a, segments[to.seg]!.b].map((e) => ({ e, metres: hypot(nodes[e]!.x - to.x, nodes[e]!.z - to.z), wall: wall(to.seg, to, nodes[e]!) }));
     for (const s of [segments[from.seg]!.a, segments[from.seg]!.b]) {
-      for (const e of [segments[to.seg]!.a, segments[to.seg]!.b]) {
-        const behind = heading !== undefined && (nodes[s]!.x - x) * sin(heading) + (nodes[s]!.z - z) * cos(heading) < 0;
-        const cost = hypot(nodes[s]!.x - from.x, nodes[s]!.z - from.z) + dist[s * count + e]! + hypot(nodes[e]!.x - to.x, nodes[e]!.z - to.z) + (behind ? U_TURN_M : 0)
-          + wall(from.seg, from, nodes[s]!) + wall(to.seg, to, nodes[e]!);
-        if (cost < bestCost) { bestCost = cost; bestS = s; bestE = e; }
+      const node = nodes[s]!;
+      const behind = (node.x - x) * fx + (node.z - z) * fz < 0;
+      const metres = hypot(node.x - from.x, node.z - from.z);
+      const walled = wall(from.seg, from, node);
+      for (const end of ends) {
+        const cost = metres + dist[s * count + end.e]! + end.metres + (behind ? U_TURN_M : 0) + walled + end.wall;
+        if (cost < bestCost) { bestCost = cost; bestS = s; bestE = end.e; }
       }
     }
     if (bestS < 0) return null;

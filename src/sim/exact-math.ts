@@ -55,8 +55,9 @@ function smallAtan(slope: number): number {
 
 /** The angle of the point (x, y), as Math.atan2 takes it: y first. */
 export function atan2(y: number, x: number): number {
-  const back = x < 0 || Object.is(x, -0);
-  const under = y < 0 || Object.is(y, -0);
+  // One divided by minus zero is minus infinity: the only way to tell that zero apart without a call.
+  const back = x < 0 || (x === 0 && 1 / x < 0);
+  const under = y < 0 || (y === 0 && 1 / y < 0);
   const up = Math.abs(y);
   const right = Math.abs(x);
   const first = up > right ? Math.PI / 2 - smallAtan(right / up) : up === 0 ? 0 : smallAtan(up / right);

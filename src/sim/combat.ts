@@ -158,6 +158,9 @@ const AIR_STEER_KEPT = 0.25;
 const RAMP_ALIGNED = 0.5;
 const GRIP_RATE = 7;
 const DRIFT_GRIP_RATE = 1.4;
+/** The share of the sideways speed a car keeps each tick, on its tyres and on the handbrake. */
+const GRIP_KEPT = exp(-GRIP_RATE * TICK_SECONDS);
+const DRIFT_GRIP_KEPT = exp(-DRIFT_GRIP_RATE * TICK_SECONDS);
 const HIT_OFFSET = 1.15;
 const RESTITUTION = 0.25;
 const CONTACT_FRICTION = 0.92;
@@ -525,7 +528,8 @@ function createMatch(place: Place, options: CombatOptions, freeDrive: CombatOpti
     if (!car.bot) {
       return { steer: input.steer, throttle: input.throttle, brake: input.brake, fire: input.fire === true, missile: input.missile === true, special: input.special === true };
     }
-    return brains[index]!.think({ self: car, vehicles: cars, pickups, layout, tick, nav: place.nav, ...(rules.botAttackers === undefined || car.role === "rammer" || attackers.includes(car.playerId) ? {} : { waiting: true }) });
+    const waiting = rules.botAttackers !== undefined && car.role !== "rammer" && !attackers.includes(car.playerId);
+    return brains[index]!.think({ self: car, vehicles: cars, pickups, layout, tick, nav: place.nav, waiting });
   }
 
   /** A city car slides: steering turns the nose, the velocity lags it, and buildings are solid. */
@@ -551,7 +555,7 @@ function createMatch(place: Place, options: CombatOptions, freeDrive: CombatOpti
     forward = Math.max(-maxSpeed * 0.4, Math.min(maxSpeed * (scrub ? OFFROAD_SPEED_KEPT : 1), forward));
     const authority = Math.max(-1, Math.min(1, forward / (maxSpeed * 0.25))) * (grounded ? 1 : AIR_STEER_KEPT);
     car.heading -= command.steer * spec.turnRate * authority * dt;
-    lateral *= exp(-(command.brake ? DRIFT_GRIP_RATE : GRIP_RATE) * dt);
+    lateral *= command.brake ? DRIFT_GRIP_KEPT : GRIP_KEPT;
     const nfx = sin(car.heading);
     const nfz = cos(car.heading);
     car.vx = nfx * forward + nfz * lateral;
@@ -593,7 +597,8 @@ function createMatch(place: Place, options: CombatOptions, freeDrive: CombatOpti
     }
     car.impacted = hit;
     if (car.boost > 0) car.boost -= 1;
-    car.speed = car.vx * sin(car.heading) + car.vz * cos(car.heading);
+    // The heading has not changed since the car was steered.
+    car.speed = car.vx * nfx + car.vz * nfz;
     car.offRoad = !ground.geometry.onRoad(car.x, car.z);
     if (car.airborne > 0) car.airborne -= 1;
     else if (car.speed >= RAMP_MIN_SPEED) {
@@ -602,6 +607,8 @@ function createMatch(place: Place, options: CombatOptions, freeDrive: CombatOpti
         const heading = ramp.heading ?? 0;
         const dx = car.x - ramp.x;
         const dz = car.z - ramp.z;
+        // Almost always the car is nowhere near the ramp, whichever way that points.
+        if (Math.abs(dx) > ramp.halfX + ramp.halfZ || Math.abs(dz) > ramp.halfX + ramp.halfZ) continue;
         const along = dx * sin(heading) + dz * cos(heading);
         const across = dx * cos(heading) - dz * sin(heading);
         if (Math.abs(along) <= ramp.halfZ && Math.abs(across) <= ramp.halfX && Math.abs(cos(car.heading - heading)) >= RAMP_ALIGNED) {
@@ -671,16 +678,15 @@ function createMatch(place: Place, options: CombatOptions, freeDrive: CombatOpti
       for (let j = i + 1; j < cars.length; j += 1) {
         const a = cars[i];
         const b = cars[j];
-        const pair = touching.size > 0 || (a.alive && b.alive) ? `${a.playerId}|${b.playerId}` : "";
-        if (!a.alive || !b.alive) {
-          touching.delete(pair);
-          continue;
-        }
+        const dead = !a.alive || !b.alive;
         const dx = b.x - a.x;
         const dz = b.z - a.z;
         const distance = hypot(dx, dz);
         const minimum = VEHICLE_RADIUS * 2;
-        if (distance >= minimum) {
+        // Cars are nearly always apart, and then there is nothing to forget either.
+        if ((dead || distance >= minimum) && touching.size === 0) continue;
+        const pair = `${a.playerId}|${b.playerId}`;
+        if (dead || distance >= minimum) {
           touching.delete(pair);
           continue;
         }
@@ -731,18 +737,15 @@ function createMatch(place: Place, options: CombatOptions, freeDrive: CombatOpti
     const angleTo = (other: Car): number => Math.abs(atan2(fx * (other.z - car.z) - fz * (other.x - car.x), fx * (other.x - car.x) + fz * (other.z - car.z)));
     // The direction is not normalised, so the ray's parameter is in car-to-car lengths: 1 is the other car, and
     // only a wall before it is in the way. What stands behind the other car does not matter.
-    const visible = (other: Car): boolean => {
-      const gap = hypot(other.x - car.x, other.z - car.z);
-      return other.alive && other.playerId !== car.playerId && gap <= LOCK_RANGE
-        && place.cover(car.x, car.z, other.x - car.x, other.z - car.z, 1) >= 1;
-    };
-    // The angle first: it is far cheaper than a ray through the city, and most cars are not in the cone.
+    const visible = (other: Car): boolean => place.cover(car.x, car.z, other.x - car.x, other.z - car.z, 1) >= 1;
+    const inRange = (other: Car): boolean => other.alive && other !== car && hypot(other.x - car.x, other.z - car.z) <= LOCK_RANGE;
+    // The cheap questions first: how far, then the angle, and only then a ray through the city.
     const kept = carById(car.lockId);
-    if (kept && angleTo(kept) <= LOCK_KEEP_CONE && visible(kept)) return;
+    if (kept && inRange(kept) && angleTo(kept) <= LOCK_KEEP_CONE && visible(kept)) return;
     let best: Car | null = null;
     let bestDistance = Infinity;
     for (const other of cars) {
-      if (angleTo(other) > LOCK_CONE || !visible(other)) continue;
+      if (!inRange(other) || angleTo(other) > LOCK_CONE || !visible(other)) continue;
       const d = hypot(other.x - car.x, other.z - car.z);
       if (d < bestDistance) {
         bestDistance = d;
@@ -990,14 +993,17 @@ function createMatch(place: Place, options: CombatOptions, freeDrive: CombatOpti
         v: CONTRACT_VERSION,
         tick,
         seed,
-        vehicles: cars.map((car) => ({
-          playerId: car.playerId, x: car.x, z: car.z, heading: car.heading, speed: car.speed,
-          kind: car.kind, bot: car.bot, health: car.health, maxHealth: car.maxHealth, alive: car.alive,
-          missiles: car.missiles, maxMissiles: car.maxMissiles, special: car.special, specialCooldown: car.specialCooldown,
-          lockId: car.lockId, lastHitTick: car.lastHitTick, wreckedTick: car.wreckedTick, airborne: car.airborne, boost: car.boost,
-          ...(car.mineCooldown === undefined ? {} : { mineCooldown: car.mineCooldown }),
-          ...(car.role === undefined ? {} : { role: car.role }),
-        })),
+        vehicles: cars.map((car) => {
+          const seen: CombatVehicleState = {
+            playerId: car.playerId, x: car.x, z: car.z, heading: car.heading, speed: car.speed,
+            kind: car.kind, bot: car.bot, health: car.health, maxHealth: car.maxHealth, alive: car.alive,
+            missiles: car.missiles, maxMissiles: car.maxMissiles, special: car.special, specialCooldown: car.specialCooldown,
+            lockId: car.lockId, lastHitTick: car.lastHitTick, wreckedTick: car.wreckedTick, airborne: car.airborne, boost: car.boost,
+          };
+          if (car.mineCooldown !== undefined) seen.mineCooldown = car.mineCooldown;
+          if (car.role !== undefined) seen.role = car.role;
+          return seen;
+        }),
         missiles: missiles.map((m) => ({ id: m.id, ownerId: m.ownerId, x: m.x, z: m.z, heading: m.heading, targetId: m.targetId })),
         ...(mines.length === 0 ? {} : { mines: mines.map((m) => ({ id: m.id, ownerId: m.ownerId, x: m.x, z: m.z, armed: m.armed })) }),
         pickups: pickups.map((p) => ({ ...p })),
