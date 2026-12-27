@@ -1,5 +1,5 @@
 import { Color, type BufferGeometry } from "three";
-import type { Road, StreetRail, Vec2 } from "../maps/city-compiler";
+import type { StreetRail, Vec2 } from "../maps/city-compiler";
 import { MeshBuilder, type V3 } from "./meshBuilder";
 
 /** CityScene's ROAD_Y (0.02) plus 12 mm, so the rails lie on the road and its paint without a bump. */
@@ -23,67 +23,90 @@ function strip(builder: MeshBuilder, a: Vec2, b: Vec2, width: number, offset: nu
   builder.face([corner(a, near), corner(b, near), corner(b, far), corner(a, far)], [0, 1, 0]);
 }
 
-function closestDistance(point: Vec2, a: Vec2, b: Vec2): number {
-  const dx = b[0] - a[0];
-  const dz = b[1] - a[1];
-  const length2 = dx * dx + dz * dz;
-  const t = length2 === 0 ? 0 : Math.max(0, Math.min(1, ((point[0] - a[0]) * dx + (point[1] - a[1]) * dz) / length2));
-  return Math.hypot(point[0] - a[0] - dx * t, point[1] - a[1] - dz * t);
+type Interval = [number, number];
+type Triangle = [Vec2, Vec2, Vec2];
+
+/** Pieces of asphalt that meet to within this are one surface: the meshes hold their corners as 32-bit floats. */
+const SEAM_M = 0.001;
+
+/** Every triangle of the drawn asphalt, seen from above. */
+function trianglesOf(asphalt: readonly BufferGeometry[]): Triangle[] {
+  return asphalt.flatMap((geometry) => {
+    const position = geometry.getAttribute("position");
+    const index = geometry.getIndex()!;
+    const at = (i: number): Vec2 => [position.getX(index.getX(i)), position.getZ(index.getX(i))];
+    return Array.from({ length: index.count / 3 }, (_, i): Triangle => [at(3 * i), at(3 * i + 1), at(3 * i + 2)]);
+  });
 }
 
-/** One straight piece of road, with how far from its middle a rail's middle may lie and still be all on the road. */
-interface RoadPiece { a: Vec2; b: Vec2; reach: number }
-
-/** The road pieces that can carry any of the span start to end; the rest of the city need not be measured for it. */
-function piecesNear(start: Vec2, end: Vec2, outer: number, roads: readonly Road[]): RoadPiece[] {
-  const near: RoadPiece[] = [];
-  for (const road of roads) {
-    const reach = road.width / 2 - outer;
-    if (reach < 0) continue;
-    for (let i = 1; i < road.points.length; i += 1) {
-      const a = road.points[i - 1]!;
-      const b = road.points[i]!;
-      const apart = [0, 1].some((axis) =>
-        Math.min(a[axis]!, b[axis]!) - reach > Math.max(start[axis]!, end[axis]!) || Math.max(a[axis]!, b[axis]!) + reach < Math.min(start[axis]!, end[axis]!));
-      if (!apart) near.push({ a, b, reach });
-    }
+/** Where the line from a along the unit vector u, 0 to length metres, runs inside a triangle. */
+function insideTriangle(a: Vec2, u: Vec2, length: number, triangle: Triangle): Interval | null {
+  const [p, q, r] = triangle;
+  const turn = Math.sign((q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]));
+  if (turn === 0) return null;
+  let from = 0;
+  let to = length;
+  for (const [c, d] of [[p, q], [q, r], [r, p]] as const) {
+    const ex = d[0] - c[0];
+    const ez = d[1] - c[1];
+    const inside = turn * (ex * (a[1] - c[1]) - ez * (a[0] - c[0]));
+    const gain = turn * (ex * u[1] - ez * u[0]);
+    if (Math.abs(gain) < 1e-9) { if (inside < 0) return null; }
+    else if (gain > 0) from = Math.max(from, -inside / gain);
+    else to = Math.min(to, -inside / gain);
   }
-  return near;
+  return from < to ? [from, to] : null;
+}
+
+/** The stretches that any of the intervals cover. */
+function union(intervals: Interval[]): Interval[] {
+  const joined: Interval[] = [];
+  for (const [from, to] of intervals.sort((a, b) => a[0] - b[0])) {
+    const last = joined[joined.length - 1];
+    if (last && from <= last[1] + SEAM_M) last[1] = Math.max(last[1], to);
+    else joined.push([from, to]);
+  }
+  return joined;
+}
+
+/** The stretches that both lists cover. */
+function overlap(some: Interval[], others: Interval[]): Interval[] {
+  return some.flatMap(([a, b]) => others.map(([c, d]): Interval => [Math.max(a, c), Math.min(b, d)]).filter(([from, to]) => from < to));
+}
+
+/** The parts of a rail that have drawn asphalt under both edges and the middle of every strip of it. */
+function supportedSpans({ points, gauge, cable }: StreetRail, triangles: readonly Triangle[]): Array<[Vec2, Vec2]> {
+  const across = [-gauge / 2, gauge / 2].flatMap((x) => [x - RAIL_WIDTH_M / 2, x, x + RAIL_WIDTH_M / 2]);
+  if (cable) across.push(-SLOT_WIDTH_M / 2, SLOT_WIDTH_M / 2);
+  const reach = gauge / 2 + RAIL_WIDTH_M / 2;
+  return points.slice(1).flatMap((end, i): Array<[Vec2, Vec2]> => {
+    const start = points[i]!;
+    const length = Math.hypot(end[0] - start[0], end[1] - start[1]);
+    if (length === 0) return [];
+    const u: Vec2 = [(end[0] - start[0]) / length, (end[1] - start[1]) / length];
+    const near = triangles.filter((triangle) => ([0, 1] as const).every((axis) =>
+      Math.min(triangle[0][axis], triangle[1][axis], triangle[2][axis]) <= Math.max(start[axis], end[axis]) + reach
+      && Math.max(triangle[0][axis], triangle[1][axis], triangle[2][axis]) >= Math.min(start[axis], end[axis]) - reach));
+    let supported: Interval[] = near.length ? [[0, length]] : [];
+    for (const x of across) {
+      if (supported.length === 0) return [];
+      const from: Vec2 = [start[0] + u[1] * x, start[1] - u[0] * x];
+      supported = overlap(supported, union(near.map((triangle) => insideTriangle(from, u, length, triangle)).filter((interval) => interval !== null)));
+    }
+    const at = (along: number): Vec2 => [start[0] + u[0] * along, start[1] + u[1] * along];
+    return supported.map(([from, to]) => [at(from), at(to)]);
+  });
 }
 
 /**
- * Keep only rail spans whose full steel width is supported by a rendered road surface. Each metre is checked at both ends and
- * the middle; supported metres that follow each other on a straight become one span, so a long rail stays a few triangles.
+ * Every rail and slot of a city in one geometry: two steel strips per line and, for a cable line, the dark slot between them.
+ * Given the drawn roads and junctions, only what lies on them is kept.
  */
-function supportedSpans(rail: StreetRail, roads: readonly Road[]): Array<[Vec2, Vec2]> {
-  const spans: Array<[Vec2, Vec2]> = [];
-  for (let i = 1; i < rail.points.length; i += 1) {
-    const start = rail.points[i - 1]!;
-    const end = rail.points[i]!;
-    const near = piecesNear(start, end, rail.gauge / 2 + RAIL_WIDTH_M / 2, roads);
-    if (near.length === 0) continue;
-    const steps = Math.max(1, Math.ceil(Math.hypot(end[0] - start[0], end[1] - start[1])));
-    const at = (step: number): Vec2 => [start[0] + (end[0] - start[0]) * (step / steps), start[1] + (end[1] - start[1]) * (step / steps)];
-    const fits = (step: number) => near.some(({ a, b, reach }) => closestDistance(at(step), a, b) <= reach);
-    let from: number | null = null;
-    let startFits = fits(0);
-    for (let step = 0; step < steps; step += 1) {
-      const endFits = fits(step + 1);
-      const supported = startFits && endFits && fits(step + 0.5);
-      if (supported && from === null) from = step;
-      if (!supported && from !== null) { spans.push([at(from), at(step)]); from = null; }
-      startFits = endFits;
-    }
-    if (from !== null) spans.push([at(from), end]);
-  }
-  return spans;
-}
-
-/** Every rail and slot of a city in one geometry: two steel strips per line and, for a cable line, the dark slot between them. */
-export function createStreetRailGeometry(rails: readonly StreetRail[], roads?: readonly Road[]): BufferGeometry | null {
+export function createStreetRailGeometry(rails: readonly StreetRail[], asphalt?: readonly BufferGeometry[]): BufferGeometry | null {
   const builder = new MeshBuilder();
+  const triangles = asphalt && rails.length ? trianglesOf(asphalt) : [];
   for (const { points, gauge, cable } of rails) {
-    const spans = roads ? supportedSpans({ id: 0, points, gauge, cable }, roads) : points.slice(1).map((point, i) => [points[i]!, point] as [Vec2, Vec2]);
+    const spans = asphalt ? supportedSpans({ id: 0, points, gauge, cable }, triangles) : points.slice(1).map((point, i) => [points[i]!, point] as [Vec2, Vec2]);
     for (const [a, b] of spans) {
       builder.paint(STEEL);
       for (const side of [-1, 1]) strip(builder, a, b, RAIL_WIDTH_M, side * gauge / 2);
