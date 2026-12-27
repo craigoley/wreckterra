@@ -1,6 +1,6 @@
 name: Play
 
-# Plays whole matches in a real browser, by touch and by keyboard, and keeps what it saw:
+# Plays whole matches in a real browser, by touch and by keyboard, drives at four real places, and keeps what it saw:
 # play-report/report.json and pictures. The fleet can start it at any time and reads the report from the artifact.
 # It is not a required check. It fails only when a match can't be played to the end or the page throws an error.
 on:
@@ -14,6 +14,7 @@ on:
       - 'public/**'
       - 'index.html'
       - 'e2e/play/**'
+      - 'tests/places/**'
       - 'package.json'
       - 'vite.config.ts'
       - 'playwright.play.config.ts'
@@ -34,7 +35,7 @@ jobs:
   play:
     name: Play
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0

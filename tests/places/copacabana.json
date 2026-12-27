@@ -1,0 +1,82 @@
+{
+ "name": "Copacabana, Rio de Janeiro",
+ "center": {
+  "lat": -22.9711,
+  "lon": -43.1822
+ },
+ "readOn": "2026-12-27T17:30:43.320Z",
+ "answers": [
+  {
+   "url": "https://tiles.openfreemap.org/planet",
+   "range": null,
+   "status": 200,
+   "type": "application/json",
+   "at": 0,
+   "length": 19254
+  },
+  {
+   "url": "https://stac.overturemaps.org/catalog.json",
+   "range": null,
+   "status": 200,
+   "type": "application/json",
+   "at": 19254,
+   "length": 10979
+  },
+  {
+   "url": "https://tiles.openfreemap.org/planet/20261220_080001_pt/14/6226/9266.pbf",
+   "range": null,
+   "status": 200,
+   "type": "application/vnd.mapbox-vector-tile",
+   "at": 30233,
+   "length": 255034
+  },
+  {
+   "url": "https://overturemaps-extras-us-west-2.s3.us-west-2.amazonaws.com/tiles/2026-12-16.0/base.pmtiles",
+   "range": "bytes=0-16383",
+   "status": 206,
+   "type": "application/octet-stream",
+   "at": 285267,
+   "length": 16384
+  },
+  {
+   "url": "https://overturemaps-extras-us-west-2.s3.us-west-2.amazonaws.com/tiles/2026-12-16.0/buildings.pmtiles",
+   "range": "bytes=0-16383",
+   "status": 206,
+   "type": "application/octet-stream",
+   "at": 301651,
+   "length": 16384
+  },
+  {
+   "url": "https://overturemaps-extras-us-west-2.s3.us-west-2.amazonaws.com/tiles/2026-12-16.0/base.pmtiles",
+   "range": "bytes=192729471269-192729493964",
+   "status": 206,
+   "type": "application/octet-stream",
+   "at": 318035,
+   "length": 22696
+  },
+  {
+   "url": "https://overturemaps-extras-us-west-2.s3.us-west-2.amazonaws.com/tiles/2026-12-16.0/buildings.pmtiles",
+   "range": "bytes=181466115299-181466126176",
+   "status": 206,
+   "type": "application/octet-stream",
+   "at": 340731,
+   "length": 10878
+  },
+  {
+   "url": "https://overturemaps-extras-us-west-2.s3.us-west-2.amazonaws.com/tiles/2026-12-16.0/base.pmtiles",
+   "range": "bytes=143771393850-143771667535",
+   "status": 206,
+   "type": "application/octet-stream",
+   "at": 351609,
+   "length": 273686
+  },
+  {
+   "url": "https://overturemaps-extras-us-west-2.s3.us-west-2.amazonaws.com/tiles/2026-12-16.0/buildings.pmtiles",
+   "range": "bytes=53224526403-53224886127",
+   "status": 206,
+   "type": "application/octet-stream",
+   "at": 625295,
+   "length": 359725
+  }
+ ]
+}

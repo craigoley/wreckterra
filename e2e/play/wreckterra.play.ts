@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { answerOf, keptPlaces } from "../../tests/places/replay";
 import { PlayRecorder } from "./recorder";
 
 // Plays whole matches on Easy the way a new player does: starts Midtown, turns toward the nearest car on the
@@ -70,7 +71,8 @@ const look = (page: Page) =>
     };
   });
 
-async function fight(page: Page, recorder: PlayRecorder, drive: Drive): Promise<{ seconds: number; health: string; botsLeft: string }> {
+/** Drives and fires until the match is over, or until `longest` milliseconds have gone by when that is given. */
+async function fight(page: Page, recorder: PlayRecorder, drive: Drive, longest = Infinity, at = ""): Promise<{ seconds: number; health: string; botsLeft: string }> {
   const startedAt = Date.now();
   let movedAt = startedAt;
   let backUntil = 0;
@@ -82,11 +84,11 @@ async function fight(page: Page, recorder: PlayRecorder, drive: Drive): Promise<
     const seconds = Math.round((now - startedAt) / 1000);
     if (seen.botsLeft !== botsLeft) recorder.saw(`bots left: ${seen.botsLeft}, own health: ${seen.health}`);
     botsLeft = seen.botsLeft;
-    if (seen.over) return { seconds, health: seen.health, botsLeft };
+    if (seen.over || now - startedAt > longest) return { seconds, health: seen.health, botsLeft };
     if (now - startedAt > LONGEST_MATCH_MS) throw new Error("the match never ended");
     if (pictures < 2 && seconds >= [5, 20][pictures]!) {
       pictures++;
-      await recorder.shot(`the match after ${seconds} seconds`);
+      await recorder.shot(`${at}the match after ${seconds} seconds`);
     }
     if (seen.speed > 4) movedAt = now;
     if (now - movedAt > STUCK_MS) { backUntil = now + BACK_OUT_MS; movedAt = now + BACK_OUT_MS; }
@@ -183,3 +185,47 @@ for (const player of [
     });
   });
 }
+
+const DRIVE_MS = 25_000;
+test.describe("computer, four real places", () => {
+  test.use({ viewport: { width: 960, height: 640 } });
+
+  test("starts a match at each of them and drives", async ({ page }) => {
+    const recorder = await PlayRecorder.start(page, "computer, four real places");
+    const places = keptPlaces();
+    const facts: Record<string, string | number | boolean> = { "the map servers": "kept out by this player. It hands the game answers that they gave earlier, so the world map stays empty and that is no fault" };
+    let place = places[0]!;
+    // Nothing leaves this machine. What was not kept, such as the world map on the start screen, is not there.
+    await page.route((url) => url.hostname !== "127.0.0.1", (route) => {
+      const answer = answerOf(place, route.request().url(), route.request().headers().range ?? null);
+      return answer ? route.fulfill({ status: answer.status, contentType: answer.type, body: answer.body, headers: { "access-control-allow-origin": "*" } }) : route.abort("blockedbyclient");
+    });
+    let played = 0;
+    try {
+      for (place of places) {
+        recorder.saw(`went to ${place.name}`);
+        // A friend's challenge opens the game at its place.
+const link = new URLSearchParams({ challenge: "1", place: place.name, lat: String(place.center.lat), lon: String(place.center.lon), car: "switchback", level: "easy", t: "6000" });
+        await page.goto(`/?${link.toString()}`);
+        const pressed = Date.now();
+        await page.getByRole("button", { name: "Accept" }).click();
+        await page.locator(".drive-stage").waitFor({ timeout: 60_000 });
+        facts[`${place.name}: seconds until the match began`] = Math.round((Date.now() - pressed) / 1000);
+        await recorder.shot(`${place.name}, the match as it starts`);
+        const drive = await keys(page);
+        const end = await fight(page, recorder, drive, DRIVE_MS, `${place.name}, `);
+        facts[`${place.name}: own health at the end`] = end.health;
+        await drive(0, 1);
+        played += 1;
+      }
+    } catch (error) {
+      recorder.saw(`stopped at ${place.name}: ${String(error).split("\n")[0]}`);
+      await recorder.shot(`where it stopped, ${place.name}`).catch(() => {});
+    } finally {
+      const finished = played === places.length;
+      const session = await recorder.finish({ outcome: `drove at ${played} of ${places.length} real places`, finished, facts });
+      expect(session.crashes, "uncaught errors").toEqual([]);
+      expect(session.finished, session.outcome).toBe(true);
+    }
+  });
+});

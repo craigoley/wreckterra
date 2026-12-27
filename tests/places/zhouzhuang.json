@@ -1,0 +1,106 @@
+{
+ "name": "Zhouzhuang, China",
+ "center": {
+  "lat": 31.114,
+  "lon": 120.848
+ },
+ "readOn": "2026-12-27T17:30:41.945Z",
+ "answers": [
+  {
+   "url": "https://tiles.openfreemap.org/planet",
+   "range": null,
+   "status": 200,
+   "type": "application/json",
+   "at": 0,
+   "length": 19254
+  },
+  {
+   "url": "https://stac.overturemaps.org/catalog.json",
+   "range": null,
+   "status": 200,
+   "type": "application/json",
+   "at": 19254,
+   "length": 10979
+  },
+  {
+   "url": "https://tiles.openfreemap.org/planet/20261220_080001_pt/14/13691/6700.pbf",
+   "range": null,
+   "status": 200,
+   "type": "application/vnd.mapbox-vector-tile",
+   "at": 30233,
+   "length": 17113
+  },
+  {
+   "url": "https://tiles.openfreemap.org/planet/20261220_080001_pt/14/13692/6700.pbf",
+   "range": null,
+   "status": 200,
+   "type": "application/vnd.mapbox-vector-tile",
+   "at": 47346,
+   "length": 17654
+  },
+  {
+   "url": "https://overturemaps-extras-us-west-2.s3.us-west-2.amazonaws.com/tiles/2026-12-16.0/base.pmtiles",
+   "range": "bytes=0-16383",
+   "status": 206,
+   "type": "application/octet-stream",
+   "at": 65000,
+   "length": 16384
+  },
+  {
+   "url": "https://overturemaps-extras-us-west-2.s3.us-west-2.amazonaws.com/tiles/2026-12-16.0/buildings.pmtiles",
+   "range": "bytes=0-16383",
+   "status": 206,
+   "type": "application/octet-stream",
+   "at": 81384,
+   "length": 16384
+  },
+  {
+   "url": "https://overturemaps-extras-us-west-2.s3.us-west-2.amazonaws.com/tiles/2026-12-16.0/base.pmtiles",
+   "range": "bytes=192741052133-192741073531",
+   "status": 206,
+   "type": "application/octet-stream",
+   "at": 97768,
+   "length": 21399
+  },
+  {
+   "url": "https://overturemaps-extras-us-west-2.s3.us-west-2.amazonaws.com/tiles/2026-12-16.0/buildings.pmtiles",
+   "range": "bytes=181471859931-181471871315",
+   "status": 206,
+   "type": "application/octet-stream",
+   "at": 119167,
+   "length": 11385
+  },
+  {
+   "url": "https://overturemaps-extras-us-west-2.s3.us-west-2.amazonaws.com/tiles/2026-12-16.0/base.pmtiles",
+   "range": "bytes=158388391740-158388426341",
+   "status": 206,
+   "type": "application/octet-stream",
+   "at": 130552,
+   "length": 34602
+  },
+  {
+   "url": "https://overturemaps-extras-us-west-2.s3.us-west-2.amazonaws.com/tiles/2026-12-16.0/buildings.pmtiles",
+   "range": "bytes=90374855478-90374932414",
+   "status": 206,
+   "type": "application/octet-stream",
+   "at": 165154,
+   "length": 76937
+  },
+  {
+   "url": "https://overturemaps-extras-us-west-2.s3.us-west-2.amazonaws.com/tiles/2026-12-16.0/buildings.pmtiles",
+   "range": "bytes=90374932415-90374997056",
+   "status": 206,
+   "type": "application/octet-stream",
+   "at": 242091,
+   "length": 64642
+  },
+  {
+   "url": "https://overturemaps-extras-us-west-2.s3.us-west-2.amazonaws.com/tiles/2026-12-16.0/base.pmtiles",
+   "range": "bytes=158388426342-158388470859",
+   "status": 206,
+   "type": "application/octet-stream",
+   "at": 306733,
+   "length": 44518
+  }
+ ]
+}

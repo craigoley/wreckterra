@@ -1,0 +1,20 @@
+Wreckterra: kept places
+=======================
+
+What this folder holds
+----------------------
+<place>.json     Which addresses the game read for this place, when, and where each answer lies in the .bin.gz file.
+<place>.bin.gz   Those answers, byte for byte, one after the other, compressed.
+replay.ts        Hands them out again, so tests and the player in e2e/play use a real place without any map server.
+
+Nothing here is part of the published game. scripts/keep-place.mjs wrote the files, started by hand.
+
+Source and licence
+------------------
+Map tiles: OpenFreeMap (https://openfreemap.org), (c) OpenMapTiles (https://openmaptiles.org), data from OpenStreetMap.
+Buildings, sights, trees and open ground: Overture Maps Foundation (https://overturemaps.org), whose release is named in
+the addresses. It holds data from OpenStreetMap and other open sources, named at https://docs.overturemaps.org/attribution/.
+
+OpenStreetMap data is copyright OpenStreetMap contributors, available under the Open Database Licence (ODbL) 1.0
+(https://opendatacommons.org/licenses/odbl/1.0/). Anyone redistributing these files, or a database derived from them,
+must keep this attribution and share it under the same licence.
