@@ -31,33 +31,50 @@ function closestDistance(point: Vec2, a: Vec2, b: Vec2): number {
   return Math.hypot(point[0] - a[0] - dx * t, point[1] - a[1] - dz * t);
 }
 
-function fitsRoad(point: Vec2, gauge: number, roads: readonly Road[]): boolean {
-  const outer = gauge / 2 + RAIL_WIDTH_M / 2;
-  return roads.some((road) => {
-    if (road.width / 2 < outer) return false;
+/** One straight piece of road, with how far from its middle a rail's middle may lie and still be all on the road. */
+interface RoadPiece { a: Vec2; b: Vec2; reach: number }
+
+/** The road pieces that can carry any of the span start to end; the rest of the city need not be measured for it. */
+function piecesNear(start: Vec2, end: Vec2, outer: number, roads: readonly Road[]): RoadPiece[] {
+  const near: RoadPiece[] = [];
+  for (const road of roads) {
+    const reach = road.width / 2 - outer;
+    if (reach < 0) continue;
     for (let i = 1; i < road.points.length; i += 1) {
-      if (closestDistance(point, road.points[i - 1]!, road.points[i]!) + outer <= road.width / 2) return true;
+      const a = road.points[i - 1]!;
+      const b = road.points[i]!;
+      const apart = [0, 1].some((axis) =>
+        Math.min(a[axis]!, b[axis]!) - reach > Math.max(start[axis]!, end[axis]!) || Math.max(a[axis]!, b[axis]!) + reach < Math.min(start[axis]!, end[axis]!));
+      if (!apart) near.push({ a, b, reach });
     }
-    return false;
-  });
+  }
+  return near;
 }
 
-/** Keep only rail spans whose full steel width is supported by a rendered road surface. */
+/**
+ * Keep only rail spans whose full steel width is supported by a rendered road surface. Each metre is checked at both ends and
+ * the middle; supported metres that follow each other on a straight become one span, so a long rail stays a few triangles.
+ */
 function supportedSpans(rail: StreetRail, roads: readonly Road[]): Array<[Vec2, Vec2]> {
   const spans: Array<[Vec2, Vec2]> = [];
   for (let i = 1; i < rail.points.length; i += 1) {
     const start = rail.points[i - 1]!;
     const end = rail.points[i]!;
-    const length = Math.hypot(end[0] - start[0], end[1] - start[1]);
-    const steps = Math.max(1, Math.ceil(length));
+    const near = piecesNear(start, end, rail.gauge / 2 + RAIL_WIDTH_M / 2, roads);
+    if (near.length === 0) continue;
+    const steps = Math.max(1, Math.ceil(Math.hypot(end[0] - start[0], end[1] - start[1])));
+    const at = (step: number): Vec2 => [start[0] + (end[0] - start[0]) * (step / steps), start[1] + (end[1] - start[1]) * (step / steps)];
+    const fits = (step: number) => near.some(({ a, b, reach }) => closestDistance(at(step), a, b) <= reach);
+    let from: number | null = null;
+    let startFits = fits(0);
     for (let step = 0; step < steps; step += 1) {
-      const from = step / steps;
-      const to = (step + 1) / steps;
-      const a: Vec2 = [start[0] + (end[0] - start[0]) * from, start[1] + (end[1] - start[1]) * from];
-      const b: Vec2 = [start[0] + (end[0] - start[0]) * to, start[1] + (end[1] - start[1]) * to];
-      const midpoint: Vec2 = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
-      if (fitsRoad(a, rail.gauge, roads) && fitsRoad(midpoint, rail.gauge, roads) && fitsRoad(b, rail.gauge, roads)) spans.push([a, b]);
+      const endFits = fits(step + 1);
+      const supported = startFits && endFits && fits(step + 0.5);
+      if (supported && from === null) from = step;
+      if (!supported && from !== null) { spans.push([at(from), at(step)]); from = null; }
+      startFits = endFits;
     }
+    if (from !== null) spans.push([at(from), end]);
   }
   return spans;
 }

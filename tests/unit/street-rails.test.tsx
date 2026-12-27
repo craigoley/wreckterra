@@ -8,7 +8,7 @@ import * as THREE from "three";
 import { expect, it, vi } from "vitest";
 import { CityScene, ROAD_Y } from "../../src/game/CityScene";
 import { createStreetRailGeometry, STREET_RAIL_Y } from "../../src/game/streetRails";
-import { closestOnSegment, compileCity, serializeCity, type CityData, type OsmNode, type OsmSnapshot, type OsmWay } from "../../src/maps/city-compiler";
+import { closestOnSegment, compileCity, serializeCity, type CityData, type OsmNode, type OsmSnapshot, type OsmWay, type Vec2 } from "../../src/maps/city-compiler";
 import { parseCity } from "../../src/maps/midtown";
 import { createCityMatch } from "../../src/sim/combat";
 
@@ -210,4 +210,32 @@ it("WRECK-T73: the city scene draws San Francisco's street rails in one draw cal
 
 it("draws street rails from the compiler as one mesh and none for a city without", async () => {
   await checkStreetRailScene(compileCity(fixture, { railways: [...nodes, tram] }));
+});
+
+it("keeps a long rail a few triangles and still cuts it where the road stops", () => {
+  const road = (id: number, points: Vec2[]) => ({ ...loadMap("midtown").roads[0]!, id, points, width: 6.8 });
+  const rail = { id: 1, points: [[0, 0], [0, 100]] as Vec2[], gauge: 1.067, cable: true };
+  const roads = [road(1, [[0, -10], [0, 40]]), road(2, [[0, 60], [0, 110]])];
+  const geometry = createStreetRailGeometry([rail], roads)!;
+  const position = geometry.getAttribute("position");
+  // Two rails and the slot on each side of the gap, not one set for every metre.
+  expect(position.count).toBe(2 * 3 * 4);
+  const ends = [...new Set(Array.from({ length: position.count }, (_, i) => Math.round(position.getZ(i))))].sort((a, b) => a - b);
+  expect(ends[0]).toBe(0);
+  expect(ends[3]).toBe(100);
+  // A road's round end reaches a little past its last point, never more than half its width.
+  expect(ends[1]).toBeGreaterThanOrEqual(40);
+  expect(ends[1]).toBeLessThanOrEqual(43);
+  expect(ends[2]).toBeGreaterThanOrEqual(57);
+  expect(ends[2]).toBeLessThanOrEqual(60);
+  geometry.dispose();
+});
+
+it("draws San Francisco's rails without a set of triangles for every metre of track", () => {
+  const { streetRails, roads } = loadMap("sf-downtown");
+  const trimmed = createStreetRailGeometry(streetRails!, roads)!;
+  const whole = createStreetRailGeometry(streetRails!)!;
+  expect(trimmed.getAttribute("position").count).toBeLessThanOrEqual(whole.getAttribute("position").count);
+  trimmed.dispose();
+  whole.dispose();
 });
