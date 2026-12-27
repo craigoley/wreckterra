@@ -198,6 +198,9 @@ export function buildCityGeometry(city: CityData, look: CityLook = cityLook(city
   return result;
 }
 
+/** The drawn street surface: every road and the plain asphalt over the junctions. */
+export const asphaltOf = ({ roads, junctions }: CityGeometry): BufferGeometry[] => [...roads.map((road) => road.geometry), ...(junctions ? [junctions] : [])];
+
 /* ---------------------------------------------------------------- instanced props */
 
 function Instanced<T>({ points, build, children, shadows = true, name }: {
@@ -331,7 +334,7 @@ const CityMeshes = memo(function CityMeshes({ city, materials, pose, signalStyle
     };
   }, []);
   useEffect(() => () => { street.tree.dispose(); street.post.dispose(); street.rails.dispose(); }, [street]);
-  const streetRails = useMemo(() => createStreetRailGeometry(city.streetRails ?? [], city.roads), [city.streetRails, city.roads]);
+  const streetRails = useMemo(() => createStreetRailGeometry(city.streetRails ?? [], asphaltOf(geometry)), [city.streetRails, geometry]);
   useEffect(() => () => streetRails?.dispose(), [streetRails]);
   const signalMeshes = useMemo(() => ({
     post: createSignalPostGeometry(),
