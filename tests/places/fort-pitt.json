@@ -1,0 +1,82 @@
+{
+ "name": "Fort Pitt, Pittsburgh",
+ "center": {
+  "lat": 40.4405,
+  "lon": -80.0095
+ },
+ "readOn": "2026-12-27T17:30:44.642Z",
+ "answers": [
+  {
+   "url": "https://tiles.openfreemap.org/planet",
+   "range": null,
+   "status": 200,
+   "type": "application/json",
+   "at": 0,
+   "length": 19254
+  },
+  {
+   "url": "https://tiles.openfreemap.org/planet/20261220_080001_pt/14/4550/6176.pbf",
+   "range": null,
+   "status": 200,
+   "type": "application/vnd.mapbox-vector-tile",
+   "at": 19254,
+   "length": 174797
+  },
+  {
+   "url": "https://stac.overturemaps.org/catalog.json",
+   "range": null,
+   "status": 200,
+   "type": "application/json",
+   "at": 194051,
+   "length": 10979
+  },
+  {
+   "url": "https://overturemaps-extras-us-west-2.s3.us-west-2.amazonaws.com/tiles/2026-12-16.0/base.pmtiles",
+   "range": "bytes=0-16383",
+   "status": 206,
+   "type": "application/octet-stream",
+   "at": 205030,
+   "length": 16384
+  },
+  {
+   "url": "https://overturemaps-extras-us-west-2.s3.us-west-2.amazonaws.com/tiles/2026-12-16.0/buildings.pmtiles",
+   "range": "bytes=0-16383",
+   "status": 206,
+   "type": "application/octet-stream",
+   "at": 221414,
+   "length": 16384
+  },
+  {
+   "url": "https://overturemaps-extras-us-west-2.s3.us-west-2.amazonaws.com/tiles/2026-12-16.0/buildings.pmtiles",
+   "range": "bytes=181458979660-181458990206",
+   "status": 206,
+   "type": "application/octet-stream",
+   "at": 237798,
+   "length": 10547
+  },
+  {
+   "url": "https://overturemaps-extras-us-west-2.s3.us-west-2.amazonaws.com/tiles/2026-12-16.0/base.pmtiles",
+   "range": "bytes=192719481927-192719500992",
+   "status": 206,
+   "type": "application/octet-stream",
+   "at": 248345,
+   "length": 19066
+  },
+  {
+   "url": "https://overturemaps-extras-us-west-2.s3.us-west-2.amazonaws.com/tiles/2026-12-16.0/buildings.pmtiles",
+   "range": "bytes=23604162881-23604318625",
+   "status": 206,
+   "type": "application/octet-stream",
+   "at": 267411,
+   "length": 155745
+  },
+  {
+   "url": "https://overturemaps-extras-us-west-2.s3.us-west-2.amazonaws.com/tiles/2026-12-16.0/base.pmtiles",
+   "range": "bytes=126826303012-126826885011",
+   "status": 206,
+   "type": "application/octet-stream",
+   "at": 423156,
+   "length": 582000
+  }
+ ]
+}

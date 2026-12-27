@@ -1,0 +1,82 @@
+{
+ "name": "Bibury, England",
+ "center": {
+  "lat": 51.7589,
+  "lon": -1.8354
+ },
+ "readOn": "2026-12-27T17:30:40.725Z",
+ "answers": [
+  {
+   "url": "https://tiles.openfreemap.org/planet",
+   "range": null,
+   "status": 200,
+   "type": "application/json",
+   "at": 0,
+   "length": 19254
+  },
+  {
+   "url": "https://stac.overturemaps.org/catalog.json",
+   "range": null,
+   "status": 200,
+   "type": "application/json",
+   "at": 19254,
+   "length": 10979
+  },
+  {
+   "url": "https://tiles.openfreemap.org/planet/20261220_080001_pt/14/8108/5429.pbf",
+   "range": null,
+   "status": 200,
+   "type": "application/vnd.mapbox-vector-tile",
+   "at": 30233,
+   "length": 27356
+  },
+  {
+   "url": "https://overturemaps-extras-us-west-2.s3.us-west-2.amazonaws.com/tiles/2026-12-16.0/base.pmtiles",
+   "range": "bytes=0-16383",
+   "status": 206,
+   "type": "application/octet-stream",
+   "at": 57589,
+   "length": 16384
+  },
+  {
+   "url": "https://overturemaps-extras-us-west-2.s3.us-west-2.amazonaws.com/tiles/2026-12-16.0/base.pmtiles",
+   "range": "bytes=192717777127-192717800722",
+   "status": 206,
+   "type": "application/octet-stream",
+   "at": 73973,
+   "length": 23596
+  },
+  {
+   "url": "https://overturemaps-extras-us-west-2.s3.us-west-2.amazonaws.com/tiles/2026-12-16.0/base.pmtiles",
+   "range": "bytes=122070034585-122070086421",
+   "status": 206,
+   "type": "application/octet-stream",
+   "at": 97569,
+   "length": 51837
+  },
+  {
+   "url": "https://overturemaps-extras-us-west-2.s3.us-west-2.amazonaws.com/tiles/2026-12-16.0/buildings.pmtiles",
+   "range": "bytes=0-16383",
+   "status": 206,
+   "type": "application/octet-stream",
+   "at": 149406,
+   "length": 16384
+  },
+  {
+   "url": "https://overturemaps-extras-us-west-2.s3.us-west-2.amazonaws.com/tiles/2026-12-16.0/buildings.pmtiles",
+   "range": "bytes=181457343238-181457353588",
+   "status": 206,
+   "type": "application/octet-stream",
+   "at": 165790,
+   "length": 10351
+  },
+  {
+   "url": "https://overturemaps-extras-us-west-2.s3.us-west-2.amazonaws.com/tiles/2026-12-16.0/buildings.pmtiles",
+   "range": "bytes=13025268265-13025293852",
+   "status": 206,
+   "type": "application/octet-stream",
+   "at": 176141,
+   "length": 25588
+  }
+ ]
+}

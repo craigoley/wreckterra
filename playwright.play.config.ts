@@ -9,7 +9,7 @@ export default defineConfig({
   forbidOnly: !!process.env.CI,
   retries: 0,
   workers: 1,
-  timeout: 420_000,
+  timeout: 660_000,
   reporter: "list",
   globalSetup: "./e2e/play/setup.ts",
   globalTeardown: "./e2e/play/teardown.ts",
