@@ -209,7 +209,7 @@ test.describe("computer, four real places", () => {
       for (place of places) {
         recorder.saw(`went to ${place.name}`);
         // A friend's challenge opens the game at its place.
-const link = new URLSearchParams({ challenge: "1", place: place.name, lat: String(place.center.lat), lon: String(place.center.lon), car: "switchback", level: "easy", t: "6000" });
+        const link = new URLSearchParams({ challenge: "1", place: place.name, lat: String(place.center.lat), lon: String(place.center.lon), car: "switchback", level: "easy", t: "6000" });
         await page.goto(`/?${link.toString()}`);
         const pressed = Date.now();
         await page.getByRole("button", { name: "Accept" }).click();
