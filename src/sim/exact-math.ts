@@ -1,10 +1,10 @@
 /**
- * Sine, cosine, arctangent, exponential and length that give the same bits on every device.
+ * Sine, cosine, arctangent, exponential, logarithm and length that give the same bits on every device.
  *
  * INVARIANT same everywhere: JavaScript leaves the last digit of Math.sin, cos, atan2, exp and hypot to the engine. With
  * one Node version they differ between an x64 and an ARM processor, and a match amplifies one digit into another fight.
  * Everything here uses only what the language fixes to the bit: + - * /, Math.sqrt and Math.floor. So the simulation, and
- * the city geometry it reads, take these functions from here and never from Math.
+ * the maps it is played on, take these functions from here and never from Math.
  *
  * The coefficients are those of fdlibm: Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved. Permission to
  * use, copy, modify, and distribute this software is freely granted, provided that this notice is preserved.
@@ -53,17 +53,18 @@ function smallAtan(slope: number): number {
     + z * (-5.83357013379057348645e-2 + z * (4.97687799461593236017e-2 + z * (-3.65315727442169155270e-2 + z * 1.62858201153657823623e-2))))))))));
 }
 
-/** The angle of the point (x, y), as Math.atan2 takes it: y first. Zero for the origin. */
+/** The angle of the point (x, y), as Math.atan2 takes it: y first. */
 export function atan2(y: number, x: number): number {
+  const back = x < 0 || Object.is(x, -0);
+  const under = y < 0 || Object.is(y, -0);
   const up = Math.abs(y);
   const right = Math.abs(x);
-  if (up === 0 && right === 0) return 0;
-  const first = up > right ? Math.PI / 2 - smallAtan(right / up) : smallAtan(up / right);
-  const upper = x < 0 ? Math.PI - first : first;
-  return y < 0 ? -upper : upper;
+  const first = up > right ? Math.PI / 2 - smallAtan(right / up) : up === 0 ? 0 : smallAtan(up / right);
+  const upper = back ? Math.PI - first : first;
+  return under ? -upper : upper;
 }
 
-/** e to the power x, for the fractions of a second that a match works with. */
+/** e to the power x, for x within a few whole numbers of zero. */
 export function exp(x: number): number {
   let part = x;
   let halvings = 0;
@@ -72,6 +73,19 @@ export function exp(x: number): number {
   for (let k = 12; k > 0; k -= 1) sum = 1 + (part * sum) / k;
   for (; halvings > 0; halvings -= 1) sum *= sum;
   return sum;
+}
+
+/** The natural logarithm, for x within a few powers of ten of 1. */
+export function log(x: number): number {
+  if (!(x > 0) || x === Infinity) return x === 0 ? -Infinity : x > 0 ? x : NaN;
+  let part = x;
+  let doublings = 0;
+  while (part > Math.SQRT2) { part /= 2; doublings += 1; }
+  while (part < Math.SQRT1_2) { part *= 2; doublings -= 1; }
+  const s = (part - 1) / (part + 1);
+  let sum = 0;
+  for (let k = 21; k > 0; k -= 2) sum = sum * s * s + 1 / k;
+  return doublings * Math.LN2 + 2 * s * sum;
 }
 
 export const hypot = (x: number, y: number): number => Math.sqrt(x * x + y * y);

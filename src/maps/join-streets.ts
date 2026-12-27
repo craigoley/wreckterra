@@ -5,6 +5,7 @@
  */
 import { createSpatialIndex } from "./spatial-index";
 import type { Vec2 } from "./city-compiler";
+import { hypot } from "../sim/exact-math";
 
 /** A street end this close to another street joins it: the tiles round every point to a grid. */
 const JOIN_M = 2.5;
@@ -36,7 +37,7 @@ export function joinStreets(streets: readonly StreetLine[], at: (node: number) =
     const [x, y] = [settled(a), settled(b)];
     if (x !== y) same.set(Math.max(x, y), Math.min(x, y));
   };
-  const apart = (p: Vec2, q: Vec2): number => Math.hypot(p[0] - q[0], p[1] - q[1]);
+  const apart = (p: Vec2, q: Vec2): number => hypot(p[0] - q[0], p[1] - q[1]);
 
   const each = (a: Vec2, b: Vec2, by: number, visit: (segment: (typeof segments)[number], index: number) => void): void => {
     grid.query(...box(a, b, by), (i) => visit(segments[i]!, i));

@@ -17,6 +17,7 @@ import { closestOnSegment, pointInRing, project, SIDEWALK_WIDTH_M, signedArea, t
 import { GROUND_KINDS, statueHalf, type Bank, type BridgeStructure, type Fountain, type GroundKind, type Scenery, type Span, type Statue, type StatueKind, type Streams, type TrafficLight } from "./scenery";
 import { placeStreetThings, type MappedStreetThing } from "./street-things";
 import type { LonLat } from "./tile-city";
+import { atan2, cos, hypot, sin } from "../sim/exact-math";
 
 /** A thing on the map, in degrees, as the tiles give it. */
 export type MappedScenery =
@@ -63,7 +64,7 @@ const RIM_M = 0.9;
 const LINE_STEP_M = 2;
 const MIN_RUN_M = 12;
 /** A line that keeps to within 30 degrees of the street it lies under runs along it, however short that is. Others cross it. */
-const ALONG_COS = Math.cos(Math.PI / 6);
+const ALONG_COS = cos(Math.PI / 6);
 /** Streets nearer to each other than this are the carriageways of one boulevard, and a canal runs under both and what is between them. */
 const MEDIAN_M = 24;
 /** A canal that shows for less than that between two streets, and runs into no mapped water, is a puddle with a wall around it. */
@@ -129,7 +130,7 @@ function spread(n: number): number {
 }
 
 const circle = (x: number, z: number, r: number, corners = 12): Vec2[] =>
-  Array.from({ length: corners }, (_, i): Vec2 => [cm(x + r * Math.cos((i / corners) * 2 * Math.PI)), cm(z + r * Math.sin((i / corners) * 2 * Math.PI))]);
+  Array.from({ length: corners }, (_, i): Vec2 => [cm(x + r * cos((i / corners) * 2 * Math.PI)), cm(z + r * sin((i / corners) * 2 * Math.PI))]);
 
 /** Shapes go through the clipper as flat lists of rings: outer rings run one way and holes the other. */
 const wound = (ring: readonly Vec2[], outer: boolean): Vec2[] => (signedArea(ring) > 0 === outer ? [...ring] : [...ring].reverse());
@@ -145,18 +146,18 @@ const ringsOf = (paths: PathsD): Vec2[][] => paths.map((path) => path.map((p): V
 /** A ring cut into pieces no longer than `step`, closed. */
 const inSteps = (ring: readonly Vec2[], step: number): Vec2[] => ring.flatMap((a, i) => {
   const b = ring[(i + 1) % ring.length]!;
-  const count = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / step));
+  const count = Math.max(1, Math.ceil(hypot(b[0] - a[0], b[1] - a[1]) / step));
   return Array.from({ length: count }, (_, k): Vec2 => [a[0] + ((b[0] - a[0]) * k) / count, a[1] + ((b[1] - a[1]) * k) / count]);
 });
 
 /** An open line as points no farther apart than `step`. */
 const lineInSteps = (line: readonly Vec2[], step: number): Vec2[] => [line[0]!, ...line.slice(1).flatMap((b, i): Vec2[] => {
   const a = line[i]!;
-  const count = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / step));
+  const count = Math.max(1, Math.ceil(hypot(b[0] - a[0], b[1] - a[1]) / step));
   return Array.from({ length: count }, (_, k): Vec2 => [a[0] + ((b[0] - a[0]) * (k + 1)) / count, a[1] + ((b[1] - a[1]) * (k + 1)) / count]);
 })];
 
-const lengthOf = (line: readonly Vec2[]): number => line.reduce((sum, b, i) => (i === 0 ? 0 : sum + Math.hypot(b[0] - line[i - 1]![0], b[1] - line[i - 1]![1])), 0);
+const lengthOf = (line: readonly Vec2[]): number => line.reduce((sum, b, i) => (i === 0 ? 0 : sum + hypot(b[0] - line[i - 1]![0], b[1] - line[i - 1]![1])), 0);
 
 /** Where `yes` holds without a break: from the first point to the one after the last. */
 function stretches(points: readonly Vec2[], yes: (p: Vec2, i: number) => boolean): [from: number, to: number][] {
@@ -177,7 +178,7 @@ function waysDown(beach: readonly Vec2[][], coast: readonly Vec2[][]): Vec2[][] 
     let at: Vec2 | null = null;
     for (const { a, b } of edges) {
       const c = closestOnSegment(p, a, b);
-      const d = Math.hypot(c[0] - p[0], c[1] - p[1]);
+      const d = hypot(c[0] - p[0], c[1] - p[1]);
       if (d < near) { near = d; at = c; }
     }
     return at;
@@ -258,7 +259,7 @@ function nearBoxes<T>(items: readonly T[], box: (item: T) => readonly [number, n
 function apart(a: Vec2, b: Vec2, c: Vec2, d: Vec2): number {
   const side = (p: Vec2, q: Vec2, r: Vec2): number => Math.sign((q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]));
   if (side(a, b, c) * side(a, b, d) < 0 && side(c, d, a) * side(c, d, b) < 0) return 0;
-  const to = (p: Vec2, q: Vec2, r: Vec2): number => { const on = closestOnSegment(p, q, r); return Math.hypot(on[0] - p[0], on[1] - p[1]); };
+  const to = (p: Vec2, q: Vec2, r: Vec2): number => { const on = closestOnSegment(p, q, r); return hypot(on[0] - p[0], on[1] - p[1]); };
   return Math.min(to(a, c, d), to(b, c, d), to(c, a, b), to(d, a, b));
 }
 
@@ -267,7 +268,7 @@ function axisOf(rings: readonly Vec2[][]): { ox: number; oz: number; ux: number;
   let best = 0, ux = 1, uz = 0;
   for (const ring of rings) ring.forEach((a, i) => {
     const b = ring[(i + 1) % ring.length]!;
-    const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    const len = hypot(b[0] - a[0], b[1] - a[1]);
     if (len > best) { best = len; ux = (b[0] - a[0]) / len; uz = (b[1] - a[1]) / len; }
   });
   const points = rings.flat();
@@ -294,7 +295,7 @@ export function buildScenery(input: SceneryInput): { scenery: Scenery; trees: Ve
   const built = ([x, z]: Vec2, margin: number): boolean => housesNear([x, z]).some(({ b, box: [x0, z0, x1, z1] }) => {
     if (x < x0 - margin || x > x1 + margin || z < z0 - margin || z > z1 + margin) return false;
     if (pointInRing([x, z], b.footprint)) return true;
-    return margin > 0 && b.footprint.some((a, k) => { const c = closestOnSegment([x, z], a, b.footprint[(k + 1) % b.footprint.length]!); return Math.hypot(c[0] - x, c[1] - z) < margin; });
+    return margin > 0 && b.footprint.some((a, k) => { const c = closestOnSegment([x, z], a, b.footprint[(k + 1) % b.footprint.length]!); return hypot(c[0] - x, c[1] - z) < margin; });
   });
   const segments = roads.flatMap((r) => r.points.slice(1).map((b, i) => ({ a: r.points[i]!, b, half: r.width / 2, highway: r.highway, oneway: r.oneway })));
   const streetsNear = nearBoxes(segments, ({ a, b, half: h }) => [Math.min(a[0], b[0]) - h, Math.min(a[1], b[1]) - h, Math.max(a[0], b[0]) + h, Math.max(a[1], b[1]) + h]);
@@ -302,7 +303,7 @@ export function buildScenery(input: SceneryInput): { scenery: Scenery; trees: Ve
     const reach = s.half + margin;
     if (x < Math.min(s.a[0], s.b[0]) - reach || x > Math.max(s.a[0], s.b[0]) + reach || z < Math.min(s.a[1], s.b[1]) - reach || z > Math.max(s.a[1], s.b[1]) + reach) return false;
     const c = closestOnSegment([x, z], s.a, s.b);
-    return Math.hypot(c[0] - x, c[1] - z) < reach;
+    return hypot(c[0] - x, c[1] - z) < reach;
   });
 
   // A shape near a tile's edge is in both tiles, each time with the same id.
@@ -314,7 +315,7 @@ export function buildScenery(input: SceneryInput): { scenery: Scenery; trees: Ve
   const addBasin = (ring: Vec2[]): void => {
     const x = ring.reduce((sum, p) => sum + p[0], 0) / (ring.length || 1);
     const z = ring.reduce((sum, p) => sum + p[1], 0) / (ring.length || 1);
-    if (ring.length < 3 || !inPlay([x, z]) || built([x, z], 0) || basins.some((b) => Math.hypot(b.x - x, b.z - z) < b.r + 3)) return;
+    if (ring.length < 3 || !inPlay([x, z]) || built([x, z], 0) || basins.some((b) => hypot(b.x - x, b.z - z) < b.r + 3)) return;
     basins.push({ ring, x, z, r: Math.sqrt(Math.abs(signedArea(ring)) / Math.PI) });
   };
   for (const f of things) if (f.kind === "fountain") for (const outline of f.outlines ?? []) addBasin(local(outline).slice(0, -1));
@@ -329,29 +330,29 @@ export function buildScenery(input: SceneryInput): { scenery: Scenery; trees: Ve
     const [dx, dz] = [b[0] - a[0], b[1] - a[1]];
     return streetsNear(p).some((s) => {
       const [ex, ez] = [s.b[0] - s.a[0], s.b[1] - s.a[1]];
-      if (Math.abs(dx * ex + dz * ez) < ALONG_COS * Math.hypot(dx, dz) * Math.hypot(ex, ez)) return false;
+      if (Math.abs(dx * ex + dz * ez) < ALONG_COS * hypot(dx, dz) * hypot(ex, ez)) return false;
       const c = closestOnSegment(p, s.a, s.b);
-      return Math.hypot(c[0] - p[0], c[1] - p[1]) < s.half + SIDEWALK_WIDTH_M;
+      return hypot(c[0] - p[0], c[1] - p[1]) < s.half + SIDEWALK_WIDTH_M;
     });
   }
   /** The parts of a line in steps between two streets that are the carriageways of one boulevard. A side street that ends there makes no difference. */
   function medians(run: readonly Vec2[]): [from: number, to: number][] {
-    const under = run.map((p) => streetsNear(p).filter((s) => { const c = closestOnSegment(p, s.a, s.b); return Math.hypot(c[0] - p[0], c[1] - p[1]) < s.half + SIDEWALK_WIDTH_M; }));
+    const under = run.map((p) => streetsNear(p).filter((s) => { const c = closestOnSegment(p, s.a, s.b); return hypot(c[0] - p[0], c[1] - p[1]) < s.half + SIDEWALK_WIDTH_M; }));
     const out: [number, number][] = [];
     under.forEach((here, i) => {
       const left = here.filter((s) => !under[i + 1]?.includes(s));
       if (left.length === 0) return;
       let gone = 0;
       for (let k = i + 1; k < run.length; k += 1) {
-        gone += Math.hypot(run[k]![0] - run[k - 1]![0], run[k]![1] - run[k - 1]![1]);
+        gone += hypot(run[k]![0] - run[k - 1]![0], run[k]![1] - run[k - 1]![1]);
         if (gone >= CROSSING_M) return;
         const [dx, dz] = [run[k]![0] - run[i]![0], run[k]![1] - run[i]![1]];
         const met = under[k]!.filter((s) => !under[k - 1]!.includes(s));
         const boulevard = met.some((t) => left.some((s) => {
           const [ex, ez] = [s.b[0] - s.a[0], s.b[1] - s.a[1]];
           const [fx, fz] = [t.b[0] - t.a[0], t.b[1] - t.a[1]];
-          if (Math.abs(ex * fx + ez * fz) < ALONG_COS * Math.hypot(ex, ez) * Math.hypot(fx, fz)) return false;
-          const straight = Math.abs(dx * ez - dz * ex) / Math.hypot(ex, ez);
+          if (Math.abs(ex * fx + ez * fz) < ALONG_COS * hypot(ex, ez) * hypot(fx, fz)) return false;
+          const straight = Math.abs(dx * ez - dz * ex) / hypot(ex, ez);
           // Nearer than that it is the same street again.
           return straight < GAP_M && straight > 2 * LINE_STEP_M && (straight * SKEW >= gone || (s.highway === t.highway && (MAIN_STREETS.has(s.highway) || (s.oneway && t.oneway))));
         }));
@@ -476,7 +477,7 @@ export function buildScenery(input: SceneryInput): { scenery: Scenery; trees: Ve
     return polygon.flatMap((ring) => ring.map((a, i): Bank => ({ a, b: ring[(i + 1) % ring.length]!, ...pool })));
   }).filter(({ a, b }) => !onEdge(a[0], b[0]) && !onEdge(a[1], b[1]) && (inPlay(a, 150) || inPlay(b, 150))).filter(({ a, b }) => {
     // The land is right of every edge.
-    const length = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+    const length = hypot(b[0] - a[0], b[1] - a[1]) || 1;
     return !onWetSand([(a[0] + b[0]) / 2 + ((b[1] - a[1]) / length) * WADE_M / 2, (a[1] + b[1]) / 2 - ((b[0] - a[0]) / length) * WADE_M / 2]);
   });
   const inOne = (polygons: readonly Vec2[][][], p: Vec2): boolean => polygons.some((polygon) => pointInRing(p, polygon[0]!) && !polygon.slice(1).some((hole) => pointInRing(p, hole)));
@@ -524,14 +525,14 @@ export function buildScenery(input: SceneryInput): { scenery: Scenery; trees: Ve
     const statue: Statue = { x: p[0], z: p[1], type: f.type, height: Math.min(40, Math.max(1.6, f.height ?? usual[f.type])), turn: 0 };
     if (!inPlay(p) || built(p, statueHalf(statue)) || onStreet(p, statueHalf(statue) + 0.6) || inOne(water, p)) return [];
     return [statue];
-  }).sort((a, b) => Math.hypot(a.x, a.z) - Math.hypot(b.x, b.z)).slice(0, MAX_STATUES);
+  }).sort((a, b) => hypot(a.x, a.z) - hypot(b.x, b.z)).slice(0, MAX_STATUES);
   const toStreet = ([x, z]: Vec2): number => {
     let near = Infinity;
     let turn = 0;
     for (const g of segments) {
       const c = closestOnSegment([x, z], g.a, g.b);
-      const d = Math.hypot(c[0] - x, c[1] - z);
-      if (d < near) { near = d; turn = cm(Math.atan2(c[0] - x, c[1] - z)); }
+      const d = hypot(c[0] - x, c[1] - z);
+      if (d < near) { near = d; turn = cm(atan2(c[0] - x, c[1] - z)); }
     }
     return turn;
   };
@@ -550,18 +551,18 @@ export function buildScenery(input: SceneryInput): { scenery: Scenery; trees: Ve
       let far = 0;
       for (let i = 1; i < row.length; i += 1) {
         const c = closestOnSegment(q, row[i - 1]!, row[i]!);
-        if (Math.hypot(c[0] - q[0], c[1] - q[1]) < BESIDE_ROW_M) return [far + Math.hypot(c[0] - row[i - 1]![0], c[1] - row[i - 1]![1])];
-        far += Math.hypot(row[i]![0] - row[i - 1]![0], row[i]![1] - row[i - 1]![1]);
+        if (hypot(c[0] - q[0], c[1] - q[1]) < BESIDE_ROW_M) return [far + hypot(c[0] - row[i - 1]![0], c[1] - row[i - 1]![1])];
+        far += hypot(row[i]![0] - row[i - 1]![0], row[i]![1] - row[i - 1]![1]);
       }
       return [];
     }).sort((a, b) => a - b);
     const full = (along: number): boolean => planted.some((from, i) => along >= from && i + 1 < planted.length && along <= planted[i + 1]! && planted[i + 1]! - from <= OWN_TREES_M);
     for (let i = 1; i < row.length; i += 1) {
       const [a, b] = [row[i - 1]!, row[i]!];
-      const length = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      const length = hypot(b[0] - a[0], b[1] - a[1]);
       for (; next < length; next += ROW_STEP_M) {
         const p = round2([a[0] + ((b[0] - a[0]) * next) / length, a[1] + ((b[1] - a[1]) * next) / length]);
-        if (!full(walked + next) && room(p) && !single.some((q) => Math.hypot(q[0] - p[0], q[1] - p[1]) < ROW_STEP_M * 0.7)) single.push(p);
+        if (!full(walked + next) && room(p) && !single.some((q) => hypot(q[0] - p[0], q[1] - p[1]) < ROW_STEP_M * 0.7)) single.push(p);
       }
       next -= length;
       walked += length;
@@ -577,7 +578,7 @@ export function buildScenery(input: SceneryInput): { scenery: Scenery; trees: Ve
         for (let gz = Math.max(-half - 60, Math.floor(z0 / WOOD_STEP_M) * WOOD_STEP_M); gz <= Math.min(half + 60, z1); gz += WOOD_STEP_M) {
           const n = Math.round(gx) * 4001 + Math.round(gz);
           const p: Vec2 = [cm(gx + spread(n) * WOOD_STEP_M * 0.8), cm(gz + spread(n + 7) * WOOD_STEP_M * 0.8)];
-          if (pointInRing(p, wood) && room(p) && !single.some((q) => Math.hypot(q[0] - p[0], q[1] - p[1]) < WOOD_STEP_M * 0.7)) grown.push(p);
+          if (pointInRing(p, wood) && room(p) && !single.some((q) => hypot(q[0] - p[0], q[1] - p[1]) < WOOD_STEP_M * 0.7)) grown.push(p);
         }
       }
     }
@@ -591,16 +592,16 @@ export function buildScenery(input: SceneryInput): { scenery: Scenery; trees: Ve
     let near = Infinity, at = p, turn = 0;
     for (const g of segments) {
       const c = closestOnSegment(p, g.a, g.b);
-      const d = Math.hypot(p[0] - c[0], p[1] - c[1]);
+      const d = hypot(p[0] - c[0], p[1] - c[1]);
       if (d - g.half >= near) continue;
       near = d - g.half;
-      const length = Math.hypot(g.b[0] - g.a[0], g.b[1] - g.a[1]) || 1;
+      const length = hypot(g.b[0] - g.a[0], g.b[1] - g.a[1]) || 1;
       const [ux, uz] = [(g.b[0] - g.a[0]) / length, (g.b[1] - g.a[1]) / length];
       // On the middle line there is no nearer side; the right one is taken.
       const side = (p[0] - c[0]) * -uz + (p[1] - c[1]) * ux < -0.01 ? -1 : 1;
       const out = g.half + KERB_M;
       at = d - g.half < KERB_M ? round2([c[0] - uz * side * out, c[1] + ux * side * out]) : p;
-      turn = cm(Math.atan2(ux, uz));
+      turn = cm(atan2(ux, uz));
     }
     if (free(at)) return { at, turn };
     // In the middle of a crossing the kerb of one street lies on the other: take the nearest corner.
@@ -608,19 +609,19 @@ export function buildScenery(input: SceneryInput): { scenery: Scenery; trees: Ve
     let nearest = CORNER_M;
     for (const g of segments) {
       const c = closestOnSegment(p, g.a, g.b);
-      if (Math.hypot(p[0] - c[0], p[1] - c[1]) > g.half) continue;
-      const length = Math.hypot(g.b[0] - g.a[0], g.b[1] - g.a[1]) || 1;
+      if (hypot(p[0] - c[0], p[1] - c[1]) > g.half) continue;
+      const length = hypot(g.b[0] - g.a[0], g.b[1] - g.a[1]) || 1;
       const [ux, uz] = [(g.b[0] - g.a[0]) / length, (g.b[1] - g.a[1]) / length];
       const out = g.half + KERB_M;
       for (let k = 1; k < CORNER_M; k += 0.5) for (const along of [k, -k]) for (const side of [1, -1]) {
         const q = round2([c[0] + ux * along - uz * side * out, c[1] + uz * along + ux * side * out]);
-        const d = Math.hypot(q[0] - p[0], q[1] - p[1]);
-        if (d < nearest && free(q)) { nearest = d; corner = { at: q, turn: cm(Math.atan2(ux, uz)) }; }
+        const d = hypot(q[0] - p[0], q[1] - p[1]);
+        if (d < nearest && free(q)) { nearest = d; corner = { at: q, turn: cm(atan2(ux, uz)) }; }
       }
     }
     return corner;
   };
-  const byDistance = <T extends { at: Vec2 }>(found: T[]): T[] => found.sort((a, b) => Math.hypot(...a.at) - Math.hypot(...b.at));
+  const byDistance = <T extends { at: Vec2 }>(found: T[]): T[] => found.sort((a, b) => hypot(a.at[0], a.at[1]) - hypot(b.at[0], b.at[1]));
   const standing = (kind: "lamp" | "light") => byDistance(things.flatMap((f) => {
     const p = f.kind === kind ? local([f.at])[0]! : null;
     // A tile is far larger than the square, so most of what it holds is out of reach.
@@ -630,7 +631,7 @@ export function buildScenery(input: SceneryInput): { scenery: Scenery; trees: Ve
   const lamps = standing("lamp").slice(0, MAX_LAMPS).map(({ at }) => at);
   const lights: TrafficLight[] = [];
   for (const { at: [x, z], turn } of standing("light")) {
-    if (lights.length < MAX_LIGHTS && !lights.some((l) => Math.hypot(l.x - x, l.z - z) < LIGHTS_APART_M)) lights.push({ x, z, turn });
+    if (lights.length < MAX_LIGHTS && !lights.some((l) => hypot(l.x - x, l.z - z) < LIGHTS_APART_M)) lights.push({ x, z, turn });
   }
 
   /* ---- fences, walls, benches and bus stops */
@@ -648,20 +649,20 @@ export function buildScenery(input: SceneryInput): { scenery: Scenery; trees: Ve
   const stopAt = (p: Vec2): { at: Vec2; turn: number } | null => {
     const kerbs = segments.flatMap((g) => {
       const c = closestOnSegment(p, g.a, g.b);
-      const d = Math.hypot(p[0] - c[0], p[1] - c[1]);
+      const d = hypot(p[0] - c[0], p[1] - c[1]);
       if (d - g.half > STOP_REACH_M) return [];
-      const [out, length] = [g.half + KERB_M, Math.hypot(g.b[0] - g.a[0], g.b[1] - g.a[1]) || 1];
+      const [out, length] = [g.half + KERB_M, hypot(g.b[0] - g.a[0], g.b[1] - g.a[1]) || 1];
       const [nx, nz] = [-(g.b[1] - g.a[1]) / length, (g.b[0] - g.a[0]) / length];
-      return [1, -1].map((side) => ({ at: round2([c[0] + nx * side * out, c[1] + nz * side * out]), turn: Math.atan2(-nx * side, -nz * side) }));
-    }).map(({ at, turn }) => ({ at, turn, d: Math.hypot(at[0] - p[0], at[1] - p[1]) })).sort((a, b) => a.d - b.d);
+      return [1, -1].map((side) => ({ at: round2([c[0] + nx * side * out, c[1] + nz * side * out]), turn: atan2(-nx * side, -nz * side) }));
+    }).map(({ at, turn }) => ({ at, turn, d: hypot(at[0] - p[0], at[1] - p[1]) })).sort((a, b) => a.d - b.d);
     const beside = kerbs.find(({ at }) => free(at));
     if (beside) return beside;
     // In the middle of a crossing the kerb is round the corner. The point is on the street there, so that is where it looks.
     const corner = onStreet(p, 0) ? atKerb(p) : null;
     if (!corner) return null;
-    const [ax, az] = [Math.cos(corner.turn), -Math.sin(corner.turn)];
+    const [ax, az] = [cos(corner.turn), -sin(corner.turn)];
     const side = (p[0] - corner.at[0]) * ax + (p[1] - corner.at[1]) * az >= 0 ? 1 : -1;
-    return { at: corner.at, turn: Math.atan2(ax * side, az * side) };
+    return { at: corner.at, turn: atan2(ax * side, az * side) };
   };
   const small = placeStreetThings(street, { local, inPlay, clear, toStreet, atKerb: stopAt });
 

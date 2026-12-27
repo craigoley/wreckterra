@@ -16,6 +16,7 @@ import { savesData } from "./data-saver";
 import type { Bounds, CityData, TrafficSignal } from "./city-compiler";
 import { cityCacheKey, readCachedCity, roundPoint, writeCachedCity, type CityStore, type LatLon } from "./city-cache";
 import type { MappedScenery } from "./scenery-builder";
+import { atan2, cos, exp, log, sin } from "../sim/exact-math";
 
 export const TILE_ZOOM = 14;
 /** Half the side of the square the live city covers, in metres (the city is about 700 m across). */
@@ -90,24 +91,25 @@ export type TileCityResult =
 export interface TileCoord { z: number; x: number; y: number }
 
 export function lonLatToTile(lat: number, lon: number, z: number): { x: number; y: number } {
-  const n = 2 ** z;
+  const n = 1 << z;
   const x = Math.floor(((lon + 180) / 360) * n);
-  const y = Math.floor(((1 - Math.asinh(Math.tan((lat * Math.PI) / 180)) / Math.PI) / 2) * n);
+  const s = sin((lat * Math.PI) / 180);
+  const y = Math.floor(((1 - log((1 + s) / (1 - s)) / 2 / Math.PI) / 2) * n);
   return { x: Math.max(0, Math.min(n - 1, x)), y: Math.max(0, Math.min(n - 1, y)) };
 }
 
 /** Longitude and latitude of a point inside tile (z, x, y); px and py are in 0..extent. */
 export function tilePointToLonLat(tile: TileCoord, px: number, py: number, extent: number): LonLat {
-  const n = 2 ** tile.z;
+  const n = 1 << tile.z;
   const lon = ((tile.x + px / extent) / n) * 360 - 180;
-  const lat = (Math.atan(Math.sinh(Math.PI * (1 - (2 * (tile.y + py / extent)) / n))) * 180) / Math.PI;
+  const lat = (2 * atan2(exp(Math.PI * (1 - (2 * (tile.y + py / extent)) / n)), 1) * 180) / Math.PI - 90;
   return [lon, lat];
 }
 
 /** The lat/lon box of the square around a point. */
 export function squareBox(center: LatLon, halfSizeM: number): { south: number; north: number; west: number; east: number } {
   const dLat = halfSizeM / METRES_PER_DEGREE;
-  const dLon = halfSizeM / (METRES_PER_DEGREE * Math.cos((center.lat * Math.PI) / 180));
+  const dLon = halfSizeM / (METRES_PER_DEGREE * cos((center.lat * Math.PI) / 180));
   return { south: center.lat - dLat, north: center.lat + dLat, west: center.lon - dLon, east: center.lon + dLon };
 }
 

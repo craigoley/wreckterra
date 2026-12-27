@@ -25,6 +25,7 @@ import { usePauseKeys } from "./pause";
 import { cuesFor } from "./sound";
 import { minesOut, TouchControls } from "./TouchControls";
 import { bindMatchRuntime, CityBattle, type MatchRuntimeHandle, type Vehicle } from "./VehicleScene";
+import { hypot } from "../sim/exact-math";
 
 const PREFETCH_M = 120;
 const LOADING = { message: "Loading the next streets…" };
@@ -100,7 +101,7 @@ function followersFor(
   const { minX, maxX, minZ, maxZ } = next.bounds;
   return bots
     .filter((bot) => bot.bot && bot.alive)
-    .map((bot) => ({ bot, gap: Math.hypot(bot.x - car.x, bot.z - car.z) }))
+    .map((bot) => ({ bot, gap: hypot(bot.x - car.x, bot.z - car.z) }))
     .filter(({ gap }) => gap <= FOLLOW_RADIUS_M)
     .sort((a, b) => a.gap - b.gap)
     .map(({ bot }) => ({ bot, at: carryOver(bot, from, to) }))
