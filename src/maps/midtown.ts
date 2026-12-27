@@ -167,6 +167,8 @@ const INDEX_CELL_M = 16;
 /** Cell edge of the map of free room around each spot, and the farthest that it looks for a wall, metres. */
 const ROOM_CELL_M = 2;
 const ROOM_FAR_M = 16;
+/** This many of those cells along each side of a block that is set up at once. */
+const ROOM_BLOCK = 32;
 /** A straight line that is still not clear after this many strides from wall to wall is tested wall by wall. */
 const ROOM_STRIDES = 6;
 /** A street counts as carriageway this far past its half width (generous at the kerb). */
@@ -373,16 +375,22 @@ export function createIndexedGeometry(city: CityData): IndexedGeometry {
   // Cars ask about walls many times a tick and are nearly always well clear of them. So each small cell remembers how
   // far any spot in it is from a wall at the least, worked out when a car first gets there. It only ever saves a test
   // whose answer it proves; whenever a wall may be near, the exact test below decides.
-  const roomCols = Math.ceil((bounds.maxX - bounds.minX) / ROOM_CELL_M) + 1;
-  const rooms = new Float32Array(roomCols * (Math.ceil((bounds.maxZ - bounds.minZ) / ROOM_CELL_M) + 1)).fill(-1);
+  // The cells are kept in blocks, because a district can be kilometres wide and a match sees a few streets of it.
+  const blockCols = Math.floor((bounds.maxX - bounds.minX) / (ROOM_CELL_M * ROOM_BLOCK)) + 1;
+  const blocks = new Array<Float32Array | undefined>(blockCols * (Math.floor((bounds.maxZ - bounds.minZ) / (ROOM_CELL_M * ROOM_BLOCK)) + 1));
   const roomAt = (x: number, z: number): number => {
     if (!(x >= bounds.minX && x <= bounds.maxX && z >= bounds.minZ && z <= bounds.maxZ)) return 0;
     const c = Math.floor((x - bounds.minX) / ROOM_CELL_M);
     const r = Math.floor((z - bounds.minZ) / ROOM_CELL_M);
-    const at = r * roomCols + c;
+    const block = Math.floor(r / ROOM_BLOCK) * blockCols + Math.floor(c / ROOM_BLOCK);
+    const rooms = (blocks[block] ??= new Float32Array(ROOM_BLOCK * ROOM_BLOCK).fill(-1));
+    const at = (r % ROOM_BLOCK) * ROOM_BLOCK + (c % ROOM_BLOCK);
     const known = rooms[at]!;
     if (known >= 0) return known;
-    const middle = wallDistance(bounds.minX + (c + 0.5) * ROOM_CELL_M, bounds.minZ + (r + 0.5) * ROOM_CELL_M, ROOM_FAR_M);
+    const [mx, mz] = [bounds.minX + (c + 0.5) * ROOM_CELL_M, bounds.minZ + (r + 0.5) * ROOM_CELL_M];
+    // A shore that lies wholly outside the district is not filed, so no room is promised past the district's edge.
+    const edge = low ? Math.min(mx - city.bounds.minX, city.bounds.maxX - mx, mz - city.bounds.minZ, city.bounds.maxZ - mz) : Infinity;
+    const middle = edge <= 0 ? 0 : Math.min(edge, wallDistance(mx, mz, ROOM_FAR_M));
     // Half a cell's diagonal is 1.42 m, and the rest covers rounding.
     return (rooms[at] = Math.max(0, middle - ROOM_CELL_M * 0.71 - 0.01));
   };
