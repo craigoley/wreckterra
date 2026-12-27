@@ -6,9 +6,9 @@ import { act, render } from "@testing-library/react";
 import type { ReactNode } from "react";
 import * as THREE from "three";
 import { expect, it, vi } from "vitest";
-import { CityScene, ROAD_Y } from "../../src/game/CityScene";
+import { asphaltOf, buildCityGeometry, CityScene, ROAD_Y } from "../../src/game/CityScene";
 import { createStreetRailGeometry, STREET_RAIL_Y } from "../../src/game/streetRails";
-import { closestOnSegment, compileCity, serializeCity, type CityData, type OsmNode, type OsmSnapshot, type OsmWay } from "../../src/maps/city-compiler";
+import { closestOnSegment, compileCity, serializeCity, type CityData, type OsmNode, type OsmSnapshot, type OsmWay, type Vec2 } from "../../src/maps/city-compiler";
 import { parseCity } from "../../src/maps/midtown";
 import { createCityMatch } from "../../src/sim/combat";
 
@@ -147,6 +147,36 @@ it("the seeded match is the same with and without street rails", () => {
   expect(replay(parseCity(JSON.parse(serializeCity(city))))).toEqual(replay(parseCity(JSON.parse(serializeCity(without as CityData)))));
 });
 
+/** Points of the rails, a quarter of a metre apart along both edges and the middle of each strip, with no drawn road or junction under them. */
+function offTheAsphalt(rails: THREE.BufferGeometry, city: CityData): string[] {
+  const drawn = buildCityGeometry(city);
+  const triangles = asphaltOf(drawn).flatMap((geometry) => {
+    const [position, index] = [geometry.getAttribute("position"), geometry.getIndex()!];
+    return Array.from({ length: index.count / 3 }, (_, i) => [0, 1, 2].map((k): Vec2 => [position.getX(index.getX(3 * i + k)), position.getZ(index.getX(3 * i + k))]));
+  });
+  drawn.dispose();
+  // Two millimetres of play: the corners of both meshes are 32-bit floats, up to a few hundred metres out.
+  const holds = ([x, z]: Vec2, triangle: Vec2[]) => {
+    const sides = triangle.map((a, i) => { const b = triangle[(i + 1) % 3]!; return ((b[0] - a[0]) * (z - a[1]) - (b[1] - a[1]) * (x - a[0])) / Math.hypot(b[0] - a[0], b[1] - a[1]); });
+    return sides.every((side) => side >= -0.002) || sides.every((side) => side <= 0.002);
+  };
+  const position = rails.getAttribute("position");
+  const off: string[] = [];
+  for (let i = 0; i < position.count; i += 4) {
+    // A strip's corners: near start, near end, far end, far start.
+    const [a, b, c, d] = [0, 1, 2, 3].map((k): Vec2 => [position.getX(i + k), position.getZ(i + k)]) as [Vec2, Vec2, Vec2, Vec2];
+    const near = triangles.filter((t) => ([0, 1] as const).every((axis) =>
+      Math.min(...t.map((p) => p[axis])) <= Math.max(a[axis], b[axis], c[axis], d[axis]) + 0.01 && Math.max(...t.map((p) => p[axis])) >= Math.min(a[axis], b[axis], c[axis], d[axis]) - 0.01));
+    const steps = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 0.25));
+    const mix = (p: Vec2, q: Vec2, t: number): Vec2 => [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t];
+    for (let step = 0; step <= steps; step += 1) for (const t of [0, 0.5, 1]) {
+      const point = mix(mix(a, b, step / steps), mix(d, c, step / steps), t);
+      if (!near.some((triangle) => holds(point, triangle))) off.push(point.map((v) => v.toFixed(2)).join(", "));
+    }
+  }
+  return off;
+}
+
 /** Draw the city, then a new square of it, then two cities that have no street rails. */
 async function checkStreetRailScene(city: CityData) {
   const { BoxGeometry, CylinderGeometry, Group, InstancedMesh, Mesh, MeshStandardMaterial, PlaneGeometry } = THREE;
@@ -178,13 +208,8 @@ async function checkStreetRailScene(city: CityData) {
     for (let i = 0; i < position.count; i += 1) {
       expect(position.getY(i)).toBeGreaterThanOrEqual(ROAD_Y);
       expect(position.getY(i)).toBeLessThanOrEqual(ROAD_Y + 0.05);
-      const point: [number, number] = [position.getX(i), position.getZ(i)];
-      const supported = city.roads.some((road) => road.points.slice(1).some((end, j) => {
-        const distance = Math.hypot(...point.map((value, axis) => value - closestOnSegment(point, road.points[j]!, end)[axis]!));
-        return distance <= road.width / 2 + 0.01;
-      }));
-      expect(supported, `rail vertex ${i} has no road beneath it`).toBe(true);
     }
+    expect(offTheAsphalt(mesh!.geometry, city)).toEqual([]);
     const material = mesh!.material;
 
     // A new square keeps the one material.
@@ -210,4 +235,29 @@ it("WRECK-T73: the city scene draws San Francisco's street rails in one draw cal
 
 it("draws street rails from the compiler as one mesh and none for a city without", async () => {
   await checkStreetRailScene(compileCity(fixture, { railways: [...nodes, tram] }));
+});
+
+it("keeps a long rail a few triangles and still cuts it where the road stops", () => {
+  const town = loadMap("midtown");
+  const road = (id: number, points: Vec2[]) => ({ ...town.roads[0]!, id, points, nodeIds: [2 * id, 2 * id + 1], width: 6.8 });
+  const city = { ...town, buildings: [], sidewalks: [], roads: [road(1, [[0, -10], [0, 40]]), road(2, [[0, 60], [0, 110]])] };
+  const drawn = buildCityGeometry(city);
+  const geometry = createStreetRailGeometry([{ id: 1, points: [[0, 0], [0, 100]], gauge: 1.067, cable: true }], asphaltOf(drawn))!;
+  const position = geometry.getAttribute("position");
+  // Two rails and the slot on each side of the gap, not one set for every metre.
+  expect(position.count).toBe(2 * 3 * 4);
+  // The asphalt has square ends, so the steel stops at the road's last point.
+  const ends = [...new Set(Array.from({ length: position.count }, (_, i) => Number(position.getZ(i).toFixed(2))))].sort((a, b) => a - b);
+  expect(ends).toEqual([0, 40, 60, 100]);
+  geometry.dispose();
+  drawn.dispose();
+});
+
+it("draws San Francisco's rails without a set of triangles for every metre of track", () => {
+  const city = loadMap("sf-downtown");
+  const drawn = buildCityGeometry(city);
+  const trimmed = createStreetRailGeometry(city.streetRails!, asphaltOf(drawn))!;
+  const whole = createStreetRailGeometry(city.streetRails!)!;
+  expect(trimmed.getAttribute("position").count).toBeLessThanOrEqual(whole.getAttribute("position").count);
+  for (const geometry of [trimmed, whole, drawn]) geometry.dispose();
 });
