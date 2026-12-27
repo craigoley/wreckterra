@@ -164,6 +164,13 @@ export function circleVsFootprint(x: number, z: number, radius: number, ring: re
 
 /** Cell edge of the collision grids, metres: a block or two, so a query touches a few buildings. */
 const INDEX_CELL_M = 16;
+/** Cell edge of the map of free room around each spot, and the farthest that it looks for a wall, metres. */
+const ROOM_CELL_M = 2;
+const ROOM_FAR_M = 16;
+/** This many of those cells along each side of a block that is set up at once. */
+const ROOM_BLOCK = 32;
+/** A straight line that is still not clear after this many strides from wall to wall is tested wall by wall. */
+const ROOM_STRIDES = 6;
 /** A street counts as carriageway this far past its half width (generous at the kerb). */
 const KERB_M = 0.4;
 
@@ -341,12 +348,70 @@ export function createIndexedGeometry(city: CityData): IndexedGeometry {
     return !blocked;
   };
   const low = createLowWalls(city);
+  const wallDistance = (x: number, z: number, cap: number, buildingsOnly?: boolean): number => {
+    let bestSquared = cap * cap;
+    let edge: { a: Vec2; b: Vec2 } | null = null;
+    let inside = false;
+    buildingGrid.query(x - cap, z - cap, x + cap, z + cap, (id) => {
+      const f = footprints[id]!;
+      if (inside || !near(f, x, z, cap)) return;
+      if (pointInRing([x, z], f.ring)) {
+        inside = true;
+        return;
+      }
+      for (let i = 0; i < f.ring.length; i += 1) {
+        const a = f.ring[i]!;
+        const b = f.ring[(i + 1) % f.ring.length]!;
+        const d = squaredToSegment(x, z, a, b);
+        if (d < bestSquared) { bestSquared = d; edge = { a, b }; }
+      }
+    });
+    if (inside) return 0;
+    const at = edge && closestOnSegment([x, z], (edge as { a: Vec2; b: Vec2 }).a, (edge as { a: Vec2; b: Vec2 }).b);
+    const best = at ? hypot(x - at[0], z - at[1]) : cap;
+    return low && !buildingsOnly ? low.distance(x, z, best) : best;
+  };
+
+  // Cars ask about walls many times a tick and are nearly always well clear of them. So each small cell remembers how
+  // far any spot in it is from a wall at the least, worked out when a car first gets there. It only ever saves a test
+  // whose answer it proves; whenever a wall may be near, the exact test below decides.
+  // The cells are kept in blocks, because a district can be kilometres wide and a match sees a few streets of it.
+  const blockCols = Math.floor((bounds.maxX - bounds.minX) / (ROOM_CELL_M * ROOM_BLOCK)) + 1;
+  const blocks = new Array<Float32Array | undefined>(blockCols * (Math.floor((bounds.maxZ - bounds.minZ) / (ROOM_CELL_M * ROOM_BLOCK)) + 1));
+  const roomAt = (x: number, z: number): number => {
+    if (!(x >= bounds.minX && x <= bounds.maxX && z >= bounds.minZ && z <= bounds.maxZ)) return 0;
+    const c = Math.floor((x - bounds.minX) / ROOM_CELL_M);
+    const r = Math.floor((z - bounds.minZ) / ROOM_CELL_M);
+    const block = Math.floor(r / ROOM_BLOCK) * blockCols + Math.floor(c / ROOM_BLOCK);
+    const rooms = (blocks[block] ??= new Float32Array(ROOM_BLOCK * ROOM_BLOCK).fill(-1));
+    const at = (r % ROOM_BLOCK) * ROOM_BLOCK + (c % ROOM_BLOCK);
+    const known = rooms[at]!;
+    if (known >= 0) return known;
+    const [mx, mz] = [bounds.minX + (c + 0.5) * ROOM_CELL_M, bounds.minZ + (r + 0.5) * ROOM_CELL_M];
+    // A shore that lies wholly outside the district is not filed, so no room is promised past the district's edge.
+    const edge = low ? Math.min(mx - city.bounds.minX, city.bounds.maxX - mx, mz - city.bounds.minZ, city.bounds.maxZ - mz) : Infinity;
+    const middle = edge <= 0 ? 0 : Math.min(edge, wallDistance(mx, mz, ROOM_FAR_M));
+    // Half a cell's diagonal is 1.42 m, and the rest covers rounding.
+    return (rooms[at] = Math.max(0, middle - ROOM_CELL_M * 0.71 - 0.01));
+  };
+  /** True when free room alone proves the straight line clear of every wall. False says nothing. */
+  const surelyClear = (ax: number, az: number, bx: number, bz: number): boolean => {
+    const length = hypot(bx - ax, bz - az);
+    let gone = 0;
+    for (let stride = 0; stride < ROOM_STRIDES; stride += 1) {
+      const room = roomAt(ax + ((bx - ax) * gone) / length, az + ((bz - az) * gone) / length);
+      if (room < 0.5) return false;
+      gone += room - 0.01;
+      if (gone > length) return true;
+    }
+    return false;
+  };
 
   return {
     rayCover,
     rayCoverWithin: coverWithin,
-    clear,
-    wayClear: (ax, az, bx, bz) => clear(ax, az, bx, bz) && (!low || low.wayClear(ax, az, bx, bz)),
+    clear: (ax, az, bx, bz) => surelyClear(ax, az, bx, bz) || clear(ax, az, bx, bz),
+    wayClear: (ax, az, bx, bz) => surelyClear(ax, az, bx, bz) || (clear(ax, az, bx, bz) && (!low || low.wayClear(ax, az, bx, bz))),
     inLowWall: (x, z) => low !== null && low.inLowWall(x, z),
     solidAt(x, z) {
       let solid = false;
@@ -357,6 +422,7 @@ export function createIndexedGeometry(city: CityData): IndexedGeometry {
       return solid;
     },
     contacts(x, z, radius) {
+      if (roomAt(x, z) > radius) return [];
       const out: Contact[] = [];
       for (const id of buildingGrid.collect(x - radius, z - radius, x + radius, z + radius)) {
         const f = footprints[id]!;
@@ -366,29 +432,7 @@ export function createIndexedGeometry(city: CityData): IndexedGeometry {
       }
       return low ? [...out, ...low.contacts(x, z, radius)] : out;
     },
-    wallDistance(x, z, cap, buildingsOnly) {
-      let bestSquared = cap * cap;
-      let edge: { a: Vec2; b: Vec2 } | null = null;
-      let inside = false;
-      buildingGrid.query(x - cap, z - cap, x + cap, z + cap, (id) => {
-        const f = footprints[id]!;
-        if (inside || !near(f, x, z, cap)) return;
-        if (pointInRing([x, z], f.ring)) {
-          inside = true;
-          return;
-        }
-        for (let i = 0; i < f.ring.length; i += 1) {
-          const a = f.ring[i]!;
-          const b = f.ring[(i + 1) % f.ring.length]!;
-          const d = squaredToSegment(x, z, a, b);
-          if (d < bestSquared) { bestSquared = d; edge = { a, b }; }
-        }
-      });
-      if (inside) return 0;
-      const at = edge && closestOnSegment([x, z], (edge as { a: Vec2; b: Vec2 }).a, (edge as { a: Vec2; b: Vec2 }).b);
-      const best = at ? hypot(x - at[0], z - at[1]) : cap;
-      return low && !buildingsOnly ? low.distance(x, z, best) : best;
-    },
+    wallDistance: (x, z, cap, buildingsOnly) => (roomAt(x, z) > cap ? cap : wallDistance(x, z, cap, buildingsOnly)),
     onRoad(x, z) {
       let on = false;
       roadGrid.query(x, z, x, z, (id) => {
