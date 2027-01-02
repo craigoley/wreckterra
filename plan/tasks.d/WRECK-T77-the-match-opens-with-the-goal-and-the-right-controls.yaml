@@ -1,0 +1,75 @@
+- id: WRECK-T77
+  title: A match opens by telling the player the goal and only the controls they have
+  repo: wreckterra
+  depends_on:
+    - WRECK-T76
+  priority: 1
+  type: implement
+  verify: auto
+  principles:
+    tdd: strict
+  budget_usd: 10
+  risk: high
+  band_meaning: span
+  origin: architect
+  files:
+    - src/App.tsx
+    - src/styles.css
+    - tests/unit/match-opening.test.tsx
+  status: queued
+  attempts: 0
+  rationale: |
+    note-7eb8f5f02153e12c (fleet play of craigoley/wreckterra at 2a6499232, report play-18033224677/report.json).
+    What was seen: on a computer, pictures computer-four-real-places-1-bibury-england-the-match-as-it-starts.jpg, -4-copacabana, -7-fort-pitt and -10-zhouzhuang open with three rows of text over the lower part of the car: "Tap the arena to activate sound. On a phone, drag the left side to steer (drag down to reverse) and use the buttons on the right to brake and fire; Auto gas keeps you driving. On a keyboard, WASD or arrows drive, ...". Pictures -8 and -11 show it still there once the car is moving. On a phone, phone-upright-touch-3-the-match-as-it-starts.jpg and phone-on-its-side-touch-3-the-match-as-it-starts.jpg show only "Bots left 4/4" and "DRAG TO STEER". No picture of an opening says what to do to win.
+    What I conclude: a new player on a computer reads two sentences about a phone before the keys they need, in the seconds when the fight begins. A new player on a phone is never told that the goal is to wreck the bots, and has to guess it from a small count.
+    Cause in the code: src/App.tsx, CombatSurface, renders one fixed `<p className="drive-hint">` with the phone text and the keyboard text together. src/styles.css has `@media (pointer: coarse) { .drive-hint { display: none; } }`, so the phone sentences can only be read by someone who is not on a phone, and a phone gets nothing. The text names no goal. The Controls card in src/ui/StartScreen.tsx already picks one text for touch and one for keys (ControlsCard), and the match does not.
+    Settled by lookup: is this already filed or decided? -> no. WRECK-T40 changed what R does in this text and WRECK-T24 added a training checklist. No task in plan/tasks.d tells the player the goal when a match opens. WRECK-T52 says why a match was lost on the clock, after it ends.
+    Settled by lookup: is "Wreck all 4 bots" true? -> yes. finish("won", "last-car-running") in src/sim/combat.ts ends the match when no bot is alive. The healthiest car also wins when time runs out, and the results already explain that (WRECK-T52), so the opening line stays short and does not claim that it is the only way.
+    Settled by lookup: can the sound sentence go too? -> no. bindMatchRuntime in src/game/VehicleScene.tsx starts the sound only on a pointer press on the arena, so a player who uses only keys stays silent without it. It stays, in words that fit a mouse.
+    Settled by lookup: how many bots are there? -> read it from the snapshot, as Hud does (`snapshot.vehicles.filter((v) => v.bot).length`).
+    Sizing (Rule 19): risk high with band_meaning span. The markup in src/App.tsx and the rules in src/styles.css must land together. Without the styles a phone hides the goal as it does today, and without the markup the styles would show a phone the keyboard text.
+  design: |
+    INVARIANT mine-help: the help on the start page and under the match still says that R lays a mine and never says restart (WRECK-T40).
+    INVARIANT sound-gesture: no sound plays before the player's own press, and none is queued while paused (WRECK-T23).
+    INVARIANT training-list: a training run still starts in pinned Midtown and earns nothing (WRECK-T24).
+    1. src/App.tsx, CombatSurface: keep `<p className="drive-hint">` with two children.
+       - When it is not a training run: `<strong className="drive-goal">Wreck all {bots} bots.</strong>`, with the number taken from the snapshot. A training run has its own checklist, so it gets no goal line.
+       - `<span className="drive-keys">` with "Click the street for sound. WASD or arrows drive, Space fires, Q fires a missile, E uses your special, R drops a mine and Shift is the handbrake. Escape or P pauses. A gamepad works too." The phone sentences go.
+    2. src/styles.css:
+       - `.drive-goal` is a line of its own (`display: block`), larger than the keys and in the same colours.
+       - In `@media (pointer: coarse)`, `.drive-hint { display: none; }` becomes `.drive-keys { display: none; }`, and `.drive-hint:not(:has(.drive-goal)) { display: none; }` so that a training run on a phone shows no empty box. The hint stands in the sky and off the thumbs: `bottom: auto; top: 25%; width: max-content; max-width: 80vw;`, and its fade starts after 4 seconds instead of 9. On an upright phone of up to 600px its top is `calc(var(--edge-top) + 13.7rem)`, the callout's place from WRECK-T76, so it is clear of the panel and the warnings.
+       - It still takes no presses (`pointer-events: none`), and on a computer it stays where it is and fades after 9 seconds.
+    3. World Drive, the HUD, the start page's Controls card and the "Drag to steer" text do not change.
+    4. New tests/unit/match-opening.test.tsx, with these exact titles. Start a match through App with a city loader that refuses and "Play pinned Midtown", as tests/unit/mines.test.tsx does.
+       - "WRECK-T77: a match opens with the goal and the keys and no phone text": `.drive-goal` reads "Wreck all 4 bots.", `.drive-keys` holds "WASD or arrows drive" and "Click the street for sound", and `.drive-hint` holds neither "phone" nor "Auto gas".
+       - "WRECK-T77: a phone is shown the goal and not the keys": reading src/styles.css, the rules in `@media (pointer: coarse)` hide `.drive-keys`, do not hide `.drive-hint` itself, and give it a top in place of its bottom.
+       - "WRECK-T77: a training run shows no goal line": a training run has no `.drive-goal`.
+    5. Run `npm run play` and look at the opening pictures of all three screens. The goal must be readable on both phones and must cover neither the car nor a button.
+  acceptance:
+    - claim: "A match opens with the goal and the keys, and with no text about a phone"
+      proof: "unit test: WRECK-T77: a match opens with the goal and the keys and no phone text"
+    - claim: "A phone is shown the goal and not the keyboard text"
+      proof: "unit test: WRECK-T77: a phone is shown the goal and not the keys"
+    - claim: "The match renders the goal line (the runtime call site)"
+      proof: "grep: drive-goal in src/App.tsx"
+    - claim: "A training run shows no goal line"
+      kind: guard
+      proof: "unit test: WRECK-T77: a training run shows no goal line"
+    - claim: "invariant:mine-help — the help still says that R lays a mine and never says restart"
+      kind: guard
+      proof: "unit test: the controls help on the start page and under the match says R lays a mine, not a restart"
+    - claim: "invariant:sound-gesture — no sound plays before the player's own press"
+      kind: guard
+      proof: "unit test: WRECK-T23: no sound before a tap and none queued while paused"
+    - claim: "invariant:training-list — a training run still starts in pinned Midtown and earns nothing"
+      kind: guard
+      proof: "unit test: WRECK-T24: training starts in pinned Midtown without a tile request and earns nothing"
+  falsifier: |
+    Each of these should fail a test:
+    - Keep the phone sentences in the text: the opening test finds "phone".
+    - Keep hiding the whole hint on a phone: the phone test fails.
+    - Show a phone the keys as well: the phone test fails.
+    - Show the goal in a training run, where the targets never fight back: the training test fails.
+    - Drop the sentence about sound: the opening test fails, and a player who uses only keys hears nothing.
+  note: |
+    Filed by the architect (PLAN create) from the fleet play note note-7eb8f5f02153e12c. It waits for WRECK-T76 because both change src/styles.css and the goal stands in the lane that task clears. Left out on purpose: showing the line again on a Restart, because the player has read it by then.
