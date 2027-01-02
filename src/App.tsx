@@ -26,7 +26,7 @@ import { nextGoal } from "./progress/next-goal";
 import { placeWins, readPlaceBook, recordPlaceWin, savePlaceBook } from "./progress/place-bests";
 import { awardMatch, carCosmetics, newMatchId, type Award } from "./progress/rewards";
 import { createCityMatch, MATCH_TICKS, PLAYER_ID } from "./sim/combat";
-import { CONTRACT_VERSION, type CombatAuthority, type CombatSnapshot } from "./sim/contracts";
+import { CONTRACT_VERSION, TICK_RATE, type CombatAuthority, type CombatSnapshot } from "./sim/contracts";
 import { pushEvents, startLoop, type EventBus } from "./sim/world";
 import { refusePagePinch } from "./ui/page-zoom";
 import { createPlaceSearch, type Place, type PlaceSearch } from "./ui/place-search";
@@ -240,6 +240,7 @@ function CombatSurface({ city, place, vehicle, difficulty, training, challenge, 
   const match = scene?.match ?? null;
   const startOver = useEffectEvent(onStartOver);
   const [snapshot, setSnapshot] = useState<CombatSnapshot | null>(null);
+  const [restarted, setRestarted] = useState(false);
   const [fight, setFight] = useState<FightLog>(NO_FIGHT);
   const [page, setPage] = useState<LifecycleState>(RUNNING);
   // A new match (a retry on another level) gets a new runtime, which cannot hear the old canvas come back.
@@ -261,6 +262,7 @@ function CombatSurface({ city, place, vehicle, difficulty, training, challenge, 
     try { current = createCityMatch(city, { seed: MATCH_SEED, playerVehicle: vehicle.id, difficulty, training }); }
     catch (error) { setFailure(error instanceof Error ? error.message : "The combat simulation could not start."); return undefined; }
     setFailure(null);
+    setRestarted(false);
     setTrained(NO_TRAINING_DONE);
     setCosmetics((was) => sameNames(was, carCosmetics(progress.state().profile, vehicle.id)) ? was : carCosmetics(progress.state().profile, vehicle.id));
     setScene({ match: current, city });
@@ -309,6 +311,7 @@ function CombatSurface({ city, place, vehicle, difficulty, training, challenge, 
     restartRef.current = () => {
       controls.clear();
       if (startOver()) return;
+      setRestarted(true);
       current.restart();
       setCosmetics((was) => sameNames(was, carCosmetics(progress.state().profile, vehicle.id)) ? was : carCosmetics(progress.state().profile, vehicle.id));
       current.drainEvents();
@@ -373,6 +376,9 @@ function CombatSurface({ city, place, vehicle, difficulty, training, challenge, 
     runtimeRef.current?.sound.setMuted(!muted);
     onSoundChange(!muted);
   };
+  // Use match time so a slow first render leaves time to read the hint.
+  const seconds = (snapshot?.tick ?? 0) / TICK_RATE;
+  const fadeHint = restarted || seconds >= 9 ? "all" : seconds >= 4 ? "touch" : undefined;
   return <section className="drive" aria-label="Combat city">
     {snapshot && <Hud snapshot={snapshot} fight={fight} onRestart={() => restartRef.current()} muted={muted} onToggleSound={toggleSound} onPause={page.paused || result ? undefined : pause} training={training ? trained : undefined} ramps={match?.layout.ramps} />}
     <div ref={stageRef} className="drive-stage">
@@ -408,7 +414,10 @@ function CombatSurface({ city, place, vehicle, difficulty, training, challenge, 
       </div>}
       {page.paused && page.graphics === "ok" && <PausePanel onResume={resume} onLeave={onChangePlace} leaveLabel="Leave the match" />}
     </div>
-    <p className="drive-hint">Tap the arena to activate sound. On a phone, drag the left side to steer (drag down to reverse) and use the buttons on the right to brake and fire; Auto gas keeps you driving. On a keyboard, WASD or arrows drive, Space fires, Q fires a missile, E uses your special, R drops a mine and Shift is the handbrake. Escape or P pauses. A gamepad works too.</p>
+    <p className="drive-hint" data-fade={fadeHint}>
+      {!training && snapshot && <strong className="drive-goal">Wreck all {snapshot.vehicles.filter((v) => v.bot).length} bots.</strong>}
+      <span className="drive-keys">Click the street for sound. WASD or arrows drive, Space fires, Q fires a missile, E uses your special, R drops a mine and Shift is the handbrake. Escape or P pauses. A gamepad works too.</span>
+    </p>
   </section>;
 }
 
