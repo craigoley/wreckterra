@@ -13,7 +13,7 @@ import { addBuilding, createBuildingBuilders } from "./buildingMesh";
 import { regionStyle } from "./buildingStyle";
 import { addScenery } from "./sceneryMesh";
 import { angleDelta, ChaseCamera, type CameraRebase, type ChaseTarget, type FrameShift } from "./ChaseCamera";
-import { cityLook, type CityLook } from "./cityLook";
+import { cityLook, paintLook, type CityLook } from "./cityLook";
 import { createCityMaterials, createSkyGeometry, ROAD_TILE_M, type CityMaterials } from "./cityMaterials";
 import { MeshBuilder, type V2, type V3 } from "./meshBuilder";
 import type { Crash } from "./crashes";
@@ -986,7 +986,8 @@ export function CityScene({ city, match, shift, bus, colors, maxSpeed, playerCos
   const paints = useMemo(() => fleetPaint(fleet, colors), [fleet, colors]);
   // The look is fixed for the scene's life, so a World Drive square keeps the sky and the materials.
   const [look] = useState(() => cityLook(city.origin));
-  const materials = useMemo(() => createCityMaterials(look), [look]);
+  const [paint] = useState(() => paintLook(city.origin));
+  const materials = useMemo(() => createCityMaterials(paint), [paint]);
   useEffect(() => () => materials.dispose(), [materials]);
   return (
     <div className="city-stage" style={{ position: "absolute", inset: 0 }}>

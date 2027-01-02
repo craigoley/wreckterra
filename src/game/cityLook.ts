@@ -165,3 +165,27 @@ export function cityLook(origin: { lat: number; lon: number }): CityLook {
   for (const entry of TOUR_LOOKS) if (distanceKm(origin, entry) <= LOOK_RADIUS_KM) return entry.look;
   return DEFAULT_LOOK;
 }
+
+/**
+ * Boxes, as [south, west, north, east], where one rule holds: white paint between the directions of traffic.
+ * Norway and Finland (yellow), Turkey and North Africa are left outside, and so is every place not settled.
+ */
+const WHITE_DASHED_BOXES: readonly (readonly [number, number, number, number])[] = [
+  [49.8, -11, 61, 1.8], // Britain and Ireland
+  [42, -10, 55, 30], // the middle of Europe
+  [36, -10, 42, 0], // Spain and Portugal
+  [37.4, 0, 42, 26], // southern Italy and Greece
+  [55, 8, 57.9, 19], // Denmark and southern Sweden
+  [57.9, 12.5, 60.5, 19.5], // middle Sweden
+];
+
+/** The one look of a place with European paint: today's look with white dashes down the middle. */
+const EUROPEAN_PAINT: CityLook = { ...DEFAULT_LOOK, centreLine: "white-dashed" };
+
+/** What the roads of a place are painted with: its city look, or white dashes where only today's look would apply. */
+export function paintLook(origin: { lat: number; lon: number }): CityLook {
+  const look = cityLook(origin);
+  if (look !== DEFAULT_LOOK) return look;
+  const inBox = WHITE_DASHED_BOXES.some(([south, west, north, east]) => origin.lat >= south && origin.lat <= north && origin.lon >= west && origin.lon <= east);
+  return inBox ? EUROPEAN_PAINT : look;
+}
