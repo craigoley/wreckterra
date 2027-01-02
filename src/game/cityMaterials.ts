@@ -15,8 +15,8 @@ export interface FacadePalette {
   roof: string;
 }
 
-/** The paint down the middle of a two-way street: the American double yellow, or Japan's single white line. */
-export type CentreLine = "double-yellow" | "white";
+/** The paint down the middle of a two-way street: the American double yellow, Japan's single white line, or Europe's white dashes. */
+export type CentreLine = "double-yellow" | "white" | "white-dashed";
 
 /** What the painter needs of a city's look. cityLook.ts's CityLook satisfies it, so this module imports nothing back from there. */
 export interface MaterialLook {
@@ -335,7 +335,11 @@ export function makeRoadTexture(lanes: number, oneway: boolean, centreLine: Cent
   for (let i = 1; i <= dividers; i += 1) {
     const x = Math.round((256 * i) / (dividers + 1));
     const centre = !oneway && i === Math.ceil(dividers / 2) && dividers % 2 === 1;
-    if (centre && centreLine === "white") {
+    if (centre && centreLine === "white-dashed") {
+      // A 4 m mark and a 2 m gap; longer and wider than the lane dashes so the middle still reads.
+      ctx.fillStyle = "#d9d9cf";
+      for (let y = 0; y < 256; y += 128) ctx.fillRect(x - 3, y, 6, 85);
+    } else if (centre && centreLine === "white") {
       ctx.fillStyle = "#d9d9cf";
       ctx.fillRect(x - 3, 0, 6, 256);
     } else if (centre) {
