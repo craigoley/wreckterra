@@ -158,7 +158,9 @@ main:has(.drive) { height: 100vh; height: 100dvh; padding-block: 0; overflow: hi
 .world-drive-credit { bottom: calc(var(--edge-bottom) + 1.25rem); pointer-events: none; }
 /* Two lines of credit here, so the steering text stands above both. */
 .world-drive .steer-hint { bottom: calc(var(--edge-bottom) + 3rem); }
-.drive-hint { position: absolute; z-index: 3; left: 50%; bottom: 5.6rem; width: min(44rem, 80vw); margin: 0; padding: .5rem .9rem; transform: translateX(-50%); text-align: center; font-size: .85rem; line-height: 1.45; color: #e9ecdf; background: rgba(12, 18, 15, .72); pointer-events: none; animation: hint-away .6s 9s forwards; }
+.drive-hint { position: absolute; z-index: 3; left: 50%; bottom: 5.6rem; width: min(44rem, 80vw); margin: 0; padding: .5rem .9rem; transform: translateX(-50%); text-align: center; font-size: .85rem; line-height: 1.45; color: #e9ecdf; background: rgba(12, 18, 15, .72); pointer-events: none; }
+.drive-hint[data-fade="all"] { animation: hint-away .6s forwards; }
+.drive-goal { display: block; font-size: 1.1rem; }
 @keyframes hint-away { to { opacity: 0; visibility: hidden; } }
 
 .hud { position: absolute; inset: 0; z-index: 4; display: grid; grid-template: "car match actions" auto "car training scan" auto / minmax(0, 1fr) auto minmax(0, 1fr); align-content: start; align-items: start; gap: .4rem .75rem; padding: var(--edge-top) var(--edge-right) 0 var(--edge-left); pointer-events: none; text-shadow: 0 1px 3px rgba(0, 0, 0, .85); }
@@ -305,8 +307,13 @@ main:has(.drive) { height: 100vh; height: 100dvh; padding-block: 0; overflow: hi
   .radar { width: 3.6rem; height: 3.6rem; }
 }
 @media (pointer: coarse) {
-  .drive-hint { display: none; }
+  .drive-hint { bottom: auto; top: 25%; width: max-content; max-width: 80vw; }
+  .drive-hint[data-fade="touch"] { animation: hint-away .6s forwards; }
+  .drive-keys, .drive-hint:not(:has(.drive-goal)) { display: none; }
   .hud-car .hud-stats > span:not(.lock-on) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+}
+@media (pointer: coarse) and (max-width: 600px) and (orientation: portrait) {
+  .drive-hint { top: calc(var(--edge-top) + 13.7rem); }
 }
 /* With a mouse and keys the thumb buttons shrink to a row of chips that name their keys. */
 @media (hover: hover) and (pointer: fine) {
