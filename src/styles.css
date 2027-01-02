@@ -251,6 +251,8 @@ main:has(.drive) { height: 100vh; height: 100dvh; padding-block: 0; overflow: hi
 @media (max-width: 600px) and (orientation: portrait) {
   .hud { grid-template: "car match actions" auto "car match scan" auto "training training scan" auto / minmax(0, 1fr) auto minmax(5rem, auto); }
   .ram-warning { left: auto; right: 0; transform: none; }
+  .missile-warning, .lock-warning { top: calc(var(--edge-top) + 11.6rem); }
+  .callout { top: max(25%, calc(var(--edge-top) + 13.7rem)); }
 }
 @media (max-width: 760px), (max-height: 480px) {
   .drive:not(:has(.paused)) :is(.sound-switch, .restart) { display: none; }
