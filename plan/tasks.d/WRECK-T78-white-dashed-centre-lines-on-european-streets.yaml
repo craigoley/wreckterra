@@ -1,0 +1,80 @@
+- id: WRECK-T78
+  title: European streets have a white dashed centre line instead of the American double yellow
+  repo: wreckterra
+  depends_on: []
+  priority: 1
+  type: implement
+  verify: auto
+  principles:
+    tdd: strict
+  budget_usd: 10
+  risk: high
+  band_meaning: span
+  origin: architect
+  files:
+    - src/game/cityLook.ts
+    - src/game/cityMaterials.ts
+    - src/game/CityScene.tsx
+    - tests/unit/european-centre-lines.test.tsx
+  status: queued
+  attempts: 0
+  rationale: |
+    Improvement: note-7eb8f5f02153e12c (fleet play of craigoley/wreckterra at 2a6499232, report play-18033224677/report.json).
+    What was seen: pictures computer-four-real-places-1-bibury-england-the-match-as-it-starts.jpg, -2-bibury-england-the-match-after-5-seconds.jpg and -3-bibury-england-the-match-after-20-second.jpg show Bibury's river, low houses and green fields. Down the middle of the road run two solid yellow lines, from the bottom of the screen to the horizon.
+    What I conclude: the village looks right and the road looks American. The camera looks along the street, so this line is in most frames of a match. The game promises a city the player knows, and a player from Britain or the rest of Europe sees at once that the road is wrong. This serves roadmap goal 8, "Each city looks like itself", at any address and not only on the World Tour.
+    Cause in the code: makeRoadTexture in src/game/cityMaterials.ts draws the "double-yellow" centre line unless the look says "white". cityLook in src/game/cityLook.ts gives every place that is not a World Tour city DEFAULT_LOOK, whose centreLine is "double-yellow". CityScene paints the roads with that look, so the whole world outside Shibuya has American paint.
+    Settled by lookup: is this already filed or decided? -> left for later, not refused. WRECK-T70 gave Shibuya its white line. Its note left out "centre lines for places outside the tour cities, because the rule differs by country ... and a rule drawn by region would be wrong for some places", and says that any of these can be a later goal-8 task. This task answers that reason: it changes only boxes in which one rule holds and leaves every other place as it is.
+    Settled by lookup: what colour is the line in Europe? -> white in most of it. https://en.wikipedia.org/wiki/Road_surface_marking says that in most European countries white separates the directions of traffic, with exceptions such as Norway and Finland, and describes the line in the United Kingdom as a broken white line. It gives yellow for Norway, Canada and South Korea. So Norway and Finland stay outside the boxes, and so does every place the page does not settle.
+    Settled by lookup: may the boxes of regionStyle in src/game/buildingStyle.ts be used? -> no. Its northEurope box holds Norway and Finland, and its mediterranean box holds the coast of North Africa.
+    Settled by lookup: may cityLook return another look for Europe? -> no. tests/unit/city-look.test.tsx expects cityLook for Paris to be DEFAULT_LOOK itself, and buildingStyle treats any other look as a World Tour city and drops the region's wall colours. So the roads get a look of their own.
+    Settled by lookup: does it cost frames or change the rules? -> no. Each scene still has one texture and one material for each kind of road, and nothing in src/sim changes.
+    Sizing (Rule 19): risk high with band_meaning span. The painter, the place rule and the scene that joins them must land together. A painter without the rule never draws the line, a rule without the painter has nothing to name, and neither shows until CityScene uses it.
+  design: |
+    INVARIANT shibuya-line: Shibuya's two-way streets keep one solid white centre line and no yellow (WRECK-T70).
+    INVARIANT yellow-elsewhere: the default look and the looks of the American tour cities still draw the double yellow line (WRECK-T70).
+    INVARIANT default-look: Midtown, Training and other places keep today's sky, light, haze and wall colours (WRECK-T56).
+    INVARIANT scene-look: the city scene still paints a tour city with its own look and keeps it across a World Drive square (WRECK-T56).
+    INVARIANT one-view-handoff: a city scene given a new square keeps its canvas, materials and graphics level (WRECK-T33).
+    1. src/game/cityMaterials.ts: CentreLine gains "white-dashed". makeRoadTexture draws it where it draws the centre line today: two "#d9d9cf" marks, each 6 px wide, centred on x and 85 px long, at y = 0 and y = 128. That is a 4 m mark and a 2 m gap, and it repeats without a seam. They are longer and wider than the lane dashes, so the middle of a four-lane road still reads as the middle. "double-yellow" and "white" draw exactly what they draw today, and a one-way road still has no centre line.
+    2. src/game/cityLook.ts:
+       - A list of [south, west, north, east] boxes where the line is white: [49.8, -11, 61, 1.8] for Britain and Ireland, [42, -10, 55, 30] for the middle of Europe, [36, -10, 42, 0] for Spain and Portugal, [37.4, 0, 42, 26] for southern Italy and Greece, [55, 8, 57.9, 19] for Denmark and southern Sweden, and [57.9, 12.5, 60.5, 19.5] for middle Sweden. A comment says why Norway, Finland, Turkey and North Africa are outside.
+       - `export function paintLook(origin: { lat: number; lon: number }): CityLook` gives cityLook(origin), except that a place whose look is DEFAULT_LOOK and that lies in a box gets one shared look: DEFAULT_LOOK with `centreLine: "white-dashed"`. It is not added to CITY_LOOKS, which lists the cities. cityLook and every look in it stay as they are.
+    3. src/game/CityScene.tsx, CityScene: hold `const [paint] = useState(() => paintLook(city.origin));` beside `look`, and build the materials with `createCityMaterials(paint)` keyed on `paint`. Everything else still reads `look`. A World Drive keeps the paint of the square it started in, as it keeps the look.
+    4. New tests/unit/european-centre-lines.test.tsx, with these exact titles. Record the canvas as tests/unit/road-paint.test.tsx does, and mock the scene as tests/unit/city-look.test.tsx does.
+       - "WRECK-T78: a European two-way street has white centre dashes and no yellow": createCityMaterials(paintLook(place)).road(2, false) for Bibury (51.7589, -1.8354) records no "#e0b43a" and exactly two 6 px wide "#d9d9cf" marks at x = 125. Madrid, Paris, Berlin, Rome, Athens, Copenhagen and Stockholm name "white-dashed". A one-way road has no centre marks.
+       - "WRECK-T78: the city scene paints a European place with the white dashes": CityScene for a city with Bibury's origin calls createCityMaterials once, with centreLine "white-dashed".
+       - "WRECK-T78: places outside the white boxes keep their centre line": paintLook gives the same object as cityLook for Midtown, The Loop, Downtown San Francisco, Shibuya, Toronto, Rio de Janeiro (-22.97, -43.18), Zhouzhuang (31.11, 120.84), Oslo, Helsinki, Istanbul, Algiers and Tunis.
+    5. Run `npm run play` and look at the three Bibury pictures.
+  acceptance:
+    - claim: "A European two-way street has white centre dashes and no yellow paint"
+      proof: "unit test: WRECK-T78: a European two-way street has white centre dashes and no yellow"
+    - claim: "The city scene paints a European place with the white dashes"
+      proof: "unit test: WRECK-T78: the city scene paints a European place with the white dashes"
+    - claim: "The scene asks for the paint of the place it draws (the runtime call site)"
+      proof: "grep: paintLook(city.origin) in src/game/CityScene.tsx"
+    - claim: "The new paint rule names the white dashes only inside the settled boxes, with Norway and Finland outside"
+      proof: "unit test: WRECK-T78: places outside the white boxes keep their centre line"
+    - claim: "invariant:yellow-elsewhere — the default look and the American tour cities still draw the double yellow line"
+      kind: guard
+      proof: "unit test: WRECK-T70: every other place keeps today's double yellow centre line"
+    - claim: "invariant:shibuya-line — Shibuya's two-way streets keep one solid white centre line"
+      kind: guard
+      proof: "unit test: WRECK-T70: Shibuya's two-way streets get one white centre line and no yellow paint"
+    - claim: "invariant:default-look — Midtown, Training and other places keep today's sky, light and wall colours"
+      kind: guard
+      proof: "unit test: WRECK-T56: Midtown, Training and other places keep today's look"
+    - claim: "invariant:scene-look — the city scene still paints a tour city with its own look and keeps it across a square"
+      kind: guard
+      proof: "unit test: WRECK-T56: the city scene lights and paints a tour city with its own look and keeps it across a square"
+    - claim: "invariant:one-view-handoff — a city scene given a new square still keeps its canvas, materials and graphics level"
+      kind: guard
+      proof: "unit test: WRECK-T33: a city scene given a new square keeps its canvas, materials and graphics level"
+  falsifier: |
+    Each of these should fail a test:
+    - Draw the white dashes beside the yellow lines: the European street test finds yellow.
+    - Write paintLook and keep painting with `look`: the scene test and the grep fail.
+    - Use the building regions as the rule: the outside-the-boxes test fails at Oslo, Helsinki, Algiers or Tunis.
+    - Make DEFAULT_LOOK white: the outside-the-boxes test still passes for object identity, but the WRECK-T70 test that other places keep the double yellow fails.
+    - Return a new look from cityLook for Paris: the WRECK-T56 default-look guard fails.
+  note: |
+    Filed by the architect (PLAN create) from the fleet play note note-7eb8f5f02153e12c, as the one improvement of this look. It changes paint only. Left out on purpose: countries whose rule was not settled here, Brazil and China among them; solid lines where passing is forbidden, which the map data does not say; yellow lines at British kerbs; and driving on the left, which would change the bots and the seeded replays.

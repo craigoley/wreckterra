@@ -1,0 +1,64 @@
+- id: WRECK-T76
+  title: On an upright phone, warnings no longer cover the line naming who hit the player
+  repo: wreckterra
+  depends_on: []
+  priority: 1
+  type: implement
+  verify: auto
+  principles:
+    tdd: strict
+  budget_usd: 8
+  risk: medium
+  origin: architect
+  files:
+    - src/styles.css
+    - tests/unit/upright-warning-lane.test.ts
+  status: queued
+  attempts: 0
+  rationale: |
+    note-7eb8f5f02153e12c (fleet play of craigoley/wreckterra at 2a6499232, report play-18033224677/report.json).
+    What was seen: in picture phone-upright-touch-5-the-match-after-20-seconds.jpg (390 by 844), the amber banner "Rival Switchback has a lock on you" lies across the line "Rival Switchback's guns −1" under the car panel. The bottom of the red line and its background are under the banner. In the same picture the car panel (health, LOCKED and the target Voltage) reaches down to about y = 138, the red line starts at about y = 144, and the banner covers y = 163 to 191 across the middle of the screen.
+    What I conclude: the phone held upright is the main way to play this game, and there the two lines that answer "who is hurting me" and "who is about to" hide each other when the player needs both. This is roadmap goal 7, "Every hit tells you something". A person who is shot at while locked sees the same thing, so it is not something only a program trips over.
+    Cause in the code: src/styles.css puts `.missile-warning` at `top: calc(var(--edge-top) + 7.2rem)` and `.lock-warning` at `+ 9.6rem`, centred, for every screen. On a wide screen they sit beside the car panel. On a phone held upright the panel (`.hud-car`) is more than half of the screen wide, and `.hud-target` (WRECK-T65) and `.hud-hit-by` (WRECK-T67, `position: absolute; top: 100%`) hang below it down to about 11.1rem when the line wraps to two rows. No rule for an upright phone moves the banners. By the same numbers "Missile incoming!" (7.2rem, about y = 125) falls on the target's health. That case follows from the style sheet and is not in a picture.
+    Settled by lookup: is this already filed or decided? -> no. WRECK-T57 and WRECK-T61 placed the two banners clear of the Rammer warning and of the arrows on the ring. WRECK-T65 and WRECK-T67 came later and made the panel taller. No task in plan/tasks.d places the banners against the panel.
+    Settled by lookup: can both banners share one lane? -> yes. LockWarning in src/game/Hud.tsx gives an empty list while a missile flies at the player, so the two are never shown together.
+    Settled by lookup: do the callouts get in the way? -> they would. `.callout` stands at `top: 25%`, which is y = 211 on this phone, so it must move down with the banners.
+    Settled by lookup: which earlier findings does this play settle? -> WRECK-T53: the three "no-map-to-load" pictures show the panel and its buttons in view, so that fault is gone. WRECK-T54: in phone-upright-touch-5 the tree beside the car is thinned to dots, so that fault is gone. WRECK-T74: computer-four-real-places-6 says "The Minelayer's shockwave −5", the Easy value, so that fault is gone. WRECK-T52: no match ended on the clock, so not reached.
+  design: |
+    INVARIANT ring-lane: a warning still drops below the ring whenever an arrow can reach the top of the ring (WRECK-T57).
+    INVARIANT lock-words: the match HUD still names a bot locked onto the player, rings it on the radar and clears when the lock is gone (WRECK-T61).
+    INVARIANT hit-by-place: the hit-by line still hangs out of flow under the car panel, in a match and in World Drive (WRECK-T67).
+    INVARIANT other-screens: on a computer and on a phone held sideways the two warnings and the callout keep the places they have today.
+    1. src/styles.css only. In an `@media (max-width: 600px) and (orientation: portrait)` block that comes after the base rules of the three classes:
+       - `.missile-warning, .lock-warning { top: calc(var(--edge-top) + 11.6rem); }`. This is below the hit-by line at its tallest (two rows, about 11.1rem). The rules for `[data-lane="below-ring"]` are more specific, so they still win. Do not repeat or weaken them.
+       - `.callout { top: max(25%, calc(var(--edge-top) + 13.7rem)); }`, just under a one-row banner of about 1.75rem.
+    2. src/game/Hud.tsx does not change. No text, colour, size or animation changes.
+    3. New tests/unit/upright-warning-lane.test.ts. jsdom does not apply media queries, so read src/styles.css and work out each rule's value for a given screen, as parseCss and applies in tests/unit/mines.test.tsx do. Use these exact titles:
+       - "WRECK-T76: on an upright phone the warnings and the callout stand clear below the hit-by line": for 390x844, 390x664 and 360x640, with an edge of .6rem, the top of `.missile-warning` and of `.lock-warning` is at least 11.1rem below the edge, and the top of `.callout` is at least 1.9rem below the top of the warnings.
+       - "WRECK-T76: a computer and a sideways phone keep the warnings where they were": for 960x640 and 844x390 the tops are still 7.2rem and 9.6rem below the edge, and the callout is at 25%.
+    4. Run `npm run play` and look at the upright pictures. The banner, the car panel and the hit-by line must not touch. If a font makes the hit-by line taller than 11.1rem, raise both new values by the same amount and say so in the pull request.
+  acceptance:
+    - claim: "On an upright phone both warnings and the callout stand clear below the line that names who hit the player"
+      proof: "unit test: WRECK-T76: on an upright phone the warnings and the callout stand clear below the hit-by line"
+    - claim: "The style sheet gives the warnings their own lane on an upright phone"
+      proof: "grep: calc(var(--edge-top) + 11.6rem) in src/styles.css"
+    - claim: "invariant:other-screens — a computer and a sideways phone keep the warnings and the callout where they are today"
+      kind: guard
+      proof: "unit test: WRECK-T76: a computer and a sideways phone keep the warnings where they were"
+    - claim: "invariant:ring-lane — a warning still leaves the top of the ring whenever an arrow can reach it"
+      kind: guard
+      proof: "unit test: WRECK-T57: the warning text leaves the top of the ring whenever an arrow can reach it"
+    - claim: "invariant:lock-words — the match HUD still names a bot locked onto the player and clears when the lock is gone"
+      kind: guard
+      proof: "unit test: WRECK-T61: the match HUD names the bot locked onto the player, rings it on the radar and clears when the lock is gone"
+    - claim: "invariant:hit-by-place — the hit-by line still hangs under the car panel in a match and in World Drive"
+      kind: guard
+      proof: "unit test: WRECK-T67: the match HUD and World Drive say who just hit the player"
+  falsifier: |
+    Each of these should fail a test:
+    - Leave either warning at its old height on an upright phone: the stand-clear test fails.
+    - Move the warnings and leave the callout at 25%: the stand-clear test fails at 390x664.
+    - Move the warnings on every screen: the computer and sideways test fails.
+    - Put the new rule before the base rule, so that it never applies: the stand-clear test fails, because it takes the last rule that holds.
+  note: |
+    Filed by the architect (PLAN create) from the fleet play note note-7eb8f5f02153e12c. It changes only where three lines stand on an upright phone. Not touched: "Rammer charging!", which hangs under the clock at the right and was not in any upright picture.
